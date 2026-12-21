@@ -2,8 +2,12 @@
 
 macOS 15.7.7 (24G720), Surface Book 2 15-inch. The [normal station
 pair](NATIVE-WIFI.md#normal-station-recovery) has been installed and
-verified on disk. The login-timed profile passed on December 18; the new
-[early startup](NATIVE-WIFI.md#early-normal-startup) needs its first boot check. Keep AC connected,
+verified on disk. The login-timed profile passed on December 18. On
+December 21 [early startup](NATIVE-WIFI.md#early-normal-startup) passed
+the startup and first-join checks; all six `check-normal-boot --sustain`
+samples returned HTTP 200 over the Marvell port with the matching IPv4
+address. This verifies the recorded join, not who selected the network.
+The separate adapter remained primary. Keep AC connected,
 sign in promptly, leave Camera closed and wait for the Wi-Fi menu.
 Use `./orchard check-normal-boot` before changing any network selection.
 The earlier front-only camera and radio remain available for recovery.

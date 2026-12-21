@@ -1,5 +1,27 @@
 # Intermittent stalls on Surface Book 2
 
+## Run desktop
+
+**December 21, 2026, 24G720.** Run reached the desktop before a stall
+and forced restart. A peer confirmation expired without submission.
+Another preflight reached the required-channel report. No confirmed
+peer-start, GTX board command or IR capture was recorded in this session.
+The earlier iPad send failure is not evidence of a completed peer startup.
+The last retained kernel messages included Intel graphics and flip events;
+the same kinds of events also occurred on plain boot. No corresponding
+panic report was found. The last log line is not a diagnosis.
+
+After restarting without the test loader, the Surface showed the RP05
+bridge without the GP106, powered Bluetooth, the camera service and the
+touch job. The native station passed six interface-bound checks. The two
+Ubuntu volumes were separated and all 1,042 recovery files verified.
+A four-second thermal sample on this **later** boot showed 91-100 C.
+It does not establish the temperature at the stall. No power policy
+change was made. Keep the display and independent adapter available
+for attended work; stop if the panel goes black or the system stalls.
+
+## Earlier observations
+
 **2026-12-12, macOS 15.7.7, i7-8650U, AC connected.** These are short
 observations, not a controlled load test or proof of hardware failure.
 The frontend and sensor emulation on this non-Apple machine are not

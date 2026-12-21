@@ -8,6 +8,17 @@ Of Ready's 392 files, 389 match, the Marvell and GTX executables differ,
 and the optional EFI application is absent. The only GRUB action is
 chainloading `/SB2/run/OpenCore.efi`. No cache check or second selection.
 
+**December 21, hardware result:** Run reached the macOS desktop. The
+Marvell station was associated on 36 with IPv4; the independent adapter
+remained primary. Bluetooth was powered, the RGB provider was available
+on demand, touch and the 400 ms typing guard were running. The Microsoft
+GTX was present at Gen 3 x4, not executing CUDA. The passive IR path was
+idle. AirDrop and Handoff services were present, but no `awdl0`.
+
+The [subsequent stall](references/STALLS.md#run-desktop) is unresolved.
+Do not loop the peer startup or take a peer request as a prerequisite
+for a board read. These are separate tests. Use plain macOS for daily work.
+
 1. Use plain macOS until `./orchard check-defaults --usb "$KINGSTON" --run`
    finishes with **Run inputs verified**. A list of profiles alone is not
    a pass. Never unplug a busy drive to force publication.
@@ -82,7 +93,7 @@ EFI was unmounted again. On the Kingston, publication and an independent
 readback matched all 391 Run files. The first independent check timed out
 on a disk identity query; it did not rewrite anything. All 1,042 recovery
 files, rollback helpers, earlier menus and automatic entries verified.
-None of this establishes that Run has reached the macOS desktop.
+This readback preceded the desktop test above.
 
 On this machine the FAT stick and the installed ExtFS volume sometimes
 mount as `ubuntu` and `Ubuntu`. Both names can then resolve to the **same**

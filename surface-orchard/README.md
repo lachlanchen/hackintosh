@@ -28,9 +28,11 @@ infrared video or GTX 1060 CUDA workload is confirmed.
 **On the original Surface:** use plain internal macOS for daily work.
 **Do not retry Peer.** Its optional ROM check returned no cache. The
 owner subsequently saw the macOS progress bar stall. The cause is unknown.
-The [Run trial](docs/FUSION.md#run) passed a 391-file readback on the original
+The [Run trial](docs/FUSION.md#run) reached the desktop on the original
 Kingston. It loads OpenCore directly: `configfile /run.cfg`. **No A or T.**
-This is media verification, not a successful macOS boot.
+The machine [stalled later](docs/references/STALLS.md#run-desktop).
+Use the internal boot for daily work. Plain startup and six Wi-Fi-bound
+HTTPS checks passed after the restart.
 Normal Wi-Fi, Bluetooth, color cameras and touch do not wait for a GPU
 test. [Peer startup](docs/NATIVE-WIFI.md#desktop-peer-startup), one
 [passive IR still](docs/CAMERA.md#independent-passive-infrared) and a
