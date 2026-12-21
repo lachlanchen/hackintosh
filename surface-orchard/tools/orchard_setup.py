@@ -56,7 +56,11 @@ def main(argv=None):
     slot = rom.add_mutually_exclusive_group()
     slot.add_argument("--provision", action="store_true", help="create one blank data slot on the verified Kingston")
     slot.add_argument("--save", action="store_true", help="copy a complete USB result into private/ without flashing")
-    slot.add_argument("--board", action="store_true", help="attended Peer only: two live GTX reads if USB copy is incomplete")
+    slot.add_argument("--board", action="store_true", help="attended Run or Peer: two live GTX reads if USB copy is incomplete")
+    peer = commands.add_parser("peer-start", allow_abbrev=False,
+                               help="check the Run peer worker without starting it")
+    peer.add_argument("--usb", type=Path, metavar="MOUNT", help="verified Kingston for --start")
+    peer.add_argument("--start", action="store_true", help="one attended peer startup after Wi-Fi has joined")
     results = commands.add_parser("results", allow_abbrev=False, help="read the last local GPU and station result")
     results.add_argument("--capture-stopped", action="store_true",
                          help="save a stopped paired startup rejection from cached driver properties")
@@ -255,6 +259,11 @@ def main(argv=None):
     if args.action == "gpu-rom":
         from gp106_capture import run
         return run(args.usb, provision=args.provision, save=args.save, board=args.board)
+    if args.action == "peer-start":
+        if args.start != (args.usb is not None):
+            p.error("Use peer-start alone or --start --usb MOUNT together")
+        from peer_start import run
+        return run(args.usb, start=args.start)
     if args.action == "check-defaults":
         from check_defaults import check
         return check(args.efi, usb=args.usb)

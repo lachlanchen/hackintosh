@@ -4520,6 +4520,21 @@ program the PMU, launch a compute job or enable CUDA.
 
 #### Peer board copies
 
+**Physical Peer attempt, December 21:** the USB status record passed
+length, checksum and repeated readback. Firmware provided no cached
+ROM (zero payload). The optional [reader](../tools/gp106_efi_cache.cpp)
+returned `EFI_NOT_FOUND`, which GRUB displayed as `r = 14`. This is not
+a result from the later macOS board reader. [Run](FUSION.md#run) omits
+the EFI program completely and keeps the attended macOS path. Do not
+provision the slot again. No new board image or GPU execution yet.
+
+The user helper asks for a single property, not an enumeration.
+[IOKitLib](https://github.com/apple-oss-distributions/IOKitUser/blob/main/IOKitLib.c#L2364-L2432)
+uses the binary property request on this path. The matching
+[XNU source](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IOUserClient.cpp#L3721-L3817)
+supports an out-of-line result larger than the initial buffer. This
+checks the API path, not a physical 576 KiB transfer on this Surface.
+
 **24G720, original GP106 A1, opt-in Kingston only.** The goal is a
 private source for comparing the firmware ranges in the [One board
 result](#one-board-comparison), not permission to run them. Neither path

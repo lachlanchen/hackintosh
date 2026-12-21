@@ -47,6 +47,17 @@ static Handoff *path;
 #include "peer_management.inc"
 
 #ifdef ORCHARD_PEER_STANDBY
+static void parkIdlePort() {
+    auto &c=path->card;
+    c.work.gate=false;
+    using A=OrchardPeerOwner::Advance;
+    auto prime=[&] { return c.owner.standbyService(&c,&path->host,false); };
+    assert(prime()==A::waiting);
+    auto &p=path->port();
+    p.open=p.base=p.peer->bsd=true;
+    assert(prime()==A::parked && c.cache.loads==1 && c.cache.bits[4]==1 && !c.cache.bits[3]);
+}
+
 extern "C" void peer_handoff_park(orchard_probe *first,orchard_probe *second,
         const orchard_secondary *startup,void *adapter,t_u64 stamp,int late) {
     assert(!path && !objects && !blocks && first && second && !first->token && !second->token);
@@ -59,13 +70,15 @@ extern "C" void peer_handoff_park(orchard_probe *first,orchard_probe *second,
     path->station.stationAddress(startup->original[0],true);
     h.associated=h.published=0;
     auto &c=path->card;
-    c.work.gate=false;
-    using A=OrchardPeerOwner::Advance;
-    auto prime=[&] { return c.owner.standbyService(&c,&h,false); };
-    assert(prime()==A::waiting);
+#ifdef ORCHARD_PEER_LATE
+    if (late) {
+        assert(Host::offerPeer(&h) && !c.client && !c.cache.loads);
+        path->leave(0);
+        return;
+    }
+#endif
+    parkIdlePort();
     auto &p=path->port();
-    p.open=p.base=p.peer->bsd=true;
-    assert(prime()==A::parked && c.cache.loads==1 && c.cache.bits[4]==1 && !c.cache.bits[3]);
     if (late) {
         c.work.gate=true;
         path->leave(0);
@@ -90,6 +103,12 @@ extern "C" void peer_handoff_demand(t_u64 stamp) {
     assert(p.held_token && p.held_token==p.token && p.held_ns && !p.requested_ns);
     h.published=h.associated=1;
     h.linkGeneration=t_u32(p.held_token);
+#ifdef ORCHARD_PEER_LATE
+    assert(!c.client && !c.cache.loads && !p.box.cancelled);
+    parkIdlePort();
+    c.work.gate=true;
+    assert(!path->port().accepted && !p.requested_ns && !Host::scheduled);
+#endif
     for (unsigned fault:{6u,7u,8u,9u}) {
         Host::fault=fault;
         assert(!Host::requestPeer(&h,true) && !Host::scheduled && p.family_ns==~t_u64(0));
@@ -118,7 +137,7 @@ extern "C" void peer_handoff_demand(t_u64 stamp) {
 
 extern "C" void peer_handoff_private(const t_u8 *local) {
     assert(path && path->primed && !path->host.associated && !path->host.published);
-    assert(path->card.work.gate && !path->port().accepted && !path->host.peerProbe.token);
+    assert(path->card.work.gate && (!path->card.client || !path->port().accepted) && !path->host.peerProbe.token);
     path->station.stationAddress(local,false);
 }
 #endif

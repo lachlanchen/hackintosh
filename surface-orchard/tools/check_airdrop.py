@@ -817,7 +817,12 @@ def explain_survey(nodes, original):
             timing = station_timing(nodes[0], current[0], observer=observer)
             if timing:
                 print(timing)
-            claimed = explain_creation(nodes[0], current[0])
+            if (not pair and before.get("auto_late") is True and after.get("auto_late") is True
+                    and all(k not in node for node in (nodes[0], current[0]) for k in
+                            ("OrchardPeerStartHistory", "OrchardPeerCreateHistory", "OrchardPeerSetupHistory"))):
+                print("No peer startup recorded. Run defers peer creation. Check ./orchard peer-start locally.")
+            else:
+                claimed = explain_creation(nodes[0], current[0])
         if (claimed and pair and pair[1]=="OrchardPeerPort" and
                 peer_identity(nodes)==pair and linked_port(nodes)==linked_port(current)==original):
             return boot

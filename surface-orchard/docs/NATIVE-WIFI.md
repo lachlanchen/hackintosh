@@ -3099,6 +3099,39 @@ not whether Apple accepted a claim or a file arrived. The physical peer,
 synchronization, bidirectional data and end-to-end transfers still need
 separate evidence. A joined infrastructure network is not that evidence.
 
+#### Desktop peer startup
+
+After the Peer progress-bar stall, [Run](FUSION.md#run) removes the
+early peer action, not station startup. The independent AC path still
+boots firmware, supplies the Bluetooth side and publishes normal Wi-Fi.
+Power and scan cannot prime a peer. The first station join reserves the
+generation before arming the existing GET pair, so the request cannot
+expire while the user signs in. This does not advertise an interface.
+
+The [desktop helper](../tools/peer_start.py) checks the running station,
+camera state, local operator, recovery and pinned executable. It does
+not require a GTX login receipt. Its [native check](../radio/peer/request_policy.m)
+repeats the driver UUID, station, worker, AC, Intel screen and en1
+checks immediately before submission. One administrator boolean is
+accepted only on a fresh worker. A worker turn must consume the grant
+in under five seconds. Reversed time, expiry, a second grant or a pending
+policy observation cannot start one. No timer starts during login.
+
+Only a verified Apple CREATE releases the parked GET, still limited to
+100 ms. The integrated test waits 88 synthetic seconds without a port,
+then attaches with the existing association, with and without a verified
+private station address. The family claim and release path run under
+both sanitizer variants. No live Apple claim or transfer follows from
+the fixture. The first-minute event report can predate a desktop request:
+check current paired interfaces and traffic independently.
+
+**Plain boot, December 21:** the station was active on 36, but its
+BSD auto medium was still Ethernet. The peer service ignored the port
+as non-Wi-Fi 505 ms after Wi-Fi added it. This differs from Ready's
+missing-capability report on a recognized Wi-Fi interface. Bluetooth
+was powered and local Handoff listeners were active on plain boot.
+Neither a received file nor a pasted cross-device label was confirmed.
+
 #### Configuring the named peer
 
 **2026-12-21. Experimental, 24G720 only.** Append `--peer-setup` to

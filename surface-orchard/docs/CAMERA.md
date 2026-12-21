@@ -43,10 +43,14 @@ sudo -v
    allow one passive 640 x 480 exposure.
 3. When Terminal says to click **Still**, the app comes forward again.
    Check the selection and click **Still** once before the deadline
-   (at most 30 seconds). The button checks live approval even if the
+   (at most 30 seconds). Terminal shows the remaining time using the
+   driver's actual deadline, which can be shorter. The button checks live approval even if the
    status text still shows the old locked state.
    Starting a color stream instead cancels the pending preview. Check
-   that the white light goes out. The helper never reads an image.
+   that the white light goes out. Terminal waits for the same service to
+   report a stopped exposure and for the camera client to close. Neither
+   a consumed ticket nor a timed-out approval counts. The helper never
+   reads an image, so check the displayed still separately.
 
 `--view-still` first checks that all three formats are advertised.
 It opens the signed viewer before any timed checks. After local approval

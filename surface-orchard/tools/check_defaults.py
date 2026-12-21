@@ -28,7 +28,7 @@ from verify_recovery import digest
 NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
 GUARDED_TREE = "2bbc2335147034d8817c71c27f0d4870b72eba609def2e4ee9f57b554b1c242b"
 INACTIVE_TREE = "0a9f93d1dc89bb3e1948b6c0831eda2a0f8a25360e983d6fea2b9b2cca836fab"
-MENU = "130bc303f085deafb54ff0d89052e4bc0011acaa210113df703065a0dfe1c524"
+MENU = "edfa7d6d71756a8205832814d18a9cfbb09ea5de99680a2baa074262ba718e33"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
@@ -173,7 +173,15 @@ def check_usb(usb):
         print("  OK: direct automatic profiles:", ", ".join(t.slug + ".cfg" for t, _, _ in direct))
         if has_cache_check:
             print("  OK: optional GPU cache reader present, not part of default boot.")
-        print(f"Kingston GRUB defaults to Ubuntu. Use configfile /{direct[-1][0].slug}.cfg with no second hotkey.")
+        # Peer reached GRUB but the owner reported a later macOS stall. Keep
+        # verifying that entry without recommending it as a fallback.
+        preferred = next((t for t, _, _ in reversed(direct) if t.slug != "peer"), None)
+        if direct[-1][0].slug == "peer":
+            print("Peer: macOS progress-bar stall reported. Do not retry that profile.")
+        if preferred:
+            print(f"Kingston GRUB defaults to Ubuntu. Use configfile /{preferred.slug}.cfg with no second hotkey.")
+        else:
+            print("No recommended automatic trial. Disconnect Kingston for normal macOS.")
     else:
         print("Kingston GRUB defaults to Ubuntu. In configfile /one.cfg wait five seconds or press A for Work.")
         print("Only T in one.cfg selects manual GTX and radio checks. This is not a hardware test.")

@@ -439,6 +439,9 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         if "-DORCHARD_PEER_START" in flags:
             subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-start.patch"],
                            cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
+        if "-DORCHARD_PEER_LATE" in flags:
+            subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-late.patch"],
+                           cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
         controller = overlay/WIFI/"MarvellW8897Controller.cpp"
         before = controller.read_bytes()
         subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-ieee80211.patch"],
@@ -499,7 +502,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           private_station=False, independent=False, policy=False, channel_map=False, home36=False,
           wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False, defer_home=False,
           peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False,
-          peer_start=False):
+          peer_start=False, late=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -518,6 +521,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not idle_query or demand, "Idle status requires the on-demand port")
     require(not setup or idle_query, "Discovery setup requires verified idle status")
     require(not peer_start or setup, "Deferred controller check requires peer setup")
+    require(not late or peer_start, "Attended startup requires the post-start controller check")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -584,6 +588,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         standby_flags.append("-DORCHARD_PEER_SETUP")
     if peer_start:
         standby_flags.append("-DORCHARD_PEER_START")
+    if late:
+        standby_flags.append("-DORCHARD_PEER_LATE")
     for name, obj in (("PeerVirtual", peer_object), ("PeerPort", port_object)):
         clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
                "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",

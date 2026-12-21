@@ -26,18 +26,17 @@ No AirDrop transfer, Universal Clipboard,
 infrared video or GTX 1060 CUDA workload is confirmed.
 
 **On the original Surface:** use plain internal macOS for daily work.
-For the next attended USB test use [`configfile /peer.cfg`](docs/FUSION.md#peer)
-on the prepared Kingston. **No A or T key.** It retains the independent
-Wi-Fi, Bluetooth, color cameras and touch startup paths. It tests a
-[peer startup change](docs/NATIVE-WIFI.md#peer-startup), keeps
-the locally approved [passive IR still](docs/CAMERA.md#independent-passive-infrared)
-and supports an optional [private GTX ROM copy](docs/NVIDIA-RESEARCH.md#peer-board-copies)
-without flashing or writing NVRAM. Use `./orchard gpu-rom --usb "$KINGSTON"`
-to check the one-time preboot report. No live GPU request is needed to
-start Wi-Fi or open a color camera. The 392 profile files, 1,042 recovery
-files and empty capture slot were checked on the original Kingston.
-The new build has not been boot-tested on the Surface. It does not
-enable CUDA or establish AirDrop. The older [One T](docs/FUSION.md#one) manual
+**Do not retry Peer.** Its optional ROM check returned no cache. The
+owner subsequently saw the macOS progress bar stall. The cause is unknown.
+The [Run candidate](docs/FUSION.md#run) loads OpenCore directly. Use
+`configfile /run.cfg` only after its Kingston readback passes. **No A or T.**
+Normal Wi-Fi, Bluetooth, color cameras and touch do not wait for a GPU
+test. [Peer startup](docs/NATIVE-WIFI.md#desktop-peer-startup), one
+[passive IR still](docs/CAMERA.md#independent-passive-infrared) and a
+[private GTX board read](docs/NVIDIA-RESEARCH.md#peer-board-copies) are
+separate attended actions after login. Testing the loader in a virtual
+machine does not establish a Surface boot, CUDA or AirDrop.
+The older [One T](docs/FUSION.md#one) manual
 profile intentionally holds the radio during GPU tests.
 These entries are machine specific, not installers. To check the mounted
 USB without changing it, use `./orchard check-defaults --usb "$KINGSTON"`.

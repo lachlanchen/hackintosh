@@ -119,6 +119,23 @@ class Automatic(unittest.TestCase):
                 self.assertTrue(data["auto_peer"])
                 self.assertNotIn("fusion_next", data)
 
+    def test_run_tracks_exact_registered_station_even_without_a_gpu(self):
+        self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.RUN_UUID)
+        self.assertIn(auto.RUN_UUID, auto.STATIONS)
+        data = self.observation()
+        self.assertTrue(state.station_matches(data, [self.card]))
+        self.assertFalse(data["auto_gtx_loaded"])
+        self.assertNotIn("fusion_next", data)
+        full = dict(data, auto_passive=True)
+        self.assertEqual(state.automatic_profile(full), "run.cfg")
+        for key in ("auto_policy", "auto_map", "auto_home36", "auto_passive", "auto_wireless",
+                    "auto_share", "auto_ready", "auto_peer", "auto_late"):
+            self.assertEqual(state.automatic_profile(full | {key: 1}), "private channel observer")
+        self.loaded += f"{state.GPU} (0.1.0) {auto.CAPTURE_UUID}\n"
+        self.assertTrue(self.observation()["auto_gtx_loaded"])
+        self.loaded += f"{state.WIFI} (1.0.0) {auto.PEER_UUID}\n"
+        self.assertNotIn("auto_late", self.observation())
+
     def test_peer_station_is_independent_and_cannot_grant_manual_requests(self):
         self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.PEER_UUID)
         data = self.observation()

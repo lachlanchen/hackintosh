@@ -7,7 +7,7 @@ static void notificationTurns() {
         auto &c=s.c;
         auto &h=s.host;
         c.work.gate=false;
-        auto *p=OrchardPeerPump::install(&c);
+        auto *p=installedPump(&c);
         assert(p && !p->pulse(&c,&h,21,1) && p->arm(&c,&h,21));
         fire();
         auto *port=s.client();
@@ -101,7 +101,7 @@ static void competingCreation() {
         Scenario s;
         auto &c=s.c;
         c.work.gate=false;
-        auto *p=OrchardPeerPump::install(&c);
+        auto *p=installedPump(&c);
         assert(p && p->arm(&c,&s.host,21));
         fire();
         auto *port=s.client();

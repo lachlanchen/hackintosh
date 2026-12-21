@@ -108,6 +108,26 @@ class WirelessImage(unittest.TestCase):
             for other in ("share", "ready"):
                 self.assertRaises(ValueError, wifi.project, source, data, peer=True, **{other:True})
 
+    def test_run_loads_only_opencore_with_peer_board_and_independent_station(self):
+        self.assertEqual(direct_profiles()["run"], (wifi.RUN, wifi.RUN_TREE, wifi.check_run))
+        self.assertEqual(wifi.RUN.shortcut, b"if chainloader /SB2/run/OpenCore.efi; then\n  boot\nfi\n")
+        data = plistlib.dumps({})
+        radio = home.lease.base.WIFI_BIN
+        source = {str(i):"a"*64 for i in range(388)}
+        source.update({radio:wifi.PEER_BINARY, "Cache.efi":wifi.PEER_CACHE[1],
+                       "config.plist":sha256(data).hexdigest(), wifi.GPU_BIN:wifi.CAPTURE[1]})
+        expected = source | {radio:wifi.RUN_BINARY}
+        del expected["Cache.efi"]
+        digest = home.lease.base.fingerprint
+        with (patch.object(wifi, "PEER_TREE", digest(source)),
+              patch.object(wifi, "RUN_TREE", digest(expected)), patch.object(home.lease, "check_picker")):
+            self.assertEqual(wifi.project(source, data, run=True), expected)
+            self.assertIn("Cache.efi", source)
+            for key in (radio, "Cache.efi", "config.plist", "0", wifi.GPU_BIN):
+                self.assertRaises(ValueError, wifi.project, source | {key:"b"*64}, data, run=True)
+            for other in ("peer", "share", "ready"):
+                self.assertRaises(ValueError, wifi.project, source, data, run=True, **{other:True})
+
     def test_share_changes_only_the_radio_of_the_wireless_trial(self):
         trial, pin, verify = direct_profiles()["share"]
         self.assertEqual((trial, pin, verify), (wifi.SHARE, wifi.SHARE_TREE, wifi.check_share))

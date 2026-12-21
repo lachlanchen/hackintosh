@@ -20,7 +20,7 @@ static void standbyTurns() {
         };
         if (which==privateBefore) updateAddress();
         c.work.gate=false;
-        auto *p=OrchardPeerPump::install(&c);
+        auto *p=installedPump(&c);
         assert(p && s.owner.service(&c,&h,0)==Advance::rejected);
         assert(!p->prime(&c,nullptr) && !p->prime(nullptr,&h));
         assert(p->prime(&c,&h) && !p->prime(&c,&h));
@@ -147,7 +147,7 @@ static void standbyClaims() {
         c.countryPlan.channels[home]=1;
         h.first.channel=home;
         c.work.gate=false;
-        auto *p=OrchardPeerPump::install(&c);
+        auto *p=installedPump(&c);
         assert(p && p->prime(&c,&h));
         fire();
         auto *port=s.client();

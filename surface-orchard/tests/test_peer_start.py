@@ -1,0 +1,120 @@
+"""Attended desktop gates. No radio, camera, GTX or privileged calls."""
+from hashlib import sha256
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import call, patch
+
+import gp106_board_copy as board
+import peer_start as request
+from peer_start import auto, ir, state
+
+
+class Desktop(unittest.TestCase):
+    def setUp(self):
+        self.live = dict(boot_session="current", macos_build="24G720", marvell_build="native-independent",
+                         marvell_interface_published=True, fusion_trial="auto", fusion_station=12,
+                         fusion_roles=True, fusion_dock=True, fusion_initial_roles=2, fusion_role_result=1,
+                         fusion_peer=True, auto_radio="initializing", auto_late=True, auto_peer=True,
+                         auto_share=True, auto_ready=True, auto_wireless=True, auto_passive=True,
+                         auto_home36=True, auto_map=True, auto_policy=True)
+        self.card = dict(IORegistryEntryID=12, IOObjectClass="MarvellW8897Controller", CFBundleIdentifier=state.WIFI,
+                         OrchardBootPolicy="independent-ac-v1", OrchardBootStage="initializing",
+                         IOPCIUseDeviceMapper=True, OrchardStationMapper="device-v1", IOLinkStatus=3,
+                         OrchardInitialRoles=2, OrchardStationRoleResult=1, OrchardPeerFirmwareBit15=2,
+                         IOPCIPrimaryMatch="0x2b3811ab", OrchardNativePort=True, OrchardNativeController=True,
+                         IORegistryEntryChildren=[
+                             dict(IOObjectClass="OrchardInfra", IORegistryEntryID=13, IOInterfaceName="en5"),
+                             {"IOObjectClass":"OrchardPort", "IORegistryEntryID":14,
+                              "BSD Name":"en5", "OrchardStationReady":True}])
+        self.radio = f"{state.WIFI} (1.0.0) {auto.RUN_UUID}\n".encode()
+        self.gpu = f"{state.GPU} (0.1.0) {auto.CAPTURE_UUID}\n".encode()
+        self.session = ("current", 4, state.IDLE)
+
+    def test_station_without_gtx_uses_the_live_link(self):
+        with (patch.object(request.air, "report", return_value=self.live),
+              patch.object(ir, "snapshot", return_value=self.session) as status,
+              patch.object(ir.camera, "run", return_value=self.radio) as drivers,
+              patch.object(ir.camera, "registry", return_value=[self.card]) as registry):
+            self.assertEqual(request.current()[1][0], "en5")
+            status.return_value = ("current", 4, ir.DONE)
+            self.assertEqual(request.current()[2], status.return_value)
+            for bad in (None, ("old", 4, state.IDLE), ("current", 4, state.ARMED)):
+                status.return_value = bad
+                self.assertRaises(ValueError, request.current)
+            status.return_value = self.session
+            for row in (b"", self.radio*2, self.radio.replace(auto.RUN_UUID.encode(), auto.PEER_UUID.encode())):
+                drivers.return_value = row
+                self.assertRaises(ValueError, request.current)
+            drivers.return_value = self.radio
+            for key in ("IOLinkStatus", "OrchardPeerStartHistory", "OrchardPeerCreateHistory",
+                        "OrchardPeerSetupHistory", "OrchardPeerPolicyHistory",
+                        "OrchardPeerFirmwareBit15", "IORegistryEntryID"):
+                with self.subTest(key=key):
+                    registry.return_value = [self.card | {key: 0}]
+                    self.assertRaises(ValueError, request.current)
+
+    def test_board_never_mixes_peer_and_run(self):
+        login = self.live | {"auto_gtx_loaded": True}
+        with (patch.object(board, "login_snapshot", return_value=login), patch.object(ir, "attend"),
+              patch.object(ir, "snapshot", return_value=self.session),
+              patch.object(ir.camera, "run", return_value=self.radio+self.gpu) as drivers):
+            self.assertIs(board.check_live(), login)
+            drivers.return_value = self.radio
+            self.assertRaises(ValueError, board.check_live)
+            drivers.return_value = self.radio.replace(auto.RUN_UUID.encode(), auto.PEER_UUID.encode()) + self.gpu
+            self.assertRaises(ValueError, board.check_live)
+            del login["auto_late"]
+            self.assertIs(board.check_live(), login)
+            drivers.return_value = self.radio+self.gpu
+            self.assertRaises(ValueError, board.check_live)
+
+    def test_observation_is_unprivileged_and_read_only(self):
+        with (patch.object(request, "reader", return_value="helper"),
+              patch.object(request.subprocess, "run", return_value=subprocess.CompletedProcess([], 77)) as run):
+            self.assertEqual(request.run(), 77)
+            self.assertRaises(ValueError, request.run, start=True)
+            run.assert_called_once_with(["helper"], timeout=12)
+
+    def test_recheck_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"request-trial").touch()
+            passed = subprocess.CompletedProcess([], 0)
+            with (patch.object(request, "HELPERS", root), patch.object(ir, "attend"),
+                  patch.object(request, "reader", return_value="helper"),
+                  patch.object(request, "current", return_value="original") as current,
+                  patch.object(request, "verified_media", return_value=(("usb", "recovery"), "media")),
+                  patch.object(request.lease.base, "mounted_identity", return_value="different") as identity,
+                  patch.object(request.subprocess, "run", return_value=passed) as run):
+                self.assertRaises(ValueError, request.run, root, start=True)
+                run.assert_called_once_with(["helper"], timeout=12)
+                identity.return_value = "media"
+                current.side_effect = ["first", "second"]
+                run.reset_mock()
+                self.assertRaises(ValueError, request.run, root, start=True)
+                run.assert_called_once_with(["helper"], timeout=12)
+                current.side_effect = None
+                run.reset_mock()
+                self.assertEqual(request.run(root, start=True), 0)
+                self.assertEqual(run.call_args_list, [call(["helper"], timeout=12),
+                    call([request.ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5),
+                    call([*request.ADMIN, "helper", "--start-once"], timeout=80)])
+
+    def test_helper_file_must_be_unique_and_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root/"build/station-late.12345678"
+            folder.mkdir(parents=True)
+            path = folder/"request-peer"
+            path.write_bytes(b"test")
+            path.chmod(0o700)
+            self.assertRaises(ValueError, request.reader, root)
+            with patch.object(request, "HELPER", sha256(b"test").hexdigest()):
+                self.assertEqual(request.reader(root), path)
+                path.chmod(0o720)
+                self.assertRaises(ValueError, request.reader, root)
+                path.chmod(0o700)
+                (folder/"second").hardlink_to(path)
+                self.assertRaises(ValueError, request.reader, root)

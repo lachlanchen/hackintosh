@@ -3,6 +3,12 @@
 #include "../../gpu/gp106/RequestDesktop.h"
 #include "../../fusion/ServiceAbsence.h"
 #import <IOKit/kext/KextManager.h>
+#ifdef ORCHARD_PEER_LATE
+#include <time.h>
+#if !defined(ORCHARD_DESKTOP_UUID) || defined(ORCHARD_STATION_SAMPLE)
+#error "Build the one-shot desktop helper with its reviewed station UUID"
+#endif
+#endif
 
 static NSString *const bundle=@"brainworks.driver.MarvellW8897";
 
@@ -14,7 +20,9 @@ static bool observer(void) {
     NSData *uuid=radio[@"OSBundleUUID"];
     if (![uuid isKindOfClass:NSData.class] || uuid.length!=16) return false;
     NSUUID *idNumber=[[NSUUID alloc] initWithUUIDBytes:uuid.bytes];
-#ifdef ORCHARD_STATION_SAMPLE
+#ifdef ORCHARD_PEER_LATE
+    return [idNumber.UUIDString isEqualToString:@ORCHARD_DESKTOP_UUID];
+#elif defined(ORCHARD_STATION_SAMPLE)
     return [idNumber.UUIDString isEqualToString:@"0648BD42-5E21-32AA-9163-AEA7BF60B2A6"];
 #else
     return [idNumber.UUIDString isEqualToString:@"405B7F38-073C-362A-ADEC-1C4A0C2BFF0D"];
@@ -68,11 +76,22 @@ static bool ready(io_service_t card,io_service_t pump) {
         !property(card,CFSTR("OrchardPeerReceiptHistory")) &&
 #endif
         number(card,CFSTR("IOLinkStatus"),3) && number(card,CFSTR("OrchardStationRoleResult"),1) &&
+#ifdef ORCHARD_PEER_LATE
+        number(card,CFSTR("OrchardPeerFirmwareBit15"),2) &&
+        !property(card,CFSTR("OrchardPeerCreateHistory")) &&
+        !property(card,CFSTR("OrchardPeerStartHistory")) &&
+        !property(card,CFSTR("OrchardPeerSetupHistory"));
+#else
         number(card,CFSTR("OrchardPeerFirmwareBit15"),2) && number(card,CFSTR("OrchardPeerCreateHistory"),0);
+#endif
 }
 
 static int run(io_service_t card,io_service_t pump,bool request) {
+#ifdef ORCHARD_PEER_LATE
+    printf("Marvell controller: %s; unique peer worker: %s; exact desktop driver: %s.\n",
+#else
     printf("Marvell controller: %s; unique peer worker: %s; exact policy driver: %s.\n",
+#endif
            card ? "present":"absent",pump ? "present":"absent",observer() ? "yes":"no");
     if (!ready(card,pump)) {
         puts("No qualified observation. No command sent.");
@@ -84,7 +103,19 @@ static int run(io_service_t card,io_service_t pump,bool request) {
     }
     if (getuid() || geteuid() || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return 77;
     char answer[16]={0};
-#ifdef ORCHARD_STATION_SAMPLE
+#ifdef ORCHARD_PEER_LATE
+    const uint64_t began=clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    puts("At the Surface only: work saved, screen visible, charger, base and backup link attached.");
+    puts("Camera must be closed and both lights off. This may freeze the Mac.");
+    puts("Type PEER to request one peer startup. No automatic retry or channel change.");
+    if (!began || !fgets(answer,sizeof(answer),stdin) || strcmp(answer,"PEER\n") ||
+        tcgetpgrp(STDIN_FILENO)!=getpgrp() || !ready(card,pump) ||
+        clock_gettime_nsec_np(CLOCK_MONOTONIC)-began>=60000000000ULL) {
+        puts("Cancelled or live state changed. No request sent.");
+        return 77;
+    }
+    kern_return_t result=IORegistryEntrySetCFProperty(pump,CFSTR("StartSurfacePeerOnce"),kCFBooleanTrue);
+#elif defined(ORCHARD_STATION_SAMPLE)
     puts("Only on the paired observer, on a non-peer channel, with work saved, screen visible and cameras off.");
     puts("Type SAMPLE for one policy GET and up to two station clock GETs. No channel changes.");
     if (!fgets(answer,sizeof(answer),stdin) || strcmp(answer,"SAMPLE\n") || !ready(card,pump)) return 77;
@@ -99,6 +130,16 @@ static int run(io_service_t card,io_service_t pump,bool request) {
         puts("Request not accepted. Do not retry.");
         return 77;
     }
+#ifdef ORCHARD_PEER_LATE
+    puts("Request accepted. Checking peer startup, not AirDrop delivery.");
+    for (unsigned i=0;i<80;++i) {
+        usleep(100000);
+        if (number(card,CFSTR("OrchardPeerStartHistory"),11)) {
+            puts("The driver observed a paired port. Check ./orchard airdrop for a current Apple claim.");
+            return 0;
+        }
+    }
+#else
     for (unsigned i=0;i<50;++i) {
         usleep(100000);
         if (!property(card,CFSTR("OrchardPeerPolicyHistory"))) continue;
@@ -112,13 +153,16 @@ static int run(io_service_t card,io_service_t pump,bool request) {
 #endif
         return 0;
     }
+#endif
     puts("No confirmed result. Do not retry. Check ./orchard airdrop.");
     return 77;
 }
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
-#ifdef ORCHARD_STATION_SAMPLE
+#ifdef ORCHARD_PEER_LATE
+        if (argc>2 || (argc==2 && strcmp(argv[1],"--start-once"))) return 2;
+#elif defined(ORCHARD_STATION_SAMPLE)
         if (argc>2 || (argc==2 && strcmp(argv[1],"--sample-once"))) return 2;
 #else
         if (argc>2 || (argc==2 && strcmp(argv[1],"--read-once"))) return 2;

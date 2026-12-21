@@ -33,12 +33,14 @@ def check_live():
     ir.attend()
     status = ir.snapshot()
     login = login_snapshot()
+    profile = state.automatic_profile(login) if login else None
     require(login and status and status[0] == login["boot_session"] and status[2] in (state.IDLE, ir.DONE)
-            and state.automatic_profile(login) == "peer.cfg" and login.get("auto_gtx_loaded") is True,
-            "Expected Peer login with the independent camera idle, not an interrupted test")
+            and profile in ("run.cfg", "peer.cfg") and login.get("auto_gtx_loaded") is True,
+            "Expected Run or Peer login with the independent camera idle, not an interrupted test")
+    station = auto.RUN_UUID if profile == "run.cfg" else auto.PEER_UUID
     loaded = ir.camera.run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
     require(auto.loaded_once(loaded, state.GPU, "0.1.0", auto.CAPTURE_UUID) and
-            auto.loaded_once(loaded, state.WIFI, "1.0.0", auto.PEER_UUID),
+            auto.loaded_once(loaded, state.WIFI, "1.0.0", station),
             "Running GTX and peer drivers do not match")
     return login
 
@@ -80,6 +82,9 @@ def attended(root, mounts, pair):
     with (HELPERS / "request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         login = check_live()
+        if state.automatic_profile(login) == "run.cfg":
+            from stage_wireless import RUN, check_run
+            lease.checked_entry(mounts[0], RUN, lease.inventory(RUN.profile), check_run)
         helper = reader(root)
         require(subprocess.run([helper], timeout=10).returncode == 0,
                 "Unavailable GTX, AC, Intel panel, mapper or separate en1 default route")

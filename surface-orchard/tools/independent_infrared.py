@@ -3,6 +3,7 @@ import fcntl
 import os
 import subprocess
 import sys
+import time
 
 import camera_runtime as camera
 import fusion_state as state
@@ -69,6 +70,49 @@ def attend():
             "Require AC power and the Intel display")
 
 
+def preview_state(identity):
+    """Only status and the remaining lease. Never open an input or fetch a frame."""
+    nodes = camera.registry("-k", "orchard,front-scene-trial", 2)
+    mode, observed = auto.color(nodes, passive=True)
+    require(mode == "rgb-ready" and type(observed) is int and observed == identity,
+            "Passive camera changed. Do not retry.")
+    cam, = nodes[0]["IORegistryEntryChildren"]
+    value = state.check_camera(cam, passive=True)
+    if value == state.ARMED:
+        remaining = cam["InfraredPreviewDeadlineUS"] - state.uptime_us()
+        require(remaining <= 30_000_000, "Invalid IR deadline")
+        return value, max(0, remaining)
+    return value, 0
+
+
+def view_once(session, identity):
+    value, remaining = preview_state(identity)
+    if value != state.ARMED or not remaining:
+        print("No active IR approval. Do not retry.")
+        return 77
+    # The existing viewer rechecks authorization on click, not on activation.
+    print(f"Click Still once now, even if the old label says locked ({remaining / 1e6:.1f}s remaining). "
+          "Verify the indicator goes off.", flush=True)
+    end = time.monotonic() + remaining / 1e6 + 4
+    subprocess.run(["/usr/bin/open", str(camera.VIEWER)], check=True, timeout=5)
+    while time.monotonic() < end:
+        value, remaining = preview_state(identity)
+        if value == DONE:
+            if not camera_clients_present():
+                require(snapshot() == (session, identity, DONE), "Unconfirmed IR release. Do not retry.")
+                print("Driver reports passive exposure stopped and camera client closed. "
+                      "Check the still in the viewer; no image was read here.")
+                return 0
+        elif value == state.ARMED:
+            if not remaining:
+                break
+        elif value != (*TESTED[:3], "consumed"):
+            break
+        time.sleep(0.5)
+    print("No confirmed IR completion and release. Check the indicator. Do not retry.")
+    return 77
+
+
 def prepare_still(first, *, viewer=False):
     session, identity, status = first
     require(status == state.IDLE, "Not a new check. Do not repeat the request.")
@@ -109,9 +153,9 @@ def prepare_still(first, *, viewer=False):
                     camera.verify_stream_release(("11",)) == team, "Viewer changed. Do not retry.")
             attend()
         require(snapshot() == (session, identity, after), "Unconfirmed IR transition. Do not retry.")
-    print("On Surface Infrared Camera, click Still once now. Verify the light goes off.", flush=True)
     if viewer:
-        subprocess.run(["/usr/bin/open", str(camera.VIEWER)], check=True, timeout=5)
+        return view_once(session, identity)
+    print("On Surface Infrared Camera, click Still once now. Verify the light goes off.", flush=True)
     return 0
 
 

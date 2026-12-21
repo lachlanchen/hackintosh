@@ -98,6 +98,43 @@ class Passive(unittest.TestCase):
             self.assertEqual(ir.run(prepare=True), 77)
             run.assert_not_called()
 
+    def test_passive_status_uses_driver_deadline_and_original_service(self):
+        self.change(state.ARMED)
+        self.cam["InfraredPreviewDeadlineUS"] = 3300000
+        with (patch.object(ir.camera, "registry", return_value=self.nodes),
+              patch.object(state, "uptime_us", side_effect=[1000000, 3300001, 1])):
+            self.assertEqual(ir.preview_state(83), (state.ARMED, 2300000))
+            self.assertEqual(ir.preview_state(83), (state.ARMED, 0))
+            self.assertRaises(ValueError, ir.preview_state, 84)
+            self.cam["InfraredPreviewDeadlineUS"] = 30000002
+            self.assertRaises(ValueError, ir.preview_state, 83)
+
+    def test_view_once_reports_release_not_pixels_or_a_second_capture(self):
+        pending = (state.ARMED, 1000000)
+        done = (ir.DONE, 0)
+        consumed = ((*ir.TESTED[:3], "consumed"), 0)
+        for readings, result in (([pending, consumed, done, done], 0),
+                                 ([(state.ARMED, 0)], 77),
+                                 ([pending, (state.ARMED, 0)], 77),
+                                 ([pending, (ir.TESTED, 0)], 77)):
+            with (self.subTest(result=result),
+                  patch.object(ir, "preview_state", side_effect=readings),
+                  patch.object(ir, "camera_clients_present", side_effect=[True, False]),
+                  patch.object(ir.time, "sleep"),
+                  patch.object(ir, "snapshot", return_value=("boot", 83, ir.DONE)) as checked,
+                  patch.object(ir.subprocess, "run") as launched):
+                self.assertEqual(ir.view_once("boot", 83), result)
+                self.assertEqual(checked.call_count, int(result == 0))
+                if len(readings) == 1:
+                    launched.assert_not_called()
+                else:
+                    launched.assert_called_once_with(["/usr/bin/open", str(ir.camera.VIEWER)], check=True, timeout=5)
+        with (patch.object(ir, "preview_state", side_effect=[pending, done]),
+              patch.object(ir, "camera_clients_present", return_value=False),
+              patch.object(ir, "snapshot", return_value=("different", 83, ir.DONE)),
+              patch.object(ir.subprocess, "run")):
+            self.assertRaises(ValueError, ir.view_once, "boot", 83)
+
     def test_guided_still_requires_a_published_device_and_fresh_viewer(self):
         first = ("stable", 83, state.IDLE)
         rows = [(first[0], first[1], row) for _, a, b in ir.STEPS for row in (a, b)]
@@ -119,6 +156,10 @@ class Passive(unittest.TestCase):
                 if fault == "busy":
                     readings[0] = ValueError("camera client")
                 stack.enter_context(patch.object(ir, "snapshot", side_effect=readings))
+                stack.enter_context(patch.object(ir, "preview_state", side_effect=[(state.ARMED, 15000000),
+                                                                                  (ir.DONE, 0)]))
+                stack.enter_context(patch.object(ir, "camera_clients_present", return_value=False))
+                readings.append((first[0], first[1], ir.DONE))
                 if fault:
                     with self.assertRaises(ValueError):
                         ir.prepare_still(first, viewer=True)

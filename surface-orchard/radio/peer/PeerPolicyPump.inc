@@ -6,7 +6,11 @@ IOReturn OrchardPeerPump::setProperties(OSObject *value) {
         IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)!=kIOReturnSuccess)
         return kIOReturnNotPrivileged;
     auto *d=OSDynamicCast(OSDictionary,value);
-#ifdef ORCHARD_CHANNEL_MAP
+#ifdef ORCHARD_PEER_LATE
+    if (!d || d->getCount()!=1) return kIOReturnUnsupported;
+    const bool start=d->getObject("StartSurfacePeerOnce")==kOSBooleanTrue;
+    if (!start && d->getObject("ReadPolicyAndStationTimeOnce")!=kOSBooleanTrue)
+#elif defined(ORCHARD_CHANNEL_MAP)
     if (!d || d->getCount()!=1 || d->getObject("ReadPolicyAndStationTimeOnce")!=kOSBooleanTrue)
 #else
     if (!d || d->getCount()!=1 || d->getObject("ReadDualChannelPolicyOnce")!=kOSBooleanTrue)
@@ -16,13 +20,45 @@ IOReturn OrchardPeerPump::setProperties(OSObject *value) {
     uint64_t now=0,empty=0;
     absolutetime_to_nanoseconds(mach_continuous_time(),&now);
     IOLockLock(lock);
+#ifdef ORCHARD_PEER_LATE
+    if (start) {
+        const bool ready=!providerEnding && !deferred && !isInactive() && !closing &&
+            phase==Phase::fresh && now && now!=UINT64_MAX &&
+            !__atomic_load_n(&policyStamp,__ATOMIC_ACQUIRE);
+        const bool accepted=ready && __atomic_compare_exchange_n(&startStamp,&empty,now,false,
+                                                                  __ATOMIC_RELEASE,__ATOMIC_RELAXED);
+        IOLockUnlock(lock);
+        return accepted ? kIOReturnSuccess : ready ? kIOReturnExclusiveAccess : kIOReturnNotReady;
+    }
+#endif
     const bool ready=!providerEnding && !deferred && !isInactive() &&
+#ifdef ORCHARD_PEER_LATE
+        !__atomic_load_n(&startStamp,__ATOMIC_ACQUIRE) &&
+#endif
         (phase==Phase::finished || (phase==Phase::fresh && !closing)) && now && now!=UINT64_MAX;
     const bool accepted=ready && __atomic_compare_exchange_n(&policyStamp,&empty,now,false,
                                                               __ATOMIC_RELEASE,__ATOMIC_RELAXED);
     IOLockUnlock(lock);
     return accepted ? kIOReturnSuccess : ready ? kIOReturnExclusiveAccess : kIOReturnNotReady;
 }
+
+#ifdef ORCHARD_PEER_LATE
+bool OrchardPeerPump::pendingStart() const {
+    const auto t=__atomic_load_n(&startStamp,__ATOMIC_ACQUIRE);
+    return t && t!=UINT64_MAX;
+}
+
+// No timer or saved host pointer. Consume the request on an existing
+// station turn, never on login, interface publication or an old join.
+bool OrchardPeerPump::claimStartLocked() {
+    if (!pendingStart()) return false;
+    const uint64_t requestedAt=__atomic_exchange_n(&startStamp,UINT64_MAX,__ATOMIC_ACQ_REL);
+    uint64_t now=0;
+    absolutetime_to_nanoseconds(mach_continuous_time(),&now);
+    return requestedAt && requestedAt!=UINT64_MAX && now!=UINT64_MAX &&
+        now>=requestedAt && now-requestedAt<5000000000ULL;
+}
+#endif
 
 uint64_t OrchardPeerPump::takePolicy() {
     uint64_t stamp=__atomic_load_n(&policyStamp,__ATOMIC_ACQUIRE);

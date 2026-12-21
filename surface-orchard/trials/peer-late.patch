@@ -1,0 +1,31 @@
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -905,7 +905,3 @@
+-void MarvellW8897Controller::primePeer(OrchardInfra *source) {
+-    auto q=getWorkQueue();
+-    if (q && q->inGate() && source && source==wifi && source->getBSDInterface() &&
+-        !__atomic_load_n(&fStopping,__ATOMIC_ACQUIRE) && !isInactive() &&
+-        __atomic_load_n(&radioState,__ATOMIC_ACQUIRE)==1 && fMlanContext && peerPump)
+-        (void)peerPump->prime(this,fMlanContext);
+-}
++void MarvellW8897Controller::primePeer(OrchardInfra *) {
++    // Only the MLAN worker can consume a desktop request, never power or scan.
++}
+@@ -918,4 +914,7 @@
+ uint64_t MarvellW8897Controller::takePeerPolicy() {
+     if (__atomic_load_n(&fStopping,__ATOMIC_ACQUIRE) || !peerPump || isInactive()) return 0;
++    if (peerPump->pendingStart() && fMlanContext &&
++        __atomic_load_n(&radioState,__ATOMIC_ACQUIRE)==1)
++        (void)peerPump->prime(this,fMlanContext);
+     return peerPump->takePolicy();
+ }
+--- a/orchard/NativeHost.inc
++++ b/orchard/NativeHost.inc
+@@ -74,4 +74,6 @@
+     bool armed=false;
+-    if (ok && !isShuttingDown(host)) {
++    // Reserve the first probe, not a port. Auto-join must not spend the
++    // 100 ms GET window before the desktop and Apple's typed CREATE.
++    if (ok && !isShuttingDown(host) && offerPeer(host)) {
+         t_u8 address[6]={};
+         const auto proof=orchard_station_snapshot(host->address,address);

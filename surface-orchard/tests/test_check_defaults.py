@@ -117,7 +117,22 @@ class DefaultTests(unittest.TestCase):
                                         self.assertRaises(ValueError, defaults.check_usb, root)
                                         with patch.object(wifi, "PEER_TREE", defaults.fingerprint(peer)):
                                             defaults.check_usb(root)
-                                            self.assertIn("configfile /peer.cfg with no second hotkey", out.getvalue())
+                                            self.assertNotIn("configfile /peer.cfg", out.getvalue())
+                                            self.assertIn("progress-bar stall reported", out.getvalue())
+                                            self.assertTrue(out.getvalue().strip().endswith(
+                                                "configfile /ready.cfg with no second hotkey."))
+                                            run_cfg = root / "run.cfg"
+                                            run_cfg.write_bytes(wifi.RUN.shortcut)
+                                            self.assertRaises(ValueError, defaults.check_usb, root)
+                                            (root / "SB2/run").mkdir()
+                                            self.assertRaises(ValueError, defaults.check_usb, root)
+                                            with patch.object(wifi, "RUN_TREE", defaults.fingerprint(manual)):
+                                                defaults.check_usb(root)
+                                                self.assertIn("configfile /run.cfg with no second hotkey", out.getvalue())
+                                                run_cfg.write_bytes(wifi.PEER.shortcut)
+                                                self.assertRaises(ValueError, defaults.check_usb, root)
+                                            run_cfg.unlink()
+                                            (root / "SB2/run").rmdir()
                                             peer_cfg.write_bytes(wifi.READY.shortcut)
                                             self.assertRaises(ValueError, defaults.check_usb, root)
                                         peer_cfg.unlink()

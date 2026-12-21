@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerTarget.h"
+#if defined(ORCHARD_PEER_LATE) && (!defined(ORCHARD_PEER_START) || !defined(ORCHARD_CHANNEL_MAP) || !defined(ORCHARD_PEER_POLICY))
+#error "Deferred discovery requires the mapped, policy-aware peer owner"
+#endif
 #ifndef ORCHARD_PEER_CORE
 #error "Not part of the daily station"
 #endif
@@ -21,6 +24,9 @@ public:
     bool arm(MarvellW8897Controller *,Host *,uint64_t);
 #ifdef ORCHARD_PEER_STANDBY
     bool prime(MarvellW8897Controller *,Host *);
+#ifdef ORCHARD_PEER_LATE
+    bool pendingStart() const;
+#endif
 #endif
     bool measured(MarvellW8897Controller *,Host *,uint64_t);
 #ifdef ORCHARD_PEER_TURNS
@@ -72,6 +78,10 @@ private:
 #endif
 #ifdef ORCHARD_PEER_POLICY
     uint64_t policyStamp=0;
+#ifdef ORCHARD_PEER_LATE
+    uint64_t startStamp=0;
+    bool claimStartLocked();
+#endif
 #endif
 #ifdef ORCHARD_PEER_DEVICE
     uint32_t homeStatus=0,homeTurns=0;

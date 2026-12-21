@@ -1,14 +1,90 @@
 # One boot for three attended tests
 
+## Run
+
+**Original 15-inch Surface Book 2 on 24G720 only. Not a generic EFI.**
+Run keeps the 5-second OpenCore picker and the same configuration as Ready.
+Of Ready's 392 files, 389 match, the Marvell and GTX executables differ,
+and the optional EFI application is absent. The only GRUB action is
+chainloading `/SB2/run/OpenCore.efi`. No cache check or second selection.
+
+1. Use plain macOS until `./orchard check-defaults --usb "$KINGSTON"`
+   actually lists **run.cfg**. Never unplug a busy drive to force publication.
+2. At the Surface, save work, shut down and leave the base, charger,
+   independent adapter and prepared Kingston connected. Power on holding
+   Volume Down. Press `c` at GRUB, type **`configfile /run.cfg`**, press
+   Return and choose macOS. Sign in. No A or T. If startup fails, return
+   to plain macOS without the Kingston. Do not repeatedly try a stalled entry.
+3. Check `./orchard startup` and `./orchard wifi-link`. The independent
+   station, Bluetooth, cameras on demand, touch agent and typing guard
+   need no peer, GPU or IR command. Keep Camera closed during diagnostics.
+4. On AC with work saved, screen visible, camera lights off and the
+   separate en1 link primary, run `./orchard peer-start` for a read-only
+   check. After joining on a supported primary and checking recovery,
+   use a foreground local Terminal for **one** request:
+
+```sh
+sudo -v
+./orchard peer-start --start --usb "$KINGSTON"
+./orchard airdrop
+./orchard continuity --events
+./orchard continuity --handoff
+```
+
+Confirm `PEER` only if still present. This can stall the machine.
+The [driver](NATIVE-WIFI.md#desktop-peer-startup) consumes one short
+request, **not** a standing authorization. Opening the AirDrop pane in
+Finder, seeing the other device and receiving a test file are different
+results. Check the [two directions and paste](DAILY-USE.md#continuity).
+No clipboard or radio settings change is made by the checks above.
+
+Run the [GTX board read](NVIDIA-RESEARCH.md#peer-board-copies) and
+[guided passive infrared test](CAMERA.md#independent-passive-infrared)
+separately. Each needs its own live checks and a local operator.
+Stop after a blackout, unexpected indicator, power loss or interrupted
+driver request. Do not infer success from the menu, a saved report or
+the presence of a driver. Never flash or run a diagnostic board copy.
+
+### Reproduce Run
+
+Use the Peer station build with `--late` added to `--peer-start`.
+Run both sanitizer variants in separate directories. The station, launcher,
+login observer and desktop helper are bound to this version. For the latter,
+place the following output under each reviewed station build, outside the kext:
+
+```sh
+xcrun clang -fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible \
+  -DORCHARD_PEER_LATE '-DORCHARD_DESKTOP_UUID="61E39F31-5BFC-36B9-8BCB-A644B78EA0E4"' \
+  -framework Foundation -framework CoreGraphics -framework SystemConfiguration \
+  -framework IOKit radio/peer/request_policy.m -o "$RADIO1/request-peer"
+python3 -B tools/stage_wireless.py --run prepare "$RADIO1" "$RADIO2"
+python3 -B tools/stage_wireless.py --run review
+```
+
+Only on the original machine with both separate recovery volumes verified:
+`--run publish` adds the profile without changing an existing entry. Use
+`--run check` for readback. The installed Ubuntu recovery mount must be
+read-only. The original Peer directory is retained as a reference, not
+selected. No new USB data slot is needed.
+
+**December 21, offline:** two builds matched with 1,084 imports. The
+private 391-file profile validated, including the GPU's 328 imports and
+the mapped camera's 383 Apple plus three serial imports. The
+[virtual firmware check](../tools/check_mapper_vm.py) with
+`--grub-dir "$UBUNTU_BOOT" --desktop` passed the control, candidate,
+two legacy cases, two current cases and return on a synthetic USB disk.
+Both the test disk and synthetic boot argument record were unchanged.
+This checks GRUB, OpenCore and variable selection only, not macOS or PCI.
+
 ## Peer
 
-**Next attended test, original 15-inch Surface Book 2 on 24G720 only.**
-Save work and shut down. Leave the base, AC adapter, independent network
-adapter and prepared Kingston attached. Hold Volume Down while powering
-on. At GRUB press `c`, enter **`configfile /peer.cfg`** and press Return.
-No second key. The optional cache reader returns to GRUB, then OpenCore
-continues after five seconds. Choose macOS, sign in, leave Camera closed.
-No need to photograph the reader. Do not restart remotely for this test.
+**Retired for boot selection.** The owner saw a later progress-bar
+stall on December 21 and returned to plain macOS. The USB record checked
+twice: no RAM cache and zero ROM bytes. The optional EFI reader's
+`EFI_NOT_FOUND` result (14) accounts for GRUB's error, not necessarily
+the later stall. The prior boot's logs do not locate that stall.
+No new image or cache-reader retry is required. The following describes
+the older profile for comparison, not a recommendation to start it.
 
 This keeps Ready's independent AC radio, login Wi-Fi power, Bluetooth
 startup, color video on demand, touchscreen and Type Cover typing guard.

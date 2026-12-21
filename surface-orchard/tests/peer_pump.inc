@@ -4,6 +4,15 @@
 #endif
 #include "PeerPump.inc"
 
+static OrchardPeerPump *installedPump(MarvellW8897Controller *card) {
+    auto *p=OrchardPeerPump::install(card);
+#ifdef ORCHARD_PEER_LATE
+    assert(p);
+    allowPeer(p);
+#endif
+    return p;
+}
+
 static unsigned dispatches;
 static bool acceptManagement;
 bool OrchardPeerOwner::management() {
@@ -20,7 +29,7 @@ static void edge() {
         Scenario s;
         auto &c=s.c;
         c.work.gate=false;
-        auto *p=OrchardPeerPump::install(&c);
+        auto *p=installedPump(&c);
         assert(p && !p->measured(&c,&s.host,21) && p->arm(&c,&s.host,21));
         fire();
         auto *port=s.client();
@@ -95,6 +104,9 @@ static void edge() {
 #endif
 
 static void pump() {
+#ifdef ORCHARD_PEER_LATE
+    lateGate();
+#endif
 #ifdef ORCHARD_PEER_POLICY
     policyGate();
 #endif
@@ -115,7 +127,7 @@ static void pump() {
         Scenario s;
         auto &c=s.c;
         c.work.gate=false;
-        auto *p=OrchardPeerPump::install(&c);
+        auto *p=installedPump(&c);
         assert(p && p->refs==1 && p->provider==&c && !scheduled->pending);
         assert(!p->arm(nullptr,&s.host,21) && !p->arm(&c,nullptr,21) && !p->arm(&c,&s.host,0));
         assert(!p->arm(&c,&s.host,uint64_t(UINT32_MAX)+1));
@@ -219,7 +231,7 @@ static void pump() {
     }
     for (unsigned i=0;i<64;++i) {
         Scenario s;
-        auto *p=OrchardPeerPump::install(&s.c);
+        auto *p=installedPump(&s.c);
         std::atomic<unsigned> wins{0};
         auto begin=[&]() { if (p->arm(&s.c,&s.host,21)) ++wins; };
         std::thread contender(begin);
@@ -239,7 +251,7 @@ static void pump() {
     }
     for (unsigned i=0;i<64;++i) {
         Scenario s;
-        auto *p=OrchardPeerPump::install(&s.c);
+        auto *p=installedPump(&s.c);
         bool armed=false,defer=false;
         auto arm=[&] { armed=p->arm(&s.c,&s.host,21); };
         auto stop=[&] { assert(p->willTerminate(&s.c,87)); };

@@ -46,7 +46,11 @@ bool OrchardPeerPump::schedule(MarvellW8897Controller *c,Host *h,uint64_t genera
         return true;
     }
 #endif
-    const bool startNow=!closing && phase==Phase::fresh;
+    const bool startNow=!closing && phase==Phase::fresh
+#ifdef ORCHARD_PEER_LATE
+        && !providerEnding && !deferred && claimStartLocked()
+#endif
+        ;
     if (startNow) {
         phase=Phase::active;
         controller=c;

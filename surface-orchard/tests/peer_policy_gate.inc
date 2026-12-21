@@ -15,11 +15,18 @@ struct IOUserClient {
 static const bool trueValue=true;
 static const bool *const kOSBooleanTrue=&trueValue;
 struct OSDictionary : OSObject {
+#ifdef ORCHARD_PEER_LATE
+    bool late=false;
+#endif
     unsigned count=1;
     const bool *value=kOSBooleanTrue;
     unsigned getCount() const { return count; }
     const bool *getObject(const char *key) const {
-#ifdef ORCHARD_CHANNEL_MAP
+#ifdef ORCHARD_PEER_LATE
+        if (!std::strcmp(key,"StartSurfacePeerOnce")) return late ? value : nullptr;
+        assert(!std::strcmp(key,"ReadPolicyAndStationTimeOnce"));
+        if (late) return nullptr;
+#elif defined(ORCHARD_CHANNEL_MAP)
         assert(!std::strcmp(key,"ReadPolicyAndStationTimeOnce"));
 #else
         assert(!std::strcmp(key,"ReadDualChannelPolicyOnce"));
@@ -29,6 +36,50 @@ struct OSDictionary : OSObject {
 };
 static OSDictionary *validDictionary;
 #define OSDynamicCast(t,obj) ((obj)==validDictionary ? validDictionary : nullptr)
+
+#ifdef ORCHARD_PEER_LATE
+static void allowPeer(OrchardPeerPump *p) {
+    OSDictionary d;
+    d.late=true;
+    policyAC=policyAdmin=true;
+    policyUid=0;
+    validDictionary=&d;
+    assert(!p->pendingStart() && p->setProperties(&d)==kIOReturnSuccess);
+    assert(p->pendingStart() && !p->takePolicy());
+    assert(p->setProperties(&d)==kIOReturnExclusiveAccess);
+    d.late=false;
+    assert(p->setProperties(&d)==kIOReturnNotReady);
+    validDictionary=nullptr;
+}
+
+static void lateGate() {
+    for (unsigned i=0;i<64;++i) {
+        Scenario s;
+        auto *p=OrchardPeerPump::install(&s.c);
+        assert(p && !p->pendingStart());
+        assert(!p->prime(&s.c,&s.host) && !p->arm(&s.c,&s.host,21) && !scheduled->pending);
+        OSDictionary d;
+        d.late=true;
+        validDictionary=&d;
+        policyUid=501;
+        policyAdmin=policyAC=true;
+        assert(p->setProperties(&d)==kIOReturnNotPrivileged);
+        policyUid=0;
+        policyAC=false;
+        assert(p->setProperties(&d)==kIOReturnNotReady && !p->pendingStart());
+        allowPeer(p);
+        assert(!scheduled->pending);
+        if (i%2) now+=5000000000ULL; else --now;
+        assert(!p->prime(&s.c,&s.host) && !p->pendingStart());
+        now=100000;
+        assert(!p->arm(&s.c,&s.host,21) && !scheduled->pending);
+        p->detach(&s.c);
+        p->release();
+    }
+    assert(!scheduled && !pumpLocks && !objects);
+    puts("Attended peer: no startup on power/join, expired and reversed grants refused.");
+}
+#endif
 
 static void policyGate() {
     for (unsigned i=0;i<64;++i) {

@@ -22,7 +22,7 @@ static void capabilityCache() {
             if (i<=Card::discardWrite) r.error=static_cast<Card::Fault>(i);
             if (i>=firstBit && !foreign) r.bits[(i-firstBit)/8]^=1u<<((i-firstBit)%8);
             c.work.gate=false;
-            auto *p=OrchardPeerPump::install(&c);
+            auto *p=installedPump(&c);
             assert(p && p->arm(&c,&s.host,21));
             fire();
             auto *port=s.client();
