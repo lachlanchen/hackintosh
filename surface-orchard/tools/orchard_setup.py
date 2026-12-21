@@ -79,7 +79,9 @@ def main(argv=None):
     defaults = commands.add_parser("check-defaults", allow_abbrev=False,
                                    help="verify installed daily services independently of the running profile")
     defaults.add_argument("--usb", type=Path, metavar="MOUNT",
-                          help="also check the mounted Kingston Work defaults, Step and Bridge profiles")
+                          help="also check Kingston boot files, menus and automatic profiles")
+    defaults.add_argument("--run", action="store_true",
+                          help="with --usb, verify Run recovery media and local peer, GTX and passive IR tools")
     defaults.add_argument("--efi", type=Path, metavar="MOUNT",
                           help="also check an already mounted, read-only internal EFI")
     base = commands.add_parser("daily-base", allow_abbrev=False,
@@ -287,7 +289,9 @@ def main(argv=None):
         return run(args.usb, start=args.start, finder=args.finder)
     if args.action == "check-defaults":
         from check_defaults import check
-        return check(args.efi, usb=args.usb)
+        if args.run and args.usb is None:
+            p.error("check-defaults --run needs --usb MOUNT")
+        return check(args.efi, usb=args.usb, run=args.run)
     if args.action == "daily-base":
         if args.new is not None or args.new_guarded is not None:
             from daily_base import working_copy

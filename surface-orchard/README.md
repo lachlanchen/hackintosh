@@ -39,8 +39,9 @@ separate attended actions after login. Testing the loader in a virtual
 machine does not establish a Surface boot, CUDA or AirDrop.
 The older [One T](docs/FUSION.md#one) manual
 profile intentionally holds the radio during GPU tests.
-These entries are machine specific, not installers. To check the mounted
-USB without changing it, use `./orchard check-defaults --usb "$KINGSTON"`.
+These entries are machine specific, not installers. **Before Run** use
+`./orchard check-defaults --usb "$KINGSTON" --run` on the original Mac.
+This checks both recovery volumes and the local tools without starting a trial.
 
 **Tested AC boot:** [`configfile /auto.cfg`](docs/FUSION.md#auto)
 on the prepared Kingston goes directly to OpenCore. No A or T key. The
@@ -155,8 +156,10 @@ needs review; the check never changes it.
 **Before another test boot:** `./orchard check-defaults --usb /Volumes/ubuntu`
 also checks the mounted Kingston's EFI loaders, GRUB configuration, Work,
 Proof, Step, Bridge, Dock and One files and eleven menus that default to Work.
-GRUB itself still defaults to Ubuntu. No internal Ubuntu mount is needed. This is
-not a substitute for the full recovery check before a hardware test.
+GRUB itself still defaults to Ubuntu. No internal Ubuntu mount is needed for
+this basic check. For [Run](docs/FUSION.md#run) add `--run` with both
+original recovery volumes mounted separately. A successful preflight is
+not a substitute for the recovery and live checks after login.
 Read `./orchard results` from any boot to see the last
 [local GPU and radio result](docs/FUSION.md#local-results).
 Do not reboot or repeat firmware startup just to recover that output.

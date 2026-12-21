@@ -1,4 +1,4 @@
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from io import StringIO
 import os
 from pathlib import Path
@@ -193,7 +193,40 @@ class DefaultTests(unittest.TestCase):
                 self.assertRaises(ValueError,defaults.check_usb,root)
         with patch.object(defaults,"check",return_value=0) as check:
             self.assertEqual(orchard_setup.main(["check-defaults","--usb","/Volumes/ubuntu"]),0)
-            check.assert_called_once_with(None,usb=Path("/Volumes/ubuntu"))
+            check.assert_called_once_with(None, usb=Path("/Volumes/ubuntu"), run=False)
+
+    def test_run_boot_hint_requires_a_complete_preflight(self):
+        import check_restart
+        usb = Path("/Volumes/usb")
+        cli = ["check-defaults", "--usb", str(usb)]
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            orchard_setup.main(["check-defaults", "--run"])
+        with ExitStack() as stack:
+            for name in ("dispatch", "menu", "camera_job", "verify_stream_release", "touch",
+                         "early_installed", "login_power"):
+                stack.enter_context(patch.object(defaults, name, return_value=True))
+            stack.enter_context(patch.object(defaults.os, "getuid", return_value=501))
+            stack.enter_context(patch.object(defaults.os, "geteuid", return_value=501))
+            stack.enter_context(patch.object(defaults.os.path, "lexists", return_value=False))
+            stack.enter_context(patch.object(defaults, "startup_profile", return_value="normal"))
+            stack.enter_context(patch.object(defaults, "report",
+                                             return_value={"macos_build": "24G720", "ac_power": True}))
+            route = stack.enter_context(patch.object(check_restart, "route_present", return_value=True))
+            regular = stack.enter_context(patch.object(defaults, "check_usb"))
+            preflight = stack.enter_context(patch.object(defaults, "run_inputs"))
+            with redirect_stdout(StringIO()):
+                self.assertEqual(orchard_setup.main(cli), 0)
+                regular.assert_called_once_with(usb)
+                preflight.assert_not_called()
+            for connected, failure in ((True, None), (False, None), (True, ValueError("missing helper"))):
+                route.return_value = connected
+                preflight.side_effect = failure
+                with redirect_stdout(StringIO()) as out:
+                    ok = connected and failure is None
+                    self.assertEqual(orchard_setup.main(cli + ["--run"]), 0 if ok else 77)
+                    preflight.assert_called_with(usb)
+                    self.assertEqual("configfile /run.cfg" in out.getvalue(), ok)
+            regular.assert_called_once_with(usb)
 
     def test_selected_profile_is_not_evidence_for_installed_files(self):
         data = {"macos_build": "24G720", "compute_trial": "physical-v2", "ac_power": True}

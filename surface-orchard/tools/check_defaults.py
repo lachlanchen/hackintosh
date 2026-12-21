@@ -117,7 +117,7 @@ def direct_entries(usb):
     return present
 
 
-def check_usb(usb):
+def check_usb(usb, *, recommend=True):
     """Read the mounted Work default, manual menus and independent profiles."""
     import stage_fusion as base
     import stage_owner as owner
@@ -173,6 +173,8 @@ def check_usb(usb):
         print("  OK: direct automatic profiles:", ", ".join(t.slug + ".cfg" for t, _, _ in direct))
         if has_cache_check:
             print("  OK: optional GPU cache reader present, not part of default boot.")
+        if not recommend:
+            return
         # Peer reached GRUB but the owner reported a later macOS stall. Keep
         # verifying that entry without recommending it as a fallback.
         preferred = next((t for t, _, _ in reversed(direct) if t.slug != "peer"), None)
@@ -182,12 +184,40 @@ def check_usb(usb):
             print(f"Kingston GRUB defaults to Ubuntu. Use configfile /{preferred.slug}.cfg with no second hotkey.")
         else:
             print("No recommended automatic trial. Disconnect Kingston for normal macOS.")
-    else:
+    elif recommend:
         print("Kingston GRUB defaults to Ubuntu. In configfile /one.cfg wait five seconds or press A for Work.")
         print("Only T in one.cfg selects manual GTX and radio checks. This is not a hardware test.")
 
 
-def check(esp=None, *, usb=None):
+def run_inputs(usb):
+    """Reuse the actual post-login checks that do not require a live trial."""
+    import gp106_board_copy as board
+    import gp106_capture as capture
+    import independent_infrared as ir
+    import peer_start as peer
+
+    mounts, pair = peer.verified_media(usb, recommend=False)
+    root = peer.lease.base.ROOT
+    peer.reader(root)
+    peer.check_launcher()
+    print("  OK: Run files, recovery pair, desktop peer helper and signed AirDrop launcher.")
+    ir.helpers()
+    print("  OK: passive infrared helpers. No light or camera request.")
+    capture.check_archive(usb)
+    data = capture.verified_slot(usb, pair[0][0])
+    state, body = ("blank", b"") if data == capture.ARMED else capture.decode(data)
+    if len(body) == board.LENGTH:
+        print("  NOTE: complete USB copy present. Use gpu-rom --save instead of a live GTX read.")
+    else:
+        board.reader(root)
+        print(f"  OK: GTX capture helper; USB cache: {state}. No board request.")
+    if peer.lease.base.mounted_identity(mounts) != pair:
+        raise ValueError("Recovery volumes changed during Run preflight")
+
+
+def check(esp=None, *, usb=None, run=False):
+    if run and usb is None:
+        raise ValueError("Run verification needs the Kingston mount")
     if not os.getuid() or not os.geteuid():
         raise ValueError("Check the login jobs as the desktop user, without sudo")
     data = report()
@@ -246,12 +276,15 @@ def check(esp=None, *, usb=None):
     if usb is not None:
         from check_restart import route_present
         try:
-            check_usb(usb)
+            if run:
+                run_inputs(usb)
+            else:
+                check_usb(usb)
             if data.get("ac_power") is not True or not route_present():
                 print("  CHECK: USB automatic startup needs AC and independent en1 as the primary route.")
                 passed = False
         except (OSError, ValueError, KeyError, plistlib.InvalidFileException, subprocess.SubprocessError) as exc:
-            print("  CHECK: Kingston defaults:", exc)
+            print("  CHECK: Run preflight:" if run else "  CHECK: Kingston defaults:", exc)
             passed = False
     if esp is None:
         print("EFI not checked. --efi accepts the existing read-only internal mount.")
@@ -267,5 +300,10 @@ def check(esp=None, *, usb=None):
             print("For normal macOS, power on directly on AC and sign in within three minutes.")
         if esp is not None and usb is not None:
             print("Plain boot: disconnect Kingston while powered off. No CFG command or separate adapter required.")
+    if run:
+        if passed:
+            print("Run inputs verified: configfile /run.cfg with no second hotkey. Recheck devices after login.")
+        else:
+            print("Run inputs not confirmed. Stay on this boot. Daily startup has no Run requirement.")
     print("No boot selection, firmware start, camera capture or connection test. GTX, AWDL and IR are not daily features.")
     return 0 if passed else 77

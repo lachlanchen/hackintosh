@@ -72,17 +72,33 @@ def save_private(parent, data):
     return path
 
 
-def run(usb, *, provision=False, save=False, board=False):
-    from stage_gp106_cache import folder
+def check_archive(usb):
+    # The ROM slot was introduced with Peer. Verify its archival entry,
+    # but never select that profile or execute the optional EFI reader.
     from stage_wireless import PEER, check_peer, lease
+    files = lease.inventory(PEER.profile)
+    check_peer(PEER.profile, files)
+    lease.checked_entry(usb, PEER, files, check_peer)
+
+
+def verified_slot(usb, device, *, provision=False):
+    from stage_gp106_cache import folder
+    with folder(usb, device) as root:
+        if provision:
+            create_slot(root, device)
+        data = read_slot(root, device)
+        require(read_slot(root, device) == data, "Changed slot on second read")
+    return data
+
+
+def run(usb, *, provision=False, save=False, board=False):
+    from stage_wireless import lease
 
     require(os.getuid() == os.geteuid() != 0 and sum((provision, save, board)) <= 1,
             "Select one operation as the signed-in user")
     original = lease.base.volume_identity(usb, internal=False)
     require(original[1], "No Kingston volume identity")
-    files = lease.inventory(PEER.profile)
-    check_peer(PEER.profile, files)
-    lease.checked_entry(usb, PEER, files, check_peer)
+    check_archive(usb)
     if provision or board:
         from check_defaults import check_usb
         lease.platform()
@@ -92,11 +108,7 @@ def run(usb, *, provision=False, save=False, board=False):
         recovery = lease.verify_inputs(*mounts)[1]
         check_usb(usb)
         require(lease.base.mounted_identity(mounts) == pair and pair[0] == original, "Media changed")
-    with folder(usb, original[0]) as root:
-        if provision:
-            create_slot(root, original[0])
-        data = read_slot(root, original[0])
-        require(read_slot(root, original[0]) == data, "Changed slot on second read")
+    data = verified_slot(usb, original[0], provision=provision)
     if provision or board:
         require(lease.base.mounted_identity(mounts) == pair and lease.verify_inputs(*mounts)[1] == recovery
                 and (not provision or data == ARMED), "Recovery or slot changed")

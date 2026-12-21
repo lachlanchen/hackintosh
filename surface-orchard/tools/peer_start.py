@@ -48,7 +48,7 @@ def current():
     return station, link, status
 
 
-def verified_media(usb):
+def verified_media(usb, *, recommend=True):
     from check_defaults import check_usb
     from stage_wireless import RUN, check_run
     lease.platform()
@@ -56,18 +56,22 @@ def verified_media(usb):
     require(mounts[0] == usb, "Unexpected Kingston mount")
     pair = lease.base.mounted_identity(mounts)
     lease.verify_inputs(*mounts)
-    check_usb(usb)
+    check_usb(usb, recommend=recommend)
     lease.checked_entry(usb, RUN, lease.inventory(RUN.profile), check_run)
     require(lease.base.mounted_identity(mounts) == pair, "Recovery media changed")
     return mounts, pair
 
 
-def finder_preflight():
+def check_launcher():
     """Check the built-in UI without launching Finder or selecting a peer."""
     require(FINDER.resolve(strict=True) == FINDER and FINDER.is_dir(), "Unexpected AirDrop launcher")
     subprocess.run(["/usr/bin/codesign", "--verify", "--strict",
                     '-R=anchor apple and identifier "com.apple.finder.Open-AirDrop"', FINDER],
                    check=True, timeout=12)
+
+
+def finder_preflight():
+    check_launcher()
     bt = air.powered_controller()
     require(bt is not None, "AirDrop needs the powered Surface Bluetooth controller")
     return bt

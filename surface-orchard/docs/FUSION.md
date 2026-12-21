@@ -8,8 +8,9 @@ Of Ready's 392 files, 389 match, the Marvell and GTX executables differ,
 and the optional EFI application is absent. The only GRUB action is
 chainloading `/SB2/run/OpenCore.efi`. No cache check or second selection.
 
-1. Use plain macOS until `./orchard check-defaults --usb "$KINGSTON"`
-   actually lists **run.cfg**. Never unplug a busy drive to force publication.
+1. Use plain macOS until `./orchard check-defaults --usb "$KINGSTON" --run`
+   finishes with **Run inputs verified**. A list of profiles alone is not
+   a pass. Never unplug a busy drive to force publication.
 2. At the Surface, save work, shut down and leave the base, charger,
    independent adapter and prepared Kingston connected. Power on holding
    Volume Down. Press `c` at GRUB, type **`configfile /run.cfg`**, press
@@ -54,6 +55,23 @@ separately. Each needs its own live checks and a local operator.
 Stop after a blackout, unexpected indicator, power loss or interrupted
 driver request. Do not infer success from the menu, a saved report or
 the presence of a driver. Never flash or run a diagnostic board copy.
+
+### Before leaving plain macOS
+
+With both original volumes separately mounted, add `--run` to the daily
+USB check. It uses the same Run profile, recovery, local observer and
+helper checks used after login. It also checks Apple's signed AirDrop
+launcher without opening it, the passive IR helpers and two reads of the
+USB result slot. **No RAM cache** is a valid result. An intact 576 KiB
+copy calls for `gpu-rom --save`, not another live board read. The older
+Peer files are verified as an archive only. Nothing in this check opens
+a camera, requests a peer, changes a mount or touches the GPU.
+
+The full preflight passed on the original Surface on December 21, with
+no RAM cache and the pinned board reader available. This does not verify
+the next firmware boot, radio channel, camera output or cross-device
+transfer. A failure here does not turn off any daily device. The plain
+`./orchard check-defaults` command needs neither USB nor test helpers.
 
 ### Separating Ubuntu mounts
 

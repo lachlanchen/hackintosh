@@ -57,7 +57,8 @@ def snapshot():
 
 def helpers():
     for helper, _ in INFRARED.values():
-        require(helper.resolve(strict=True) == helper and helper.is_file() and digest(helper) == PINS[helper],
+        require(helper.resolve(strict=True) == helper and helper.is_file()
+                and os.access(helper, os.X_OK) and digest(helper) == PINS[helper],
                 "Unconfirmed IR helper")
 
 

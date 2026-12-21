@@ -1,9 +1,12 @@
+from contextlib import redirect_stdout
+from io import StringIO
 import os
 from pathlib import Path
 from struct import pack_into
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zlib import crc32
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -25,6 +28,48 @@ def checked(result):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_run_preflight_is_read_only(self):
+        import check_defaults
+        import gp106_board_copy as board
+        import independent_infrared as ir
+        import peer_start as peer
+        import stage_gp106_cache
+        mounts = (Path("/Volumes/usb"), Path("/Volumes/recovery"))
+        usb = mounts[0]
+        pair = ((71, "key"), (72, "recovery"))
+        with patch.object(peer, "verified_media", return_value=(mounts, pair)) as verify, \
+                patch.object(peer.lease.base, "mounted_identity", return_value=pair) as mounted, \
+                patch.object(peer, "reader") as station, patch.object(peer, "check_launcher") as launcher, \
+                patch.object(ir, "helpers") as helpers, patch.object(board, "reader") as reader, \
+                patch.object(slot, "check_archive") as archive, patch.object(stage_gp106_cache, "folder"), \
+                patch.object(slot, "read_slot") as read, patch.object(slot, "create_slot") as create, \
+                patch.object(peer.subprocess, "run") as spawn, redirect_stdout(StringIO()) as out:
+            read.return_value = record(state=2, body=b"")
+            check_defaults.run_inputs(usb)
+            verify.assert_called_once_with(usb, recommend=False)
+            archive.assert_called_once_with(usb)
+            launcher.assert_called_once_with()
+            helpers.assert_called_once_with()
+            station.assert_called_once_with(peer.lease.base.ROOT)
+            reader.assert_called_once_with(peer.lease.base.ROOT)
+            self.assertIn("no RAM cache", out.getvalue())
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual(read.call_args.args[1], 71)
+            read.return_value = record(body=b"\x55\xaa" + bytes(board.LENGTH - 2))
+            check_defaults.run_inputs(usb)
+            self.assertIn("gpu-rom --save", out.getvalue())
+            self.assertEqual(reader.call_count, 1)
+            read.return_value = bytes(slot.SIZE)
+            self.assertRaises(ValueError, check_defaults.run_inputs, usb)
+            read.side_effect = [slot.ARMED, record()]
+            self.assertRaisesRegex(ValueError, "second read", check_defaults.run_inputs, usb)
+            read.side_effect = None
+            read.return_value = slot.ARMED
+            mounted.return_value = (pair[0], (72, "changed"))
+            self.assertRaisesRegex(ValueError, "volumes changed", check_defaults.run_inputs, usb)
+            spawn.assert_not_called()
+            create.assert_not_called()
+
     def test_valid_checksum_is_not_a_layout_or_source_check(self):
         for size in (512, 0x7fe00, 0x80000, 0x90000):
             body = b"\x55\xaa" + bytes([0x5a]) * (size - 2)
