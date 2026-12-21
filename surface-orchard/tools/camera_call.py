@@ -8,6 +8,7 @@ import time
 from uuid import UUID
 
 import camera_runtime as camera
+import graphics_health as graphics
 
 SUFFIX = f"/{camera.IDENTIFIER}.systemextension/Contents/MacOS/OrchardFrontExtension"
 # Unified logging can name an export path rather than the installed copy.
@@ -15,6 +16,8 @@ BUILDS = {UUID("055E301F-75BB-389F-B827-C1ED28FDA3A3"): 11,
           UUID("442A6021-6D24-3913-A2A9-2D06791FEBFE"): 12,
           UUID("438B95FA-4BE6-33F0-B566-987F4CC8A447"): 13}
 INSTRUMENTED = (12, 13)
+PREDICATE = (f'process == "OrchardFrontExtension" OR ({graphics.PREDICATE} AND '
+             '(messageType == fault OR messageType == error))')
 POOL = "Orchard color stream: sustained sample allocation or conversion failure"
 STATUS = {"idle", "streaming", "stream stopped", "stream idle timeout", "stream shutdown unconfirmed",
           "stream stopped for power transition", "station mapping changed", "watchdog unavailable"}
@@ -30,13 +33,20 @@ def recent(raw, boot, start, end):
             row = json.loads(line)
             if not isinstance(row, dict) or UUID(row["bootUUID"]) != boot:
                 continue
-            build = BUILDS[UUID(row["processImageUUID"])]
             when = datetime.strptime(row["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
             path, message = row["processImagePath"], row["eventMessage"]
+            if not start <= when < end or not isinstance(path, str) or not isinstance(message, str):
+                continue
+            if path == "/kernel":
+                if (type(row["processID"]) is int and row["processID"] == 0 and
+                        row["eventType"] == "logEvent" and row["senderImagePath"] in graphics.IMAGES
+                        and graphics.recovery_message(message)):
+                    counts["graphics"] += 1
+                continue
+            if not path.endswith(SUFFIX):
+                continue
+            build = BUILDS[UUID(row["processImageUUID"])]
         except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
-            continue
-        if (not start <= when < end or not isinstance(path, str) or not path.endswith(SUFFIX) or
-                not isinstance(message, str)):
             continue
         if build in INSTRUMENTED and message == POOL:
             counts[build,"pool"] += 1
@@ -53,8 +63,8 @@ def evidence(minutes):
     boot = UUID(camera.run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip())
     end = int(time.time())
     start = end - minutes * 60
-    # A process filter avoids rendering unrelated messages on a busy Mac.
-    entries = subprocess.run(["/usr/bin/log", "show", "--process", "OrchardFrontExtension",
+    # One bounded query; do not render chat or remote desktop messages.
+    entries = subprocess.run(["/usr/bin/log", "show", "--predicate", PREDICATE,
                               "--style", "ndjson", "--no-backtrace",
                               "--start", str(datetime.fromtimestamp(start)), "--end", str(datetime.fromtimestamp(end))],
                              check=True, capture_output=True, timeout=min(90, 20 + minutes*2))
@@ -72,7 +82,7 @@ def report(minutes):
     try:
         found = evidence(minutes)
     except (OSError, ValueError, subprocess.SubprocessError):
-        print("Camera log unavailable. No call or frame assessment.")
+        print("Camera or graphics log unavailable. No call or frame assessment.")
         return 77
     print(f"Last {minutes} min, this boot:")
     for build in INSTRUMENTED:
@@ -81,9 +91,14 @@ def report(minutes):
     if found[11]:
         print(f"Camera 11 activity records {found[11]}. That release lacks the new error reports.")
     print("Registry status can outlast a call. Activity is not frame delivery. No camera opened.")
+    if found["graphics"]:
+        print("System graphics recovery messages:", found["graphics"],
+              "(not a reset count). Stop hardware tests. Not proof of a camera or call failure.")
     if (any(found[b,"pool"] or found[b,"read"] for b in INSTRUMENTED) or
             any(status not in NORMAL for status in states)):
         print("Local camera issue indicated. Do not restart the extension during a call.")
+        return 77
+    if found["graphics"]:
         return 77
     if not any(found[b] for b in INSTRUMENTED):
         print("No instrumented stream activity retained. Result unknown.")

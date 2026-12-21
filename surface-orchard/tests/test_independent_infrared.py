@@ -77,6 +77,7 @@ class Passive(unittest.TestCase):
                                   (ir.camera, "verify_stream_release")):
                     stack.enter_context(patch.object(obj, name, return_value=True))
                 stack.enter_context(patch("builtins.input", return_value="READY"))
+                stack.enter_context(patch.object(ir.graphics_health, "trial_check"))
                 calls = stack.enter_context(patch.object(ir.subprocess, "run", return_value=Mock(returncode=0)))
                 rows = observations.copy()
                 if bad < len(rows):
@@ -180,6 +181,7 @@ class Passive(unittest.TestCase):
                                   (ir.camera, "verify_stream_release")):
                     stack.enter_context(patch.object(obj, name, return_value=True))
                 stack.enter_context(patch.object(ir, "local_tools", return_value=pair))
+                stack.enter_context(patch.object(ir.graphics_health, "trial_check"))
                 stack.enter_context(patch.object(type(ir.camera.VIEWER), "resolve", return_value=ir.camera.VIEWER))
                 stack.enter_context(patch("surface_orchard.formats", return_value=0))
                 stack.enter_context(patch("builtins.input", side_effect=AssertionError("Terminal input")))
@@ -217,8 +219,10 @@ class Passive(unittest.TestCase):
         self.build.return_value = "12"
         first = ("stable", 83, state.IDLE)
         rows = [(first[0], first[1], row) for _, a, b in ir.STEPS for row in (a, b)]
-        for fault in ("no format", "stale", "unattended", "app replaced", "cancel", "busy", None):
+        for fault in ("no format", "graphics", "stale", "unattended", "app replaced", "cancel", "busy", None):
             with self.subTest(fault=fault), ExitStack() as stack:
+                stack.enter_context(patch.object(ir.graphics_health, "trial_check",
+                    side_effect=ValueError("graphics") if fault == "graphics" else None))
                 stack.enter_context(patch.object(ir, "helpers"))
                 stack.enter_context(patch.object(ir, "camera_wiring", return_value=True))
                 stack.enter_context(patch.object(ir, "attend", side_effect=[None]*5 + [
@@ -248,6 +252,9 @@ class Passive(unittest.TestCase):
                 commands = [call.args[0] for call in actions.call_args_list]
                 if fault == "no format":
                     self.assertEqual(commands, [])
+                if fault == "graphics":
+                    self.assertEqual(commands, [["/usr/bin/sudo", "-n", "-v"]])
+                    continue
                 launches = [cmd for cmd in commands if cmd[0] == "/usr/bin/open"]
                 if fault != "no format":
                     self.assertEqual(commands[1], ["/usr/bin/open", str(ir.camera.VIEWER)])

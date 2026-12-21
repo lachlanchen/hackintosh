@@ -7,6 +7,7 @@ import subprocess
 import time
 
 import fusion_state as state
+import graphics_health
 import independent_devices as auto
 import independent_infrared as ir
 import stage_lease_all as lease
@@ -135,7 +136,9 @@ def attended(root, mounts, pair, initial):
             answer = input("Type BOARD to read once without flashing or executing: ")
         except EOFError:
             answer = ""
-        require(answer == "BOARD" and time.monotonic()-start < 60 and check_live() == (login, profile) and
+        require(answer == "BOARD" and time.monotonic()-start < 60, "Not confirmed. No request.")
+        graphics_health.trial_check(login["boot_session"])
+        require(check_live() == (login, profile) and
                 lease.base.mounted_identity(mounts) == pair and reader(root) == helper and
                 time.monotonic()-start < 75, "Confirmation or live state changed. No request.")
         path = collect(root / "private", helper, login)

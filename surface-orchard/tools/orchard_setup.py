@@ -10,6 +10,7 @@ from zipfile import BadZipFile
 import audio_status
 import camera_archive as release
 import camera_setup as camera
+import graphics_health
 import surface_orchard
 import update_menu
 
@@ -18,6 +19,9 @@ def panel(restore=False):
     """Check the current panel and optionally refresh it once in the login session."""
     if os.geteuid() == 0:
         raise ValueError("Run the panel check as the logged-in desktop user, without sudo.")
+    if restore and graphics_health.report():
+        print("No display mode request. Do not repeat the cycle.")
+        return 77
     with tempfile.TemporaryDirectory(prefix="orchard-panel-") as folder:
         helper = Path(folder)/"panel-mode"
         source = Path(__file__).resolve().with_name("panel_mode.c")
@@ -47,6 +51,8 @@ def main(argv=None):
     call = commands.add_parser("camera-call", allow_abbrev=False,
                                help="check recent Orchard video status and local faults without opening the camera")
     call.add_argument("--minutes", default=3, type=int, metavar="N", help="1 to 60, default 3")
+    commands.add_parser("graphics", allow_abbrev=False,
+                        help="observe live Intel graphics errors without using the GPU")
     for action in checks:
         cmd = commands.add_parser(action, allow_abbrev=False, help=f"read-only {action} checks")
         if action == "gpu":
@@ -270,6 +276,8 @@ def main(argv=None):
             cmd.add_argument("--check", action="store_true",
                              help="check the archive, idle driver and installation prerequisites without installing")
     args = p.parse_args(argv)
+    if args.action == "graphics":
+        return graphics_health.report()
     if args.action == "camera-call":
         if not 1 <= args.minutes <= 60:
             p.error("Use --minutes from 1 to 60")

@@ -277,12 +277,13 @@ class Desktop(unittest.TestCase):
             registry.assert_called_once()
 
     def test_recheck_before_dispatch(self):
-        snapshot = ("boot", "link", "camera", "steady.cfg")
+        snapshot = (("boot",), "link", "camera", "steady.cfg")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root/"request-trial").touch()
             passed = subprocess.CompletedProcess([], 0)
             with (patch.object(request, "HELPERS", root), patch.object(ir, "attend"),
+                  patch.object(request.graphics_health, "trial_check") as graphics,
                   patch.object(request, "reader", return_value="helper"),
                   patch.object(request, "current", return_value=snapshot) as current,
                   patch.object(request, "recorded_start", return_value=0) as dispatch,
@@ -297,6 +298,13 @@ class Desktop(unittest.TestCase):
                 dispatch.assert_not_called()
                 run.assert_not_called()
                 current.return_value = snapshot
+                graphics.assert_not_called()
+                graphics.side_effect = ValueError("graphics")
+                self.assertRaisesRegex(ValueError, "graphics", request.run, root, start=True)
+                graphics.assert_called_once_with("boot")
+                dispatch.assert_not_called()
+                graphics.side_effect = None
+                run.reset_mock()
                 self.assertRaises(ValueError, request.run, root, start=True)
                 run.assert_called_once_with(["helper"], timeout=12)
                 identity.return_value = "media"

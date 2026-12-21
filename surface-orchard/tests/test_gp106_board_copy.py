@@ -19,6 +19,20 @@ NODE = dict(OrchardLayoutPolicy="capture-v10", OrchardBoardBudget="two-passes-v1
 
 
 class Copy(unittest.TestCase):
+    def test_graphics_warning_blocks_board_before_private_capture(self):
+        login = ({"boot_session": "matching"}, "peer.cfg")
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(board, "HELPERS", Path(tmp)),
+              patch.object(board, "check_live", return_value=login),
+              patch.object(board, "reader", return_value="helper"),
+              patch.object(board.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
+              patch("builtins.input", return_value="BOARD"),
+              patch.object(board.graphics_health, "trial_check", side_effect=ValueError("graphics")) as preflight,
+              patch.object(board, "collect") as collect):
+            (Path(tmp) / "request-trial").touch()
+            self.assertRaisesRegex(ValueError, "graphics", board.attended, Path(tmp), (), (), login)
+            preflight.assert_called_once_with("matching")
+            collect.assert_not_called()
+
     def test_exact_release_and_bytes(self):
         board.validate_copy(BODY, NODE)
         for key in NODE:

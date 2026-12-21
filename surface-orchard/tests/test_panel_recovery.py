@@ -14,9 +14,11 @@ import orchard_setup as setup
 class PanelRecovery(unittest.TestCase):
     def invoke(self, args, results, expected):
         with patch.object(setup.os, "geteuid", return_value=501), \
+             patch.object(setup.graphics_health, "report", return_value=0) as graphics, \
              patch.object(setup.subprocess, "run") as run, redirect_stdout(io.StringIO()):
             run.side_effect = [subprocess.CompletedProcess([], rc) for rc in results]
             self.assertEqual(setup.main(["panel", *args]), expected)
+            self.assertEqual(graphics.call_count, int("--restore" in args))
             self.assertEqual(run.call_count, len(results))
             build = run.call_args_list[0].args[0]
             self.assertEqual(build[:2], ["/usr/bin/xcrun", "clang"])
@@ -37,6 +39,13 @@ class PanelRecovery(unittest.TestCase):
     def test_cycle_runs_at_most_once(self):
         self.invoke(["--restore"], [0, 0, 0], 0)
         self.invoke(["--restore"], [0, 0, 1], 1)
+
+    def test_graphics_warning_stops_before_query_or_mode_change(self):
+        with (patch.object(setup.os, "geteuid", return_value=501),
+              patch.object(setup.graphics_health, "report", return_value=77),
+              patch.object(setup.subprocess, "run") as run, redirect_stdout(io.StringIO())):
+            self.assertEqual(setup.main(["panel", "--restore"]), 77)
+            run.assert_not_called()
 
     def test_requires_explicit_request_and_non_root_user(self):
         with patch.object(setup.subprocess, "run") as run, redirect_stderr(io.StringIO()):

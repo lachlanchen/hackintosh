@@ -7,16 +7,24 @@ to 1.23e-11. The separate six-row example below also passed. The
 GTX preflight did not find a GP106 endpoint on this boot. None of these
 numbers are NVIDIA or CUDA results.
 
+The [plain-boot display incident](references/STALLS.md#intel-display-watchdog)
+began before that run. On the i7-8650U and build 24G720 the Metal and
+SGEMM scripts now sample the Intel graphics log first and stop on a
+recovery error or incomplete sample. This is a precaution, not a fix for
+the underlying driver. Do not launch compute after a graphics fault.
+
 From the project directory, build and fit the [example dataset](../gpu/examples/linear.json):
 
 ```sh
 bash scripts/test_gpu.sh --fit gpu/examples/linear.json
 ```
 
-Then fit your own local JSON file without recompiling:
+Fit your own local JSON file through the same checked wrapper. Its
+diagnostics go to stderr. Use a new output path; a shell redirection
+truncates an existing file even if the check fails:
 
 ```sh
-./build/metal-training-probe --fit data.json > model.json
+bash scripts/test_gpu.sh --fit data.json > model.json
 ```
 
 Use distinct input and output paths. Input is a JSON object with a numeric
@@ -35,10 +43,11 @@ data before using the model.
 On the Surface's `normal.cfg` boot, the example's two fitted slopes were
 2.00000023 and -2.99999990. The unseen row `[1.5, 17]` predicted -47.25 to
 four decimal places. The integration checks also cover a constant target,
-invalid shapes and invalid numeric input:
+invalid shapes and invalid numeric input. These developer tests use the
+raw binary, so check the display first on the Surface:
 
 ```sh
-python3 tests/metal_fit.py -v
+./orchard graphics && python3 tests/metal_fit.py -v
 ```
 
 The trainer selects the system Metal device, runs autodiff on an explicit

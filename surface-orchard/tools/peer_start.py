@@ -9,6 +9,7 @@ import time
 
 import check_airdrop as air
 from check_continuity import peer_desktop
+import graphics_health
 import fusion_state as state
 import independent_devices as auto
 import independent_infrared as ir
@@ -217,6 +218,8 @@ def run(usb=None, *, start=False, finder=False):
         mounts, pair = verified_media(usb, profile=original[3], live=True)
         require(air.observe(station_only=True, expected_link=original[1], require_home=True) == 0,
                 "No eligible 20 MHz channel. No peer request sent.")
+        station = original[0]
+        graphics_health.trial_check(station[0])
         ir.attend()
         bt = finder_preflight() if finder else None
         require(current() == original and lease.base.mounted_identity(mounts) == pair and

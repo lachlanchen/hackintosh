@@ -7,6 +7,7 @@ import sys
 import time
 
 import camera_runtime as camera
+import graphics_health
 import fusion_state as state
 import independent_devices as auto
 from fusion_state import require
@@ -157,6 +158,7 @@ def prepare_still(first, *, viewer=False, local=False):
     require(subprocess.run(["/usr/bin/sudo", "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
             "Use sudo -v in the local terminal before this test")
     actions = local_tools() if local else INFRARED
+    graphics_health.trial_check(session)
     if local:
         guard = actions["ir-pulse"][0]
         for prefix in ([], ADMIN):

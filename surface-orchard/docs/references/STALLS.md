@@ -1,5 +1,64 @@
 # Intermittent stalls on Surface Book 2
 
+## Intel display watchdog
+
+**December 21, 2026, plain internal macOS 24G720.** macOS restarted
+after WindowServer missed 120 seconds of watchdog check-ins. Both sampled
+stacks put its main thread inside IOAcceleratorFamily2 and
+AppleIntelKBLGraphics. This was not a normal shutdown. Neither the discrete
+GTX nor a manual peer request was active. This is distinct from a dark
+physical panel with an otherwise responsive remote desktop.
+
+| Local time | Retained evidence |
+| --- | --- |
+| 20:00-20:03 | 113 camera activity records on build 11 during the [WeChat call](../CAMERA.md#video-call-recovery), no matching GPU restart messages. No proof of delivery. |
+| 21:26:04 | First recorded graphics hardware error on channel 22. This preceded the last Intel training run and installation of Camera 13. |
+| 21:26-21:43 | 195 restart signals on that channel. 194 recoveries skipped with no channel associated. These are not 195 completed GPU resets. |
+| 21:42-21:43 | WeChat, Terminal, a video decoder associated with UU Remote and a registry query were among the clients blocked behind WindowServer. Camera 13 was idle in the snapshots. |
+| 21:44 | Next boot. Original station startup, Bluetooth power, touch service and Camera 13 registration verified. HTTP 200 over the Marvell interface; the independent route stayed unchanged. |
+
+The watchdog identifies a missing check-in, not the triggering application.
+Earlier that day 12 separate encoder-service crash reports named UU Remote's
+server with AppleGVAHEVCEncoder on the triggering stack. All predated the
+call. They are not evidence that WeChat, UU, the camera or a physical
+GPU defect caused the reboot. No remote app was restarted or disabled.
+For a controlled comparison, try the remote client's 1080p quality and
+30 fps cap, with HDR and True Color off if available. Record whether the
+local display also freezes. Do not disconnect the only recovery session.
+
+### Before another hardware request
+
+Run `./orchard graphics` from the signed-in user. The
+[check](../../tools/graphics_health.py) observes 12 seconds of kernel graphics
+events. It does not open IOAccelerator, make a display request, read chat
+messages, save a log or run a background job. It checks the KBL framebuffer
+activity on this particular target, including gaps and the stream trailer.
+An ordinary display change at log level Fault is not itself a restart.
+Replaying the first 12 seconds of the incident caught both restart signals;
+the preceding sample and a live post-restart window passed.
+
+- A restart signal is a **stop**, even if the desktop is still moving.
+  Save work if responsive. Do not cycle modes, kill WindowServer, repeat
+  hardware requests or turn off the watchdog. Shut down normally when safe.
+- Missing data also returns 77, not permission to launch a test. A clean
+  sample cannot establish the state of the physical screen or predict
+  future stability. It does not clear any previous stop on that boot.
+- The attended board, IR and peer paths and the panel restore wrapper
+  require this check. Positive live evidence inside an attended trial
+  sets the existing private stop for this boot; an incomplete trace
+  simply refuses that request. Before new device work, the three attended
+  paths also require two usable thermal samples with no THERMAL, PROCHOT
+  or junction-limit reading. Standalone graphics checks are read-only
+  and need no administrator authorization.
+  The Metal and SGEMM scripts also check it on the
+  recorded CPU/build. Raw binaries do not provide the wrapper's guard.
+  Daily station startup, camera availability, Bluetooth and touch never
+  wait for these tests.
+
+No change to EFI, graphics firmware, power limits, sleep, remote access or
+the system watchdog. The earlier [Visit stalls](#visit-desktop) have no
+matching panic and must not be attributed to this failure without evidence.
+
 ## Visit desktop
 
 **December 21, 2026, 24G720.** Two Visit sessions reached macOS.

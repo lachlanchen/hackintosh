@@ -48,6 +48,9 @@ attended actions, not proof of computation, a real scene or delivery.
 [AirDrop and paste tests](docs/DAILY-USE.md#check-receipt-on-an-ipad-or-iphone)
 require actual receipt on the other device. The last iPhone paste failed.
 For a video freeze, see [Camera 13 and the read-only call check](docs/CAMERA.md#video-call-recovery).
+For a frozen desktop, see the [Intel display watchdog](docs/references/STALLS.md#intel-display-watchdog).
+On December 21 a plain boot restarted after a two-minute WindowServer
+stall. The earlier WeChat call did not show the same graphics errors.
 
 **Tested AC boot:** [`configfile /auto.cfg`](docs/FUSION.md#auto)
 on the prepared Kingston goes directly to OpenCore. No A or T key. The
@@ -99,6 +102,7 @@ It cannot add an absent sensor driver, NVIDIA support or Apple peer Wi-Fi.
 Already have the per-user Orchard menu? `./orchard install-menu` builds
 and stages the [menu update](docs/DISTRIBUTION.md#orchard-menu) for next login.
 Read-only checks: `./orchard startup` (normal profile), [`./orchard wifi`](docs/NATIVE-WIFI.md#native-service-check),
+[`./orchard graphics`](docs/references/STALLS.md#before-another-hardware-request),
 [`./orchard pressure --seconds 15`](docs/references/STALLS.md#system-file-pressure),
 [`./orchard bluetooth --seconds 45`](docs/references/STALLS.md#bluetooth-service-restarts),
 [`./orchard battery`](docs/BATTERY.md#check-the-current-boot), [`./orchard typing`](docs/DAILY-USE.md#type-cover-typing-guard), `./orchard audio`, `./orchard gpu`
@@ -106,7 +110,8 @@ and `./orchard airdrop`. See [checking the independent video fallback](docs/DIST
 
 **Surface panel black after wake, remote desktop still working?**
 Save work and run [`./orchard panel --restore`](docs/references/DISPLAY-WAKE.md)
-**once** from the desktop session. Video may briefly flash. Without
+**once** from the desktop session. The wrapper checks Intel graphics for
+12 seconds before a mode change. Video may briefly flash. Without
 `--restore`, `./orchard panel` only checks the recovery modes. No sudo
 or restart. If it fails, do not repeat it.
 
@@ -544,7 +549,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
 | [Touchpad while typing](docs/DAILY-USE.md#type-cover-typing-guard) | Combined USB boot reports the 400 ms guard enabled. The automatic `work.cfg` also includes the plugin. | Physical typing, click, drag and wake tests; internal daily driver unchanged |
 | AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed. LocalSend is offered in Share for files and text | Native peer transfer, end-to-end LAN sharing and cross-device paste |
-| Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
+| Internal display | Intel drives the panel. A mode switch recovered a black panel after wake. [Graphics preflight](docs/references/STALLS.md#intel-display-watchdog) caught the recorded restart loop in replay. | Preventing another WindowServer hang, reliable wake |
 | [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Notarized build 13 installed and activated, both formats verified | Build 13 live calls, front full-window rate, daily boot qualification and IR scene |
 | NVIDIA/CUDA | [GP106 identified](docs/NVIDIA-RESEARCH.md#cached-pci-queries) at PCIe Gen 3 x4. [Dock](docs/FUSION.md#dock-hardware-results) released 12 host pages and read the ROM twice. The [new firmware reader](docs/NVIDIA-RESEARCH.md#reviewed-expansion-banks) is offline only. Normal boot keeps the GTX off. | Verified board firmware, physical VRAM measurement, GPU command completion and CUDA training on macOS 15 |
 

@@ -15,14 +15,19 @@ save work and use the logged-in account, not sudo. In the repository:
 ./orchard panel --restore
 ```
 
-This builds the reviewed helper in a temporary directory, checks the
+The restore wrapper now checks for [graphics errors](STALLS.md#intel-display-watchdog)
+for 12 seconds first. A graphics restart loop or incomplete sample
+blocks the mode request. Do not use the standalone helper to get around
+this refusal. The check is not a fix for a hung WindowServer.
+
+If the sample passes, this builds the reviewed helper in a temporary directory, checks the
 current state and requests one app-scoped cycle. It inhibits idle sleep
 only while the helper runs. Wait for the command to return. Do not
 interrupt it or run a second recovery. Run `./orchard panel` without
 the flag for a **read-only** preflight. Exit 77 means the configuration
 was not confirmed and the wrapper never requested a display change.
 
-### Manual alternative (not an additional step)
+### Standalone helper for development
 
 From the repository root, build the helper once:
 
@@ -33,13 +38,8 @@ xcrun clang -Wall -Wextra -Werror tools/panel_mode.c \
 build/panel-mode
 ```
 
-With no arguments it checks the configuration without changing it. Continue
-only if it finds the internal 1x and 2x modes. Save work; remote video may
-flicker briefly. Run **once**:
-
-```sh
-build/panel-mode --cycle
-```
+With no arguments it checks the configuration without changing it.
+Use only the wrapper above for recovery; the raw helper lacks the graphics check.
 
 The helper requires a single awake, active internal panel, not mirrored,
 starting in its 3240x2160 Retina mode. It switches to 1620x1080 pixels for

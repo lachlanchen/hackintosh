@@ -12,6 +12,22 @@ import orchard_setup
 
 
 class CallEvidence(unittest.TestCase):
+    def test_only_in_window_kernel_graphics_recovery_is_counted(self):
+        boot = UUID(int=1)
+        item = dict(bootUUID=str(boot), timestamp="2026-12-21 21:26:04.311000+0800",
+                    eventType="logEvent", processID=0, processImagePath="/kernel",
+                    senderImagePath=next(iter(call.graphics.IMAGES)),
+                    eventMessage="GPURestartSignaled stampIdx=22 type=2")
+        when = call.datetime.strptime(item["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
+        rows = [item, item | dict(eventMessage="GPURestartSkipped stampIdx=22 type=2"),
+                item | dict(eventMessage="display_change_handler event = <1>"),
+                item | dict(bootUUID=str(UUID(int=2))), item | dict(eventType="lossEvent"),
+                item | dict(senderImagePath="/other"), item | dict(processID=111),
+                item | dict(processImagePath="/other"), item | dict(processID=False),
+                item | dict(timestamp="2026-12-21 21:26:05.311000+0800")]
+        self.assertEqual(call.recent("\n".join(map(json.dumps, rows)), boot, when, when+1),
+                         Counter(graphics=2))
+
     def test_only_this_extension_boot_and_window(self):
         boot = UUID(int=1)
         root = "/Library/SystemExtensions/test"
@@ -58,6 +74,10 @@ class CallEvidence(unittest.TestCase):
                 self.assertEqual(call.report(15), 77)
             self.assertNotIn("private-data", output.getvalue())
             state["rear_capture"] = "streaming"
+            read.return_value = Counter({13: 6, "graphics": 3})
+            self.assertEqual(call.report(3), 77)
+            self.assertIn("System graphics recovery messages: 3", output.getvalue())
+            read.return_value = Counter({13: 6})
             self.assertEqual(orchard_setup.main(["camera-call", "--minutes", "60"]), 0)
             self.assertIn("remote picture not tested", output.getvalue())
             read.side_effect = OSError()

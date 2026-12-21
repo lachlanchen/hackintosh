@@ -28,6 +28,10 @@ Stay present with the panel visible, both lights off and work saved for
 each explicit request. End the trial on loss of the panel, an unexpected
 indicator, an interrupted request, an unconfirmed release or a power change.
 Do not start a trial during a call. No test should take another as permission.
+Each attended wrapper checks for the [Intel graphics recovery loop](references/STALLS.md#intel-display-watchdog)
+before dispatch. If observed, stop all trials for this boot even if the
+panel appears to recover. The wrappers also check for thermal limits
+before requesting hardware. Normal startup does not depend on these checks.
 
 * Check the [board slot](NVIDIA-RESEARCH.md#peer-board-copies) before any
   live GTX read. A full image requires offline review, not another read.
@@ -66,6 +70,13 @@ the separate readback and full preflight matched all 391 files, 1,042
 recovery files, the signed menu, camera pair, peer and infrared helpers,
 and the board reader. The optional cache still contained no ROM.
 No live Steady request or transfer is established by these checks.
+
+After Camera 13 activation, and again after the subsequent plain-boot
+watchdog restart, the full preflight passed. On the latter boot an orphaned
+FAT mount persisted after the Kingston reappeared at another path. The
+live devices matched the existing private pairing record. The obsolete
+mount released normally; the internal Ubuntu copy was remounted read-only.
+No forced unmount, loader rewrite or change to the default entry.
 
 ## Visit
 

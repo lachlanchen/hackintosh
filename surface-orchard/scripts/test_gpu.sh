@@ -11,6 +11,7 @@ if [[ $# -ne 0 ]]; then
   trap 'rm -f "$tmp/probe"; rmdir "$tmp"' EXIT
   xcrun swiftc -O "$root/gpu/MetalTrainingProbe.swift" -o "$tmp/probe"
   mv "$tmp/probe" "$root/build/metal-training-probe"
+  python3 -Es "$root/tools/graphics_health.py" >&2
   "$root/build/metal-training-probe" --fit "$2"
   exit
 fi
@@ -18,6 +19,7 @@ mkdir -p "$root/build" "$root/results"
 xcrun swiftc -O -framework Metal -framework MetalPerformanceShaders \
   -framework MetalPerformanceShadersGraph "$root/gpu/MetalTrainingProbe.swift" \
   -o "$root/build/metal-training-probe" > "$root/results/metal-build.log" 2>&1
+python3 -Es "$root/tools/graphics_health.py" >&2
 "$root/build/metal-training-probe" > "$root/results/metal-training.json" \
   2> "$root/results/metal-training.stderr.log"
 cat "$root/results/metal-training.json"
