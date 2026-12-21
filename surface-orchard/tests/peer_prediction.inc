@@ -5,7 +5,10 @@
 
 extern void peer_handoff_begin(orchard_probe *,orchard_probe *,t_u64);
 #ifdef ORCHARD_PEER_STANDBY
-extern void peer_handoff_park(orchard_probe *,orchard_probe *,const orchard_secondary *,void *,t_u64);
+extern void peer_handoff_park(orchard_probe *,orchard_probe *,const orchard_secondary *,void *,t_u64,int);
+#ifdef ORCHARD_PEER_DEMAND
+extern void peer_handoff_demand(t_u64);
+#endif
 extern void peer_handoff_private(const t_u8 *);
 #endif
 extern void peer_handoff_create(t_u64);
@@ -52,10 +55,15 @@ static void predict_join(orchard_probe *first,orchard_probe *second,unsigned ind
     __builtin_memset(second,0,sizeof(*second));
 #ifdef ORCHARD_PEER_STANDBY
     assert(!changed || (handoff && (index&2)));
+#ifdef ORCHARD_PEER_DEMAND
+    const int late=handoff && (index==402 || index==403);
+#else
+    const int late=0;
+#endif
     if (handoff && (index&2)) {
         startup_before_join(index&1);
         assert(!station.media_connected && !station.port_open && !startup.cancelled);
-        peer_handoff_park(first,second,&startup,&adapter,now);
+        peer_handoff_park(first,second,&startup,&adapter,now,late);
         assert(!writes && !probe && !readback && !station.media_connected);
         if (changed) {
             station.curr_addr[0]=2;
@@ -83,6 +91,22 @@ static void predict_join(orchard_probe *first,orchard_probe *second,unsigned ind
         else assert(orchard_host_probe_renew(second,first,&adapter,token,now));
         readback=&probe->reads;
         writes=0;
+#ifdef ORCHARD_PEER_DEMAND
+        if (late && !i) {
+            assert(first->held_token==token && !first->requested_ns && first->held_ns);
+            for (unsigned idle=0;idle<88;++idle) {
+                now+=1000000000ULL;
+                assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+                assert(!writes && !first->reads.issued && !first->requested_ns && !first->box.cancelled);
+            }
+            const t_u64 stamp=now;
+            peer_handoff_demand(stamp);
+            assert(!writes && !first->reads.issued && !first->requested_ns);
+            now+=10000;
+            assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+            assert(first->requested_ns==stamp && first->reads.issued==1);
+        } else
+#endif
         assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
         for (unsigned j=0;j<3;++j) {
             identity_response(j&1,Matching);
@@ -702,7 +726,11 @@ static void home_listen(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
     binding_clock=0;
     for (unsigned attempt=0;attempt<2;++attempt) {
         adapter.orchard_aw=(orchard_aw_state){0};
+#ifdef ORCHARD_PEER_DEMAND
+        predict_join(first,p,402+attempt,1,attempt!=0);
+#else
         predict_identity(first,p,400+attempt,1);
+#endif
         orchard_prediction *s=&p->prediction;
         peer_handoff_home(now,1,0);
         assert(s->home==OrchardHomeQueued && s->target.phase==OrchardPredictQueued);

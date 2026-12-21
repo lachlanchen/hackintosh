@@ -152,10 +152,31 @@ static void standbyClaims() {
         port->open=port->base=peer->bsd=true;
         fire();
         assert(c.cache.loads==1 && c.cache.bits[4]==1 && !c.cache.bits[3]);
+#ifdef ORCHARD_PEER_DEMAND
+        assert(c.reportCalls==1 && c.reported==1);
+        fire();
+        assert(c.reportCalls==1 && c.reported==1 && !h.requested);
+#endif
         assert(!h.second.probe && !h.accepted && !port->accepted && !h.pairChecks);
         c.work.gate=true;
         apple80211_capability_data caps{};
         auto idle=[&] { return s.owner.typedStandby(&s.station,s.request); };
+#ifdef ORCHARD_PEER_IDLE_QUERY
+        auto query=[&](bool ok) {
+            struct Block {
+                uint32_t left;
+                apple80211_awdl_sync_enabled field;
+                uint32_t right;
+            } result{11,{13,17,19},23};
+            auto expected=result;
+            if (ok) expected.field={1,0,0};
+            const auto before=s.owner.creationHistory();
+            assert((peer->getAWDL_SYNC_ENABLED(&result.field)==kIOReturnSuccess)==ok);
+            assert(!memcmp(&expected,&result,sizeof(result)) && before==s.owner.creationHistory());
+            assert(peer->getAWDL_SYNC_ENABLED(nullptr)!=kIOReturnSuccess);
+        };
+        query(false);
+#endif
         for (const auto onThread:{true,false}) {
             c.work.thread=onThread;
             assert(c.getCARD_CAPABILITIES(&s.station,&caps)==kIOReturnSuccess);
@@ -172,6 +193,21 @@ static void standbyClaims() {
             }
         }
         if (mode==ok) {
+#ifdef ORCHARD_PEER_DEMAND
+            // The station is now UP, so the family goes through the
+            // ordinary typed CREATE entry rather than the pre-join path.
+            now+=88000000000ULL;
+            assert(h.offered && !h.requested);
+            // The station can already be UP while its first primary
+            // is ineligible. Leave this offer for a clean next join.
+            assert(s.station.setVIRTUAL_IF_CREATE(&s.request)==kIOReturnNotReady);
+            assert(!c.reference.sets && !h.requested && !s.owner.stopping());
+            assert(!s.request.bsd_name[0] && !port->accepted);
+            h.joined=true;
+            assert(s.station.setVIRTUAL_IF_CREATE(&s.request)==kIOReturnSuccess);
+            assert(s.station.setVIRTUAL_IF_CREATE(&s.request)==kIOReturnSuccess);
+            assert(!port->accepted && !h.second.probe && c.reference.current==peer && h.requested);
+#else
             c.work.thread=c.work.gate=false;
             c.work.gateContext=&s;
             c.work.beforeEntry=[](void *v) {
@@ -181,6 +217,7 @@ static void standbyClaims() {
             fire();
             assert(!c.work.beforeEntry && c.reference.current==peer && !port->accepted);
             c.work.gate=true;
+#endif
         }
         c.work.thread=true;
         if (mode==wrongOwner) c.reference.current=&s.station;
@@ -193,6 +230,28 @@ static void standbyClaims() {
             assert(c.reference.current==peer && !strcmp(s.request.bsd_name,"awdl8"));
             assert(idle()==kIOReturnSuccess && !port->accepted && !h.accepted);
             assert(!(s.owner.creationHistory()&256));
+#ifdef ORCHARD_PEER_IDLE_QUERY
+            for (const auto onThread:{true,false}) {
+                c.work.thread=onThread;
+                query(true);
+                c.work.gate=false;
+                query(false);
+                c.work.gate=true;
+                c.reference.current=nullptr;
+                query(false);
+                c.reference.current=peer;
+                ++peerID;
+                query(false);
+                --peerID;
+                ++h.start.epoch[1];
+                query(false);
+                --h.start.epoch[1];
+                c.radioState=0;
+                query(false);
+                c.radioState=1;
+                query(true);
+            }
+#endif
         } else assert(!s.request.bsd_name[0]);
         c.work.thread=c.work.gate=false;
         if (mode==foreign) {
@@ -202,6 +261,12 @@ static void standbyClaims() {
             // Simulate the family's withdrawal of its independent bits.
             c.cache.bits[3]=0;
         } else if (granted) {
+#ifdef ORCHARD_PEER_DEMAND
+            fire();
+            assert(c.reportCalls==2 && (c.reported&3)==3 && !(c.reported&256));
+            fire();
+            assert(c.reportCalls==2 && !port->accepted && !h.accepted);
+#endif
             now+=88000000000ULL;
             if (mode==ok && home!=6) {
                 h.first.local[0][3]=uint8_t(home);
@@ -241,6 +306,11 @@ static void standbyClaims() {
             ++refused;
         }
         if (mode==conflict) c.cache.bits[18]=0;
+#ifdef ORCHARD_PEER_IDLE_QUERY
+        c.work.gate=true;
+        query(false);
+        c.work.gate=false;
+#endif
         bool defer=false;
         assert(p->requestTerminate(&c,33) && p->willTerminate(&c,33));
         assert(p->didTerminate(&c,33,&defer) && defer);

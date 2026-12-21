@@ -17,6 +17,11 @@ namespace MarvellW8897MlanHost {
 struct Context;
 #ifdef ORCHARD_PEER_STANDBY
 bool readStandby(Context *,orchard_peer_standby &);
+#ifdef ORCHARD_PEER_DEMAND
+bool offerPeer(Context *);
+bool canRequestPeer(Context *,bool joined);
+bool requestPeer(Context *,bool joined);
+#endif
 #endif
 bool readPeer(Context *,uint64_t,bool,orchard_peer_registration &);
 bool stationPeerCurrent(Context *,const orchard_peer_registration &);
@@ -192,9 +197,16 @@ private:
     } park;
     bool inactivePort() const { return park.created && !generation; }
     static bool currentStandby(IO80211Controller *,const orchard_peer_standby &,orchard_peer_standby *);
+#ifdef ORCHARD_PEER_IDLE_QUERY
+    static bool idleStandby(IO80211Controller *,IO80211SkywalkInterface *);
+#endif
     bool attachPeer(MarvellW8897Controller *,uint64_t,OrchardPeerCall *,Admission,bool);
     bool checkStandby(uint64_t);
     bool standbyAvailable(IO80211SkywalkInterface *);
+#ifdef ORCHARD_PEER_DEMAND
+    class Guard;
+    IOReturn nameStandby(IO80211SkywalkInterface *,apple80211_virt_if_create_data &,bool,const Guard &);
+#endif
     bool activateStandby(unsigned,bool &);
     Advance servicePort(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t,bool,bool);
 #endif

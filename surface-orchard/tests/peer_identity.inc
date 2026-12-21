@@ -311,6 +311,58 @@ static void renewal_returns(int deferred)
     puts("Peer revalidation: 138 reads, 57 stale replies, 3 fresh triples, 24 interrupted.");
 }
 
+#ifdef ORCHARD_PEER_DEMAND
+static void demand_refusals(void)
+{
+    static orchard_probe slot;
+    enum { cancelled, newLink, slowWorker, republished, scanning, changedStation, changedPeer,
+           lostSlot, differentHost, backdated, future, wrongToken, cleared, faults };
+    for (unsigned fault=0;fault<faults;++fault) {
+        startup_for_join(fault&1);
+        __builtin_memset(&slot,0,sizeof(slot));
+        assert(orchard_host_probe_bind(&slot));
+        slot.family_ns=~(t_u64)0;
+        assert(orchard_host_probe_arm(&slot,&adapter,99) && slot.held_token==99);
+        adapter.data_sent=MTRUE;
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+        assert(!slot.reads.issued && !slot.requested_ns && !slot.retired && !writes);
+        now+=88000000000ULL;
+        slot.family_ns=now;
+        switch (fault) {
+        case cancelled: slot.family_ns=~(t_u64)0; orchard_host_probe_abort(&slot); break;
+        case newLink: orchard_association_changed(&station); break;
+        case slowWorker:
+            card.cmdrsp_buf=MNULL;
+            assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+            assert(!slot.reads.issued && !slot.retired && !writes);
+            now+=100000000;
+            card.cmdrsp_buf=&rx;
+            break;
+        case republished: orchard_retire(adapter.priv[1]); assert(orchard_publish(adapter.priv[1])); break;
+        case scanning: adapter.scan_processing=MTRUE; break;
+        case changedStation: station.curr_addr[4]^=4; break;
+        case changedPeer: adapter.priv[1]->curr_addr[4]^=4; break;
+        case lostSlot: orchard_secondary_cancel(&startup); break;
+        case differentHost: adapter.orchard_secondary_owner=MNULL; break;
+        case backdated: slot.family_ns=slot.held_ns-1; break;
+        case future: slot.family_ns=now+100000000; break;
+        case wrongToken: ++slot.held_token; break;
+        case cleared: slot.family_ns=0; break;
+        }
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+        if (fault==changedStation) station.curr_addr[4]^=4;
+        if (fault==changedPeer) adapter.priv[1]->curr_addr[4]^=4;
+        adapter.scan_processing=MFALSE;
+        assert(slot.retired && slot.observation==ORCHARD_REJECTED && !slot.reads.issued);
+        assert(!writes && !mapped && !timer && !locked && orchard_clock_idle(&adapter));
+        adapter.data_sent=MFALSE;
+        adapter.orchard_probe_slot=MNULL;
+        adapter.orchard_secondary_owner=MNULL;
+    }
+    printf("On demand: %u stale requests refused before GET, including late worker.\n",faults);
+}
+#endif
+
 /* One kick, then interrupts only. The fixture supplies replies, never a
  * second submit, so the worker must notice completion and buffer release. */
 static void worker_returns(void)
@@ -319,6 +371,9 @@ static void worker_returns(void)
     unsigned matches=0,rejected=0,commands=0;
     __builtin_memset(&slot,0,sizeof(slot));
     assert(orchard_host_probe_bind(&slot) && !orchard_host_probe_arm(&slot,&adapter,99));
+#ifdef ORCHARD_PEER_DEMAND
+    demand_refusals();
+#endif
     for (unsigned fault=0;fault<12;++fault) {
         startup_for_join(fault&1);
         __builtin_memset(&slot,0,sizeof(slot));

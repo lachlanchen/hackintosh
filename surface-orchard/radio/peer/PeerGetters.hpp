@@ -2,6 +2,9 @@
 #pragma once
 #include "PeerSetters.hpp"
 #include <stdint.h>
+#ifdef ORCHARD_PEER_IDLE_QUERY
+#include "PeerIdle.hpp"
+#endif
 
 // Require an independent writable envelope for this synchronous call.
 // Nothing is written on a stale request, including its version field.
@@ -29,6 +32,10 @@ class OrchardPeerTiming : public OrchardPeerSetters<Family,Owner> {
 public:
     using OrchardPeerSetters<Family,Owner>::OrchardPeerSetters;
     IOReturn getAWDL_SYNC_ENABLED(apple80211_awdl_sync_enabled *p) override {
+#ifdef ORCHARD_PEER_IDLE_QUERY
+        if (orchardIdleReply(p,[this] { return static_cast<Owner *>(this)->namedDown(); }))
+            return kIOReturnSuccess;
+#endif
         return answer(OrchardSyncEnable,p);
     }
     IOReturn getAWDL_SYNC_PARAMS(apple80211_awdl_sync_params *p) override {

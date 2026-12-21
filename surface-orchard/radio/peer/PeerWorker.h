@@ -62,6 +62,25 @@ static inline int orchard_worker_pin(orchard_probe *p,const t_u8 *confirmed)
     return 1;
 }
 
+#ifdef ORCHARD_PEER_DEMAND
+// On the station gate with the connection lock. A registered DOWN
+// port may wait for its first typed request. Never park a renewal.
+static inline int orchard_worker_first_stamp(orchard_probe *p,mlan_adapter *a)
+{
+    t_u64 stamp=0;
+    if (!orchard_clock_now(a,&stamp) || !stamp || stamp==~(t_u64)0) return 0;
+    const t_u64 named=__atomic_load_n(&p->family_ns,__ATOMIC_ACQUIRE);
+    if (named==~(t_u64)0) {
+        p->held_ns=stamp;
+        __atomic_store_n(&p->held_token,p->token,__ATOMIC_RELEASE);
+        return 1;
+    }
+    if (named>stamp) return 0;
+    p->requested_ns=stamp;
+    return 1;
+}
+#endif
+
 static inline int orchard_worker_arm_station(orchard_probe *p,mlan_adapter *a,t_ptr token,const t_u8 *confirmed)
 #else
 static inline int orchard_worker_arm(orchard_probe *p,mlan_adapter *a,t_ptr token)
@@ -86,7 +105,11 @@ static inline int orchard_worker_arm(orchard_probe *p,mlan_adapter *a,t_ptr toke
 #ifdef ORCHARD_PEER_STATION
         !orchard_worker_pin(p,confirmed) ||
 #endif
+#ifdef ORCHARD_PEER_DEMAND
+        !orchard_worker_first_stamp(p,a) ||
+#else
         !orchard_clock_now(a,&p->requested_ns) ||
+#endif
         __atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE) ||
         !__atomic_compare_exchange_n(&a->orchard_probe_slot,&empty,p,0,__ATOMIC_RELEASE,__ATOMIC_RELAXED)) {
         orchard_mailbox_cancel(&p->box);
@@ -230,7 +253,20 @@ static inline int orchard_worker_step(mlan_adapter *a)
     if (!a || a->mlan_processing!=MTRUE || a->hw_status!=WlanHardwareStatusReady)
         return 0;
     orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+#ifdef ORCHARD_PEER_DEMAND
+    if (!p || p->retired) return 0;
+    // A quiet port does not need station fields, a clock read or a queue
+    // walk on every frame. Revalidate all of them before the first GET.
+    if (p->held_ns && !p->requested_ns && !__atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE)) {
+        const t_u64 stamp=__atomic_load_n(&p->family_ns,__ATOMIC_ACQUIRE);
+        if (stamp==~(t_u64)0) return 0;
+        if (p->original || p->held_token!=p->token || stamp<p->held_ns) orchard_mailbox_cancel(&p->box);
+        else p->requested_ns=stamp;
+    }
+    if (!orchard_commands_drained(a,MTRUE)) return 0;
+#else
     if (!p || p->retired || !orchard_commands_drained(a,MTRUE)) return 0;
+#endif
     t_u64 now=0;
     if (!orchard_worker_continuity(p,a) ||
         !orchard_clock_now(a,&now) || now<p->requested_ns || now-p->requested_ns>=100000000)

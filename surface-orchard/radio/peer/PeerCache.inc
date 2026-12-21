@@ -125,6 +125,13 @@ bool OrchardPeerOwner::publishCapabilities(bool &waiting) {
 #else
         cacheMatches(home) && checkedChannel(station)==home) {
 #endif
+#ifdef ORCHARD_PEER_DEMAND
+        if (parked && !MarvellW8897MlanHost::offerPeer(host)) {
+            endAdmission();
+            (void)withdrawCapabilities();
+            return false;
+        }
+#endif
         note(CreationBit::offered);
 #ifdef ORCHARD_PEER_STANDBY
         if (!parked && !activateStandby(home,waiting)) {

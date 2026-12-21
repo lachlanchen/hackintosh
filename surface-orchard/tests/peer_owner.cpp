@@ -35,6 +35,9 @@ struct Context {
     orchard_peer_registration first{},second{};
 #ifdef ORCHARD_PEER_STANDBY
     orchard_peer_standby start{};
+#ifdef ORCHARD_PEER_DEMAND
+    bool offered=false,joined=false,requested=false;
+#endif
 #endif
     unsigned reviews=0,disconnectAt=0;
     bool ready=false,accept=true,paired=false;
@@ -97,6 +100,21 @@ orchard_change_progress peerProgress(Context *ctx,const orchard_peer_registratio
     return ctx->queued==ticket && !ctx->cancelled ? OrchardChangeCanConfirm : OrchardChangeInvalid;
 }
 #ifdef ORCHARD_PEER_STANDBY
+#ifdef ORCHARD_PEER_DEMAND
+bool offerPeer(Context *ctx) {
+    assert(ctx && !ctx->offered);
+    return ctx->offered=true;
+}
+bool canRequestPeer(Context *ctx,bool joined) {
+    return ctx && ctx->offered && !ctx->requested && ctx->joined==joined;
+}
+bool requestPeer(Context *ctx,bool joined) {
+    assert(ctx && ctx->offered && !ctx->requested);
+    if (!canRequestPeer(ctx,joined)) return false;
+    ctx->requested=true;
+    return true;
+}
+#endif
 bool readStandby(Context *ctx,orchard_peer_standby &out) {
     if (!ctx || !orchard_standby_valid(&ctx->start)) return false;
     out=ctx->start;

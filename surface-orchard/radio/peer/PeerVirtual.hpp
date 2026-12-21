@@ -35,6 +35,9 @@ struct OrchardPeerCallbacks {
                    const orchard_groups *,uint64_t &)=nullptr;
 #ifdef ORCHARD_PEER_STANDBY
     bool (*standby)(IO80211Controller *,const orchard_peer_standby &,orchard_peer_standby *)=nullptr;
+#ifdef ORCHARD_PEER_IDLE_QUERY
+    bool (*idle)(IO80211Controller *,IO80211SkywalkInterface *)=nullptr;
+#endif
 #endif
 };
 
@@ -71,6 +74,12 @@ class OrchardPeerInterface final : public OrchardPeerBase {
         return binding.local[slot];
     }
     OrchardPeerCallbacks ops{};
+#ifdef ORCHARD_PEER_IDLE_QUERY
+    bool namedDown() {
+        return queue && queue->inGate() && card && !closed && !binding.adapter && standby.adapter &&
+            !isCommandProhibited(APPLE80211_IOC_AWDL_SYNC_ENABLED) && ops.idle && ops.idle(card,this);
+    }
+#endif
     OrchardPeerTemplate syncTemplate;
     OrchardPeerIndication indication;
     void clearTemplates() { syncTemplate.clear(); indication.clear(); }

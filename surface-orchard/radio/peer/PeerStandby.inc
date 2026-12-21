@@ -21,6 +21,21 @@ bool OrchardPeerOwner::currentStandby(IO80211Controller *source,const orchard_pe
     return true;
 }
 
+#ifdef ORCHARD_PEER_IDLE_QUERY
+bool OrchardPeerOwner::idleStandby(IO80211Controller *source,IO80211SkywalkInterface *sender) {
+    auto *queue=source ? source->getWorkQueue() : nullptr;
+    if (!queue || !queue->inGate() || !sender || !current_thread()) return false;
+    auto &o=static_cast<MarvellW8897Controller *>(source)->peerOwner;
+    Guard running(o.task.worker);
+    if (!running || o.task.last!=Advance::parked || !o.task.namedByFamily || o.task.writer)
+        return false;
+    Guard guard(o.busy);
+    return guard && o.card==source && o.peer==sender && o.stage==Stage::parked &&
+        o.cache.phase==Cache::current && o.cache.standby && o.controllerCurrent() &&
+        o.cacheMatches(0,false,true) && o.checkStandby(0) && !o.stopping();
+}
+#endif
+
 // Wi-Fi gate and owner guard held. The DOWN attachment does not carry a
 // link. Only an actual host completion can promote the original port.
 bool OrchardPeerOwner::checkStandby(uint64_t token) {
@@ -71,12 +86,22 @@ bool OrchardPeerOwner::standbyAvailable(IO80211SkywalkInterface *sender) {
 // accept a MAC change, invent a name, or retain the caller's buffer.
 IOReturn OrchardPeerOwner::typedStandby(IO80211SkywalkInterface *sender,
                                        apple80211_virt_if_create_data &request) {
+#ifdef ORCHARD_PEER_DEMAND
+    Guard running(task.worker);
+    return nameStandby(sender,request,false,running);
+}
+
+IOReturn OrchardPeerOwner::nameStandby(IO80211SkywalkInterface *sender,
+                                      apple80211_virt_if_create_data &request,bool joined,const Guard &running) {
+#endif
     note(CreationBit::entered);
     auto refuse=[&](CreationBit bit) {
         note(bit);
         return kIOReturnNotReady;
     };
+#ifndef ORCHARD_PEER_DEMAND
     Guard running(task.worker);
+#endif
     if (!running || !sender || sender!=task.infra || &request==&task.command || !task.wifi ||
         !task.wifi->inGate() || !current_thread() || task.last!=Advance::parked || task.writer)
         return refuse(CreationBit::notReady);
@@ -95,12 +120,24 @@ IOReturn OrchardPeerOwner::typedStandby(IO80211SkywalkInterface *sender,
         return refuse(CreationBit::denied);
     if (__builtin_memcmp(original.mac,park.seed.local[1],6)) return refuse(CreationBit::differentAddress);
     if (__builtin_memcmp(&request,&original,sizeof(request))) return refuse(CreationBit::denied);
+#ifdef ORCHARD_PEER_DEMAND
+    // An UP infrastructure link can still be on an unsupported primary,
+    // or finishing an earlier probe. Do not consume a parked port for it.
+    if (!task.namedByFamily && !MarvellW8897MlanHost::canRequestPeer(host,joined))
+        return refuse(CreationBit::notReady);
+#endif
     if ((!task.namedByFamily && !associateController()) || !controllerCurrent() ||
         !cacheMatches(0,false,true) || !standbyAvailable(sender) ||
         !controllerCurrent() || stopping() || __builtin_memcmp(&request,&original,sizeof(request))) {
         endAdmission();
         return refuse(CreationBit::denied);
     }
+#ifdef ORCHARD_PEER_DEMAND
+    if (!task.namedByFamily && !MarvellW8897MlanHost::requestPeer(host,joined)) {
+        endAdmission();
+        return refuse(CreationBit::notReady);
+    }
+#endif
     task.namedByFamily=true;
     __builtin_memcpy(request.bsd_name,assigned.name,sizeof(assigned.name));
     return kIOReturnSuccess;

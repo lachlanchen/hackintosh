@@ -3032,6 +3032,43 @@ startup owner with generated firmware responses, including two private
 station joins after an early claim and before the first probe. No live CREATE,
 airtime, iPad visibility or file receipt follows from these tests.
 
+#### When the request follows association
+
+**2026-12-21. Separate candidate; `share.cfg` still runs the preceding
+standby experiment.** With a registered DOWN port but no name, joining
+first could consume the entire proof window before macOS asked to
+create a peer. Worse, a typed request on that parked port could fail
+even before the timer expired. Both orderings must work. The earlier
+boot's delayed join is a reason to test both, not evidence that the
+live OS made this request.
+
+Add `--on-demand --idle-query` to the `--standby` build:
+
+- The [station](../radio/peer/PeerRenew.inc) publishes an offer only
+  after checking the capability image. A join with an outstanding
+  offer pins the station generation, peer slots and addresses. Waiting
+  does not read firmware, scan queues on every packet or delay Wi-Fi.
+- Only the first validated role-6 CREATE may consume the offer. Check
+  the joined home channel **before** assigning the controller reference.
+  An unsupported channel must not strand the reference. Once both events
+  have occurred, the [worker](../radio/peer/PeerWorker.h) has the original
+  100 ms, including any queue delay, to qualify the port. Repeating the
+  request, retiring the station or changing addresses cannot renew that
+  budget. Neither a renewal nor the no-offer path gets a new wait.
+- [GET 117](../radio/peer/PeerIdle.hpp) may report synchronization
+  **disabled** on the validated named DOWN port. The pinned 24G720
+  reader takes the enabled word at byte 8 of a 12-byte record. A failed
+  check leaves the caller's output untouched. This does not allow a SET
+  or activate any radio or data path.
+
+The [standby test](../tests/peer_standby.inc) failed first on the late
+request and separately on the unsupported channel. The radio fixture
+holds both address variants for 88 simulated seconds, then issues a
+typed request in the host harness. It also rejects 13 stale transitions before
+the first GET. The parked history exposes a checked offer (bit 0) and
+entry (bit 1) separately from qualified creation (bit 8). None of
+these bits proves peer synchronization, discovery or a file transfer.
+
 #### Distinguishing rejected discovery frames
 
 For the separate [Share build](FUSION.md#reproduce-share), add `--rx-evidence` after
@@ -3401,7 +3438,7 @@ entries must never turn them into home positions.
 #### Synchronization control records
 
 The [control adapter](../radio/peer/PeerControl.h) consumes six generated
-little-endian records. The checker also pins eleven field readers, setters
+little-endian records. The checker also pins twelve field readers, setters
 and master-selection routines on 24G720. The [older definitions](https://github.com/laobamac/itlwm/blob/83c423ec5e9791d4f0a5a42cc97e98133642230a/include/Airport/apple80211_ioctl.h#L1039-L1050)
 are too short. The [AX210 example](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L3173-L3213)
 is a layout reference, not evidence of support on the 8897.

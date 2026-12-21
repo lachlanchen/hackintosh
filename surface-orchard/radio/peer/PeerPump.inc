@@ -191,6 +191,11 @@ void OrchardPeerPump::turn() {
     }
     collisions=0;
 #endif
+#ifdef ORCHARD_PEER_DEMAND
+    // A late CREATE may never arrive. Publish changes to the offer
+    // history while parked, still outside the gate and all locks.
+    if (next==Advance::parked) reportCreation();
+#endif
     if (next==Advance::done || next==Advance::draining) reportCreation();
     // A first rejection precedes the worker pin. Once engaged, only
     // done permits dropping the pins; a refused callback is not a stop.

@@ -5,6 +5,9 @@
 bool readStandby(Context *host,orchard_peer_standby &out) {
     orchard_peer_standby value{};
     if (!host || isShuttingDown(host) ||
+#ifdef ORCHARD_PEER_DEMAND
+        __atomic_load_n(&host->peerProbe.box.cancelled,__ATOMIC_ACQUIRE) ||
+#endif
         !__atomic_load_n(&host->initComplete,__ATOMIC_ACQUIRE) ||
         !orchard_read_standby(&host->secondary,host->adapter,host,&value) ||
         !__atomic_load_n(&host->initComplete,__ATOMIC_ACQUIRE) || isShuttingDown(host))
@@ -20,6 +23,50 @@ static bool samePeerHost(Context *host,t_ptr generation) {
         __atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) &&
         __atomic_load_n(&host->published,__ATOMIC_ACQUIRE);
 }
+
+#ifdef ORCHARD_PEER_DEMAND
+// Both publishers run on the Apple station gate, as does link publication.
+// Never take the connection lock here or touch an MLAN-owned station.
+bool offerPeer(Context *host) {
+    if (!host || !host->mainCall || isShuttingDown(host)) return false;
+    auto &p=host->peerProbe;
+    if (__atomic_load_n(&p.box.cancelled,__ATOMIC_ACQUIRE)) return false;
+    // A join that preceded publication already started its own timed GET.
+    if (__atomic_load_n(&p.armed,__ATOMIC_ACQUIRE)) return true;
+    t_u64 idle=0;
+    return __atomic_compare_exchange_n(&p.family_ns,&idle,~(t_u64)0,false,
+                                       __ATOMIC_RELEASE,__ATOMIC_RELAXED);
+}
+
+static bool requestCurrent(Context *host,bool joined,t_ptr token) {
+    auto &p=host->peerProbe;
+    return !isShuttingDown(host) && !__atomic_load_n(&p.box.cancelled,__ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&p.held_token,__ATOMIC_ACQUIRE)==token &&
+        (joined ? samePeerHost(host,token) :
+         !token && !__atomic_load_n(&p.armed,__ATOMIC_ACQUIRE) &&
+         !__atomic_load_n(&host->published,__ATOMIC_ACQUIRE));
+}
+
+bool canRequestPeer(Context *host,bool joined) {
+    return host && host->mainCall &&
+        __atomic_load_n(&host->peerProbe.family_ns,__ATOMIC_ACQUIRE)==~(t_u64)0 &&
+        requestCurrent(host,joined,__atomic_load_n(&host->peerProbe.held_token,__ATOMIC_ACQUIRE));
+}
+
+bool requestPeer(Context *host,bool joined) {
+    if (!canRequestPeer(host,joined)) return false;
+    auto &p=host->peerProbe;
+    const auto token=__atomic_load_n(&p.held_token,__ATOMIC_ACQUIRE);
+    auto current=[&] { return requestCurrent(host,joined,token); };
+    t_u64 stamp=0,offer=~(t_u64)0;
+    if (!current() || bootTimeCallback(nullptr,&stamp)!=MLAN_STATUS_SUCCESS ||
+        !stamp || stamp==offer || (token && stamp<p.held_ns) || !current() ||
+        !__atomic_compare_exchange_n(&p.family_ns,&offer,stamp,false,__ATOMIC_RELEASE,__ATOMIC_RELAXED) ||
+        !current()) return false;
+    if (joined) thread_call_enter(host->mainCall);
+    return current();
+}
+#endif
 
 bool readPeer(Context *host,t_ptr generation,bool fresh,orchard_peer_registration &out) {
     if (!host || !samePeerHost(host,generation)) return false;

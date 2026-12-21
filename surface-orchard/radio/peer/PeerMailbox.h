@@ -138,6 +138,13 @@ typedef struct orchard_probe {
     orchard_prediction prediction;
     orchard_window_watch watch;
     t_u64 bound_ns;
+#ifdef ORCHARD_PEER_DEMAND
+    // One offer, one typed family request. No ioctl or other borrowed
+    // state crosses from the Apple queue to the firmware worker.
+    t_u64 family_ns; /* 0: no port, all ones: offered, otherwise request time */
+    t_u64 held_ns;
+    t_ptr held_token;
+#endif
 #endif
     unsigned retired;
     t_u32 armed, observation;

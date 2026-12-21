@@ -34,6 +34,11 @@ struct apple80211_virt_if_create_data {
     char bsd_name[16];
 };
 #include "PeerCreate.hpp"
+#ifdef ORCHARD_PEER_IDLE_QUERY
+struct apple80211_awdl_sync_enabled {
+    uint32_t version,unknown,enabled;
+} __attribute__((packed));
+#endif
 #include "peer_protocol_fixture.hpp"
 #include "PeerGetters.hpp"
 #include "PeerInvoke.hpp"
@@ -225,6 +230,9 @@ struct OrchardPeerCallbacks {
                    const orchard_groups *,uint64_t &)=nullptr;
 #ifdef ORCHARD_PEER_STANDBY
     bool (*standby)(IO80211Controller *,const orchard_peer_standby &,orchard_peer_standby *)=nullptr;
+#ifdef ORCHARD_PEER_IDLE_QUERY
+    bool (*idle)(IO80211Controller *,IO80211SkywalkInterface *)=nullptr;
+#endif
 #endif
 };
 class OrchardPeerInterface: public IO80211SkywalkInterface,
@@ -340,6 +348,12 @@ public:
     orchard_peer_registration binding{};
 #ifdef ORCHARD_PEER_STANDBY
     orchard_peer_standby standby{};
+#ifdef ORCHARD_PEER_IDLE_QUERY
+    bool namedDown() {
+        return queue && queue->inGate() && controller && !closed && !binding.adapter && standby.adapter &&
+            ops.idle && ops.idle(controller,this);
+    }
+#endif
     bool configureStandby(IO80211Controller *c,const orchard_peer_standby &s,OrchardPeerCallbacks callbacks) {
         assert(!binding.adapter && callbacks.standby && callbacks.standby(c,s,nullptr));
         standby=s;

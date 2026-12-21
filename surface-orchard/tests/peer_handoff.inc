@@ -48,7 +48,7 @@ static Handoff *path;
 
 #ifdef ORCHARD_PEER_STANDBY
 extern "C" void peer_handoff_park(orchard_probe *first,orchard_probe *second,
-        const orchard_secondary *startup,void *adapter,t_u64 stamp) {
+        const orchard_secondary *startup,void *adapter,t_u64 stamp,int late) {
     assert(!path && !objects && !blocks && first && second && !first->token && !second->token);
     path=new Handoff(*first,*second);
     path->enter(stamp);
@@ -66,6 +66,11 @@ extern "C" void peer_handoff_park(orchard_probe *first,orchard_probe *second,
     auto &p=path->port();
     p.open=p.base=p.peer->bsd=true;
     assert(prime()==A::parked && c.cache.loads==1 && c.cache.bits[4]==1 && !c.cache.bits[3]);
+    if (late) {
+        c.work.gate=true;
+        path->leave(0);
+        return;
+    }
     c.work.gate=c.work.thread=true;
     apple80211_virt_if_create_data req{1,{},0,6,{}};
     memcpy(req.mac,startup->local,6);
@@ -74,6 +79,42 @@ extern "C" void peer_handoff_park(orchard_probe *first,orchard_probe *second,
     c.work.thread=false;
     path->leave(0);
 }
+
+#ifdef ORCHARD_PEER_DEMAND
+extern "C" void peer_handoff_demand(t_u64 stamp) {
+    assert(path && path->primed);
+    path->enter(stamp);
+    auto &c=path->card;
+    auto &h=path->host;
+    auto &p=h.peerProbe;
+    assert(p.held_token && p.held_token==p.token && p.held_ns && !p.requested_ns);
+    h.published=h.associated=1;
+    h.linkGeneration=t_u32(p.held_token);
+    for (unsigned fault:{6u,7u,8u,9u}) {
+        Host::fault=fault;
+        assert(!Host::requestPeer(&h,true) && !Host::scheduled && p.family_ns==~t_u64(0));
+        h.closing=false;
+        h.published=h.associated=1;
+        h.linkGeneration=t_u32(p.held_token);
+    }
+    Host::fault=0;
+    assert(!Host::requestPeer(&h,false) && !Host::scheduled);
+    c.work.thread=true;
+    apple80211_virt_if_create_data request{1,{},0,6,{}};
+    memcpy(request.mac,h.secondary->local,6);
+    auto ask=[&] { return path->station.setVIRTUAL_IF_CREATE(&request); };
+    ++request.mac[5];
+    assert(ask()!=kIOReturnSuccess && !Host::scheduled && !request.bsd_name[0]);
+    --request.mac[5];
+    assert(ask()==kIOReturnSuccess && !strcmp(request.bsd_name,"awdl8"));
+    assert(p.family_ns==stamp && !p.requested_ns && !path->port().accepted);
+    ++Host::clockNs;
+    assert(ask()==kIOReturnSuccess && p.family_ns==stamp && !p.requested_ns);
+    c.work.thread=false;
+    assert(!Host::requestPeer(&h,true) && p.family_ns==stamp);
+    path->leave(1);
+}
+#endif
 
 extern "C" void peer_handoff_private(const t_u8 *local) {
     assert(path && path->primed && !path->host.associated && !path->host.published);
@@ -88,7 +129,8 @@ extern "C" void peer_handoff_begin(orchard_probe *first,orchard_probe *second,t_
         auto &h=path->host;
         auto &c=path->card;
         assert(path->primed && &h.peerProbe==first && &h.peerRenew==second &&
-            h.adapter==first->reads.owner && first->token && !path->token && !h.linkGeneration);
+            h.adapter==first->reads.owner && first->token && !path->token &&
+            (!h.linkGeneration || h.linkGeneration==first->token));
         path->enter(stamp);
         path->token=h.linkGeneration=t_u32(first->token);
         h.associated=h.published=1;

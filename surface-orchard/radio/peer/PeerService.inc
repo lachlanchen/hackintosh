@@ -228,13 +228,21 @@ IOReturn OrchardPeerOwner::typedCreation(IO80211SkywalkInterface *sender,
     // An existing dispatch can only enter with our exact owned copy.
     // A different typed call must acquire its own turn, even on reentry.
     if (&request==&task.command) return create(sender,&request);
+#ifdef ORCHARD_PEER_DEMAND
+    // The AP joined before the family requested its peer. Check the
+    // original DOWN port under the same worker pin as the normal path.
+    Guard running(task.worker);
+    if (running && task.last==Advance::parked) return nameStandby(sender,request,true,running);
+#endif
     // Internal submissions above do not prove that the family asked.
     note(CreationBit::entered);
     auto refuse=[&](CreationBit bit) {
         note(bit);
         return kIOReturnNotReady;
     };
+#ifndef ORCHARD_PEER_DEMAND
     Guard running(task.worker);
+#endif
     if (!running || !sender || !task.wifi || !task.wifi->inGate() || !current_thread() ||
         sender!=task.infra || task.last!=Advance::renewing) return refuse(CreationBit::notReady);
     const auto original=request;

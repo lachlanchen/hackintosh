@@ -86,6 +86,10 @@ UNITS = ("shim init txrx cmdevt misc cfp wmm pcie 11n_aggr 11n_rxreorder 11n 11a
 # Length alone cannot establish a control record layout. Pin the reviewed
 # field readers and the peer manager's construction of the master record.
 SYNC_METHODS = (
+    # 24G720 GET 117: forwards the checked 12-byte typed record to
+    # do_ioctl and consumes the enabled word at offset 8 on success.
+    ("__ZN22IO80211AWDLPeerManager18getAwdlSyncEnabledEP28apple80211_awdl_sync_enabled", 204,
+     "247c18ef52469dca78d7254599a3f580db45be0bf088f2d52bfda49a925b08e1"),
     ("__ZN22IO80211AWDLPeerManager18setAwdlSyncEnabledEP28apple80211_awdl_sync_enabled", 966,
      "e6e7a84fe7bf29a31a3868cc82b1c1615bb1724f315363313c6610ac1d1ccd07"),
     ("__ZN22IO80211AWDLPeerManager17setAwdlSyncParamsEP27apple80211_awdl_sync_params", 234,
@@ -491,7 +495,7 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
 def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False,
           private_station=False, independent=False, policy=False, channel_map=False, home36=False,
           wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False, defer_home=False,
-          peer_subtype=False, controller_peer=False, standby=False):
+          peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -506,6 +510,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not peer_subtype or wireless_medium, "Peer subtype requires the isolated wireless station")
     require(not controller_peer or (peer_subtype and claim_turns), "Controller peer needs subtype and claim turns")
     require(not standby or controller_peer, "Standby requires the isolated controller peer")
+    require(not demand or standby, "On-demand address checks require the standby port")
+    require(not idle_query or demand, "Idle status requires the on-demand port")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -554,6 +560,10 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     peer_object, port_object = tmp/"peer-if.o", tmp/"peer-port.o"
     port_flags = ["-DORCHARD_PEER_SUBTYPE"] if peer_subtype else []
     standby_flags = ["-DORCHARD_PEER_STANDBY"] if standby else []
+    if demand:
+        standby_flags.append("-DORCHARD_PEER_DEMAND")
+    if idle_query:
+        standby_flags.append("-DORCHARD_PEER_IDLE_QUERY")
     for name, obj in (("PeerVirtual", peer_object), ("PeerPort", port_object)):
         clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
                "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",
@@ -567,7 +577,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     print("Matched both peer class sizes and six typed timing setter/getter pairs.", flush=True)
     print("Matched 63 peer declarations and the additional address slot on 24G720.", flush=True)
     print("Matched twelve AWDL envelope lengths and both channel sequence readers.", flush=True)
-    print("Matched eleven reviewed AWDL synchronization routines.", flush=True)
+    print(f"Matched {len(SYNC_METHODS)} reviewed AWDL synchronization routines.", flush=True)
 
     core = ["-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign", "-Wno-address-of-packed-member",
             "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897", "-DSTA_SUPPORT", "-DUAP_SUPPORT",
