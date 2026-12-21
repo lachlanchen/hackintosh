@@ -19,6 +19,9 @@ struct BoardAudit {
     unsigned shape=0, bankProduct=0, geometry=0;
     unsigned infoDevice=0;
     unsigned char fingerprint[32]{};
+#ifdef ORCHARD_BOARD_CAPTURE
+    bool matched=false;
+#endif
 #endif
 #endif
 #endif

@@ -109,6 +109,32 @@ class Automatic(unittest.TestCase):
         self.loaded += self.loaded.replace(auto.WIRELESS_UUID, auto.HOME_UUID)
         self.assertNotIn("auto_wireless", self.observation())
 
+    def test_capture_identity_does_not_gate_independent_station(self):
+        self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.PEER_UUID)
+        for gpu, seen in [("", False), (state.ONE_GPU_UUID, False), (auto.CAPTURE_UUID, True)]:
+            with self.subTest(gpu=gpu):
+                row = f"{state.GPU} (0.1.0) {gpu}\n" if gpu else ""
+                data = auto.observe(self.loaded + row, [], [self.radio], [self.card])
+                self.assertIs(data["auto_gtx_loaded"], seen)
+                self.assertTrue(data["auto_peer"])
+                self.assertNotIn("fusion_next", data)
+
+    def test_peer_station_is_independent_and_cannot_grant_manual_requests(self):
+        self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.PEER_UUID)
+        data = self.observation()
+        self.assertTrue(state.station_matches(data, [self.card]))
+        self.assertFalse(data["auto_gtx_loaded"])
+        self.assertNotIn("fusion_next", data)
+        self.assertEqual(state.automatic_profile(data), "private channel observer")
+        full = dict(data, auto_passive=True)
+        self.assertEqual(state.automatic_profile(full), "peer.cfg")
+        for key in ("auto_policy", "auto_map", "auto_home36", "auto_passive", "auto_wireless",
+                    "auto_share", "auto_ready", "auto_peer"):
+            self.assertEqual(state.automatic_profile(full | {key: 1}), "private channel observer")
+        self.assertNotIn("auto_peer", auto.observe(self.loaded, [], [self.radio], []))
+        self.loaded += self.loaded.replace(auto.PEER_UUID, auto.READY_UUID)
+        self.assertNotIn("auto_peer", self.observation())
+
     def test_ready_needs_no_gpu_or_camera_for_station_but_checks_full_profile(self):
         self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.READY_UUID)
         data = self.observation()

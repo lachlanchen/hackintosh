@@ -15,6 +15,9 @@ typedef enum {
     InitNeeded, UnknownEngines
 #ifdef ORCHARD_BOARD_WINDOW
     , BoardBlocked, BoardChecked
+#ifdef ORCHARD_BOARD_CAPTURE
+    , BoardCopied
+#endif
 #ifdef ORCHARD_BOARD_AUDIT
     , UnusedRetired
 #endif
@@ -170,6 +173,16 @@ static QualificationReport report(NSDictionary *d) {
                count && count<=8 && exactNumber(images,count) ? BoardChecked : Stop;
     }
     if (version || images || preos) return Stop;
+#ifdef ORCHARD_BOARD_CAPTURE
+    id fingerprint=d[@"OrchardBoardFingerprint"];
+    if (fingerprint || [state isEqual:@"surface-image-and-released"]) {
+        return prior==InitNeeded && [state isEqual:@"surface-image-and-released"] &&
+            [d[@"OrchardLayoutPolicy"] isEqual:@"capture-v10"] &&
+            [d[@"OrchardBoardBudget"] isEqual:@"two-passes-v1"] &&
+            [fingerprint isKindOfClass:NSData.class] && [fingerprint length]==32 &&
+            !d[@"OrchardGP106BoardCopy"] ? BoardCopied : Stop;
+    }
+#endif
     if (prior==InitNeeded) {
         if ([state isEqual:@"waiting-for-local-request"]) return InitNeeded;
         if ([state isEqual:@"shadowed-and-released"] || [state isEqual:@"no-header-and-released"] ||

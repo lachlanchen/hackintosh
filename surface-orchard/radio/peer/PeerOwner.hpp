@@ -4,6 +4,9 @@
 #ifndef ORCHARD_PEER_CORE
 #error "Do not publish a peer from the normal station"
 #endif
+#if defined(ORCHARD_PEER_START) && !defined(ORCHARD_PEER_SETUP)
+#error "The delayed owner check requires the reviewed idle peer target"
+#endif
 
 #include "PeerGroups.h"
 #include "PeerManagement.h"
@@ -153,6 +156,9 @@ public:
         tooLate=32, differentAddress=64, denied=128, nameReturned=256
     };
     uint32_t creationHistory() const { return __atomic_load_n(&history,__ATOMIC_RELAXED); }
+#ifdef ORCHARD_PEER_START
+    uint32_t startHistory() const { return __atomic_load_n(&startStep,__ATOMIC_RELAXED); }
+#endif
 #ifdef ORCHARD_PEER_SETUP
     uint32_t setupHistory() const { return __atomic_load_n(&preferences,__ATOMIC_RELAXED); }
 #endif
@@ -228,6 +234,17 @@ private:
         explicit operator bool() const { return flag!=nullptr; }
     };
     uint32_t history=0;
+    // Last completed step of the single attachment. Never used to grant access.
+    enum class Startup : uint32_t {
+        admitted=1, configured, attached, registered, allocated, started,
+        verified, port, network, published, witnessed
+    };
+#ifdef ORCHARD_PEER_START
+    uint32_t startStep=0;
+    void reached(Startup step) { __atomic_store_n(&startStep,uint32_t(step),__ATOMIC_RELAXED); }
+#else
+    void reached(Startup) {}
+#endif
 #ifdef ORCHARD_PEER_SETUP
     uint32_t preferences=0;
 #endif

@@ -149,6 +149,11 @@ void OrchardPeerPump::fired(thread_call_param_t data,thread_call_param_t) {
 // The serialized worker retains the controller. No property call on a
 // callback gate, under the pump lock or while waiting for creation.
 void OrchardPeerPump::reportCreation() {
+#ifdef ORCHARD_PEER_START
+    const uint32_t step=controller->peerOwner.startHistory();
+    if (step!=reportedStart && !controller->isInactive() &&
+        controller->setProperty("OrchardPeerStartHistory",step,32)) reportedStart=step;
+#endif
 #ifdef ORCHARD_PEER_SETUP
     const uint32_t setup=controller->peerOwner.setupHistory();
     if (setup!=reportedSetup && !controller->isInactive() &&
@@ -202,6 +207,9 @@ void OrchardPeerPump::turn() {
     if (next==Advance::parked) reportCreation();
 #endif
     if (next==Advance::done || next==Advance::draining) reportCreation();
+#ifdef ORCHARD_PEER_START
+    if (last==Advance::rejected && next==Advance::rejected) reportCreation();
+#endif
     // A first rejection precedes the worker pin. Once engaged, only
     // done permits dropping the pins; a refused callback is not a stop.
     if (next==Advance::done || (last==Advance::rejected && next==Advance::rejected))

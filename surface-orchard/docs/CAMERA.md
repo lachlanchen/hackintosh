@@ -33,20 +33,24 @@ sudo -v
 ./orchard infrared --view-still
 ```
 
-1. Proceed only if status is **idle**. Confirm `READY` for the white
+1. Proceed only if status is **idle**. In Orchard Camera, select
+   **Surface Infrared Camera** and leave it stopped. The locked message
+   is expected. Return to Terminal and confirm `READY` for the white
    indicator check. If the light does not come on by itself and go off,
    cancel. Only after seeing that cycle, confirm `WHITE` within 60 seconds.
 2. The helper checks standby and the sensor's internal vertical bars.
    Do not continue if either light remains on. Confirm `STILL` only to
    allow one passive 640 x 480 exposure.
-3. Within the displayed deadline (at most 30 seconds), select
-   **Surface Infrared Camera** in Orchard Camera and click **Still**.
+3. When Terminal says to click **Still**, the app comes forward again.
+   Check the selection and click **Still** once before the deadline
+   (at most 30 seconds). The button checks live approval even if the
+   status text still shows the old locked state.
    Starting a color stream instead cancels the pending preview. Check
    that the white light goes out. The helper never reads an image.
 
 `--view-still` first checks that all three formats are advertised.
-After local approval it rechecks the signed viewer, driver identity
-and live ticket, then opens the app as the signed-in user. It does
+It opens the signed viewer before any timed checks. After local approval
+it rechecks the signed viewer, driver identity and live ticket. It does
 not select a camera or click **Still**. To launch the viewer yourself,
 use `--prepare-still` **instead**. Do not run both. Seeing the format
 alone does not mean an exposure is possible on this boot.
@@ -59,8 +63,10 @@ boot identity. The [driver](../camera/mapper/CameraGate.inc) checks the
 mapping lifetime under the same lock as RGB. It keeps the legacy probe
 and still controls closed. A shutdown failure invalidates both paths.
 The new build passed host-side lock, mapping, lifetime and interlock
-tests. The physical bars above are from the earlier attended driver,
-not a scene captured with this build.
+tests. Ready also passed the physical white indicator, standby and
+vertical bars checks. Its first 30-second ticket expired with the
+driver still reporting armed, without a recorded exposure. This is
+not a successful still. A status check reports expiry without rearming.
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
 

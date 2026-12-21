@@ -26,6 +26,12 @@ probe_headers() {
   done
 }
 mode=${1:-identity}
+capture=false
+if [[ $mode == capture ]]; then
+  capture=true
+  mode=one
+  set -- "$mode"
+fi
 cold_service=false
 cold_surface=false
 if [[ $mode == cold-surface || $mode == cold-surface-tsan ]]; then
@@ -596,6 +602,10 @@ case ${1:-identity} in
                           if [[ $bridge == true ]]; then opts+=(-DORCHARD_BOARD_BRIDGE); fi
                           if [[ $dock == true ]]; then opts+=(-DORCHARD_BOARD_TRAILER); fi
                           if [[ $one == true ]]; then opts+=(-DORCHARD_BOARD_SHAPE); fi
+                          if [[ $capture == true ]]; then
+                            opts+=(-DORCHARD_BOARD_CAPTURE)
+                            objc+=(-DORCHARD_BOARD_CAPTURE)
+                          fi
                         fi
                       fi
                     fi
@@ -603,6 +613,11 @@ case ${1:-identity} in
                     objc+=(-DORCHARD_HOST_SURVEY)
                     units+=(HostControls HostSurvey)
                     for sanitizer in address,undefined thread; do
+                      if [[ $capture == true ]]; then
+                        xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize="$sanitizer" \
+                          -fno-sanitize-recover=all tests/gp106_capture.cpp -o "$out/capture-test"
+                        "$out/capture-test"
+                      fi
                       xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize="$sanitizer" \
                         -fno-sanitize-recover=all -DORCHARD_HOST_SURVEY -DORCHARD_COPY_CARD \
                         -I"$out/fixture" -I"$out/probe" -iquote tests tests/gp106_host_survey.cpp \
@@ -642,6 +657,10 @@ case ${1:-identity} in
       fi
       xcrun clang "${objc[@]}" -framework IOKit tests/gp106_report.m -o "$out/report-test"
       "$out/report-test"
+      if [[ $capture == true ]]; then
+        xcrun clang "${objc[@]}" -framework IOKit -framework CoreGraphics -framework SystemConfiguration \
+          gpu/gp106/request_capture.m -o "$out/request-capture"
+      fi
       xcrun clang "${objc[@]}" -framework IOKit -framework CoreGraphics -framework SystemConfiguration \
         gpu/gp106/request_qualification.m -o "$out/request-qualification"
       for case_name in aperture qualification physical; do
@@ -655,7 +674,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|capture|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -720,6 +739,7 @@ if [[ $name = OrchardGP106Qualification ]]; then
   if [[ $bridge == true ]]; then mode=bridge; fi
   if [[ $dock == true ]]; then mode=dock; fi
   if [[ $one == true ]]; then mode=one; fi
+  if [[ $capture == true ]]; then mode=capture; fi
   python3 -B tools/gp106_imports.py "$mode" "${bundle%/Contents}"
 fi
 file "$bundle/MacOS/$name"

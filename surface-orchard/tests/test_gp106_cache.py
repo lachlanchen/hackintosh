@@ -181,6 +181,27 @@ class FirmwareApplicationTests(unittest.TestCase):
                               cache.PACKING+b"\n"+marker, marker+cache.PACKING):
                     self.assertRaises(ValueError, cache.check_return, name, serial+wrong, b"", **options)
 
+    def test_peer_provisions_only_virtual_media_and_requires_its_own_reader(self):
+        import stage_wireless as wifi
+        import gp106_capture as slot
+        app = bytes(self.app)
+        options = dict(wireless=True, share=True, ready=True, peer=True)
+        self.assertRaises(ValueError, cache.home_files, "fixture", app, **options)
+        with patch.object(wifi, "PEER_CACHE", (len(app), sha256(app).hexdigest())):
+            for name in ("absent", *cache.EXPECTED):
+                files = cache.home_files(name, app, **options)
+                self.assertEqual(files.pop(slot.NAME), slot.ARMED)
+                self.assertEqual(files.pop("peer.cfg"), wifi.PEER.shortcut)
+                self.assertTrue(wifi.PEER.shortcut.endswith(b"if chainloader /SB2/peer/OpenCore.efi; then\n  boot\nfi\n"))
+                self.assertEqual(files, {} if name == "absent" else {"SB2/peer/Cache.efi": app})
+                serial = b"" if name == "absent" else cache.REPORT + cache.EXPECTED[name] + b"\n"
+                if name == "fixture":
+                    serial += cache.GEOMETRY + b"\n" + cache.PACKING + b"\n"
+                cache.check_return(name, serial + cache.PEER_RESUME, b"", home=True, **options)
+                self.assertRaises(ValueError, cache.check_return, name, serial + cache.READY_RESUME, b"",
+                                  home=True, **options)
+            self.assertRaises(ValueError, cache.home_files, "empty", app, peer=True)
+
     def test_grub_must_return_with_only_the_expected_report(self):
         stamp = b"0" * 64
         digest = b"Cache SHA256: " + stamp + b"\r\n"

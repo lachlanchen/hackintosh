@@ -12,6 +12,10 @@
 #endif
 #include <IOKit/IOUserClient.h>
 #include <sys/kauth.h>
+#ifdef ORCHARD_BOARD_CAPTURE
+#include <sys/proc.h>
+#include <libkern/c++/OSData.h>
+#endif
 #if defined(ORCHARD_DOMAIN_LEASE) && !defined(ORCHARD_POWER_DRAIN)
 #error "A retained domain requires serialized power-aware qualification"
 #endif
@@ -49,6 +53,9 @@ class OrchardGP106Qualification : public IOService {
         return ns;
     }
     void invalidate(bool retire=true) {
+#ifdef ORCHARD_BOARD_CAPTURE
+        saved.cancel();
+#endif
         if (retire) window.retire();
         __atomic_add_fetch(&powerGeneration,1,__ATOMIC_ACQ_REL);
 #ifdef ORCHARD_DOMAIN_LEASE
@@ -72,12 +79,37 @@ class OrchardGP106Qualification : public IOService {
     IOReturn capacityOnce(IOPCIDevice *);
 #ifdef ORCHARD_BOARD_WINDOW
     orchard::pascal::frame::CapacityGate board;
+#ifdef ORCHARD_BOARD_CAPTURE
+    mutable orchard::pascal::frame::CapturedBoard<OSData> saved;
+    IOReturn boardOnce(IOPCIDevice *,OSData *&);
+#else
     IOReturn boardOnce(IOPCIDevice *);
+#endif
 #endif
 #endif
 public:
     bool start(IOService *provider) override;
     IOReturn setProperties(OSObject *value) override;
+#ifdef ORCHARD_BOARD_CAPTURE
+    using IOService::copyProperty;
+    OSObject *copyProperty(const char *key) const override {
+        // Not a registry property: there is no enumerable ROM, and no
+        // hardware is touched by this getter. Transfer one owned retain.
+        if (!key || __builtin_strcmp(key,"OrchardGP106BoardCopy"))
+            return IOService::copyProperty(key);
+        const bool allowed=kauth_getuid()==0 && !isInactive() &&
+            IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)==kIOReturnSuccess &&
+            __atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE)==1;
+        OSData *copy=saved.take(allowed,current_task(),proc_selfpid(),nowNs());
+        if (copy && (isInactive() || __atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE)!=1))
+            OSSafeReleaseNULL(copy);
+        return copy;
+    }
+    void free() override {
+        saved.cancel();
+        IOService::free();
+    }
+#endif
 #ifdef ORCHARD_CAPACITY_ONLY
 #ifdef ORCHARD_POWER_DRAIN
     IOReturn powerStateWillChangeTo(IOPMPowerFlags,unsigned long,IOService *source) override {
@@ -216,7 +248,9 @@ bool OrchardGP106Qualification::start(IOService *provider) {
 #ifdef ORCHARD_BOARD_AUDIT
 #ifdef ORCHARD_ROM_PASSES
         !setProperty("OrchardBoardBudget","two-passes-v1") ||
-#ifdef ORCHARD_BOARD_SHAPE
+#ifdef ORCHARD_BOARD_CAPTURE
+        !setProperty("OrchardLayoutPolicy","capture-v10") ||
+#elif defined(ORCHARD_BOARD_SHAPE)
         !setProperty("OrchardLayoutPolicy","one-v9") ||
 #elif defined(ORCHARD_BOARD_TRAILER)
         !setProperty("OrchardLayoutPolicy","dock-v8") ||
@@ -451,7 +485,12 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
     const bool memory=dict->getObject("QualifyTrainingMemory")==kOSBooleanTrue;
 #ifdef ORCHARD_BOARD_WINDOW
 #ifdef ORCHARD_BOARD_AUDIT
+#ifdef ORCHARD_BOARD_CAPTURE
+    OSData *captured=nullptr;
+    const bool inspectBoard=dict->getObject("CaptureSurfaceGP106ROM")==kOSBooleanTrue;
+#else
     const bool inspectBoard=dict->getObject("AuditGP106BoardLayout")==kOSBooleanTrue;
+#endif
     const bool decline=dict->getObject("RetireUnusedGP106")==kOSBooleanTrue;
     if (!identity && !memory && !inspectBoard && !decline &&
         dict->getObject("InspectGP106Inventory")!=kOSBooleanTrue)
@@ -493,7 +532,11 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
         if (identity) result=identifyOnce(pci);
         else if (memory) result=mapOnce(pci);
 #ifdef ORCHARD_BOARD_WINDOW
+#ifdef ORCHARD_BOARD_CAPTURE
+        else if (inspectBoard) result=boardOnce(pci,captured);
+#else
         else if (inspectBoard) result=boardOnce(pci);
+#endif
 #endif
         else result=capacityOnce(pci);
     }
@@ -515,6 +558,20 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
         result=out==orchard::PowerDrain::Exit::ackFailed ? kIOReturnIOError : kIOReturnNotReady;
     }
 #ifdef ORCHARD_BOARD_AUDIT
+#ifdef ORCHARD_BOARD_CAPTURE
+    if (captured) {
+        if (result!=kIOReturnSuccess || !supported(pci) || isInactive() || getProvider()!=pci ||
+            pci->isOpen() || __atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE)!=1 ||
+            !saved.publish(captured,current_task(),proc_selfpid(),nowNs()) ||
+            !setProperty("OrchardBoardState","surface-image-and-released") ||
+            __atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE)!=1) {
+            saved.cancel();
+            setProperty("OrchardBoardState","copy-unavailable");
+            result=kIOReturnNotReady;
+        }
+        captured->release();
+    }
+#endif
     if (decline && result==kIOReturnSuccess) {
         if (!supported(pci) || isInactive() || getProvider()!=pci || pci->isOpen() ||
             __atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE)!=1 ||

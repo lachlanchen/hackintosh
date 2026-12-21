@@ -412,6 +412,21 @@ class StationCheck(unittest.TestCase):
             self.assertIn("changed", out.getvalue())
             self.assertNotIn("timed Apple candidate", out.getvalue())
 
+    def test_startup_history_explains_an_absent_offer_without_qualifying_a_link(self):
+        def record(step):
+            return dict(OrchardPeerStartHistory=step, OrchardPeerCreateHistory=0)
+
+        self.assertIsNone(check.start_progress({}, {}))
+        for step in (True, 0, -1, 3.0, "private", 12, None):
+            self.assertIn("No stable", check.start_progress(record(step), record(step)))
+        for changed in ({}, record(8)):
+            self.assertIn("No stable", check.start_progress(record(7), changed))
+        for step, label in ((1, "admitted"), (6, "Skywalk started"), (7, "role verified"), (11, "paired port")):
+            with patch("sys.stdout", new=io.StringIO()) as out:
+                self.assertFalse(check.explain_creation(record(step), record(step)))
+                self.assertIn(label, out.getvalue())
+                self.assertIn("No peer capability offer", out.getvalue())
+
     def test_setup_state_is_local_cumulative_and_never_a_link(self):
         def record(bits, seen=3):
             return dict(OrchardPeerCreateHistory=seen, OrchardPeerSetupHistory=bits)

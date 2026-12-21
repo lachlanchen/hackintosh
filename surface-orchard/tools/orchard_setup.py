@@ -51,6 +51,12 @@ def main(argv=None):
             cmd.add_argument("--query-gpu", metavar="FIELDS",
                              help="cached PCI fields only, comma separated; no NVML or GPU commands")
             cmd.add_argument("--format", metavar="csv[,noheader][,nounits]")
+    rom = commands.add_parser("gpu-rom", allow_abbrev=False, help="inspect the optional Peer USB result")
+    rom.add_argument("--usb", type=Path, metavar="MOUNT", required=True)
+    slot = rom.add_mutually_exclusive_group()
+    slot.add_argument("--provision", action="store_true", help="create one blank data slot on the verified Kingston")
+    slot.add_argument("--save", action="store_true", help="copy a complete USB result into private/ without flashing")
+    slot.add_argument("--board", action="store_true", help="attended Peer only: two live GTX reads if USB copy is incomplete")
     results = commands.add_parser("results", allow_abbrev=False, help="read the last local GPU and station result")
     results.add_argument("--capture-stopped", action="store_true",
                          help="save a stopped paired startup rejection from cached driver properties")
@@ -246,6 +252,9 @@ def main(argv=None):
     if args.action == "results":
         from fusion_results import show
         return show(args.capture_stopped)
+    if args.action == "gpu-rom":
+        from gp106_capture import run
+        return run(args.usb, provision=args.provision, save=args.save, board=args.board)
     if args.action == "check-defaults":
         from check_defaults import check
         return check(args.efi, usb=args.usb)

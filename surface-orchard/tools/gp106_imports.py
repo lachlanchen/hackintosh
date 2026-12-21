@@ -53,6 +53,7 @@ STEP = (AUDIT[0], "f6298066f10c25694ef89e419e9e1cad52453cd6d4640eeddc5840a4f3ec8
 BRIDGE = (AUDIT[0], "a1236140a03b245a5e4ab28c1ae9b0c283a9787f7556962c25e907be68f0f499", AUDIT[2])
 DOCK = (AUDIT[0], "949e284066d8c4785d1ed52ba36dff5fdbbe77f2bdc14f460511b32741e5d403", AUDIT[2])
 ONE = (AUDIT[0], "09b7eed2f8fd3a40534ed0d713108b9c801cfbef2202ce136ae48cd25efb22ec", (246,74,4,1))
+CAPTURE = (AUDIT[0], "958204ba37503ed5c1a6696ab2f57a8139a480161fdcfa45d5cfe5da7a4535fa", (244,74,4,2))
 AUDIT_IMPORTS = "1e3f0ff58c979a7c6d047edca1761d98ae128dd07bd353844313fc2e67af5696"
 WORD_OBJECT = "cc3b8b4a4d07c1d836592f5248756984d996428d57545187ad975467afd506f8"
 WORD_WRITE = "__ZN11IOPCIDevice21extendedConfigWrite16Eyt"
@@ -305,6 +306,17 @@ def verify_one_imports(providers):
         raise ValueError("Unexpected One board comparison imports")
 
 
+def verify_capture_imports(providers):
+    # The two overrides replace inherited vtable entries. No new PCI,
+    # mapping, DMA or power-control call is needed for the private copy.
+    extra = {"__ZN6OSData9withBytesEPKvj": "com.apple.kpi.libkern",
+             "_proc_selfpid": "com.apple.kpi.bsd"}
+    removed = {"__ZNK15IORegistryEntry12copyPropertyEPKc", "__ZN9IOService4freeEv", "_kOSBooleanFalse"}
+    if removed.intersection(providers) or any(providers.get(k) != v for k, v in extra.items()):
+        raise ValueError("Unexpected Surface capture import change")
+    verify_one_imports({k:v for k,v in providers.items() if k not in extra} | dict.fromkeys(removed))
+
+
 def word_table(required):
     # Remove only the extra 16-bit writer. Pin every other name to the
     # deployed audit binary, including the original mapper and power calls.
@@ -351,7 +363,7 @@ def _object(path, label, filename, expected, counts, owners, forbidden=frozenset
 
 
 def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False, lease=False,
-              host_survey=False, sizing=False, pmu=False, audit=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False, dock=False, one=False):
+              host_survey=False, sizing=False, pmu=False, audit=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False, dock=False, one=False, capture=False):
     bundle = bundle.absolute()
     name = bundle.stem
     if bundle.name != name+".kext" or name not in BUILDS or bundle.resolve(strict=True) != bundle:
@@ -359,7 +371,7 @@ def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False,
     modes = [build for enabled, build in ((capacity, CAPACITY), (survey, INVENTORY),
                                           (board, BOARD), (paths, PATHS), (drain, DRAIN), (lease, LEASE),
                                           (host_survey, HOST_SURVEY), (sizing, SIZING), (pmu, PMU),
-                                          (audit, AUDIT), (pace, PACE), (owner, OWNER), (mirror, MIRROR), (span, SPAN), (proof, PROOF), (step, STEP), (bridge, BRIDGE), (dock, DOCK), (one, ONE))
+                                          (audit, AUDIT), (pace, PACE), (owner, OWNER), (mirror, MIRROR), (span, SPAN), (proof, PROOF), (step, STEP), (bridge, BRIDGE), (dock, DOCK), (one, ONE), (capture, CAPTURE))
              if enabled]
     if len(modes) > 1 or (modes and name != "OrchardGP106Qualification"):
         raise ValueError("Choose one separate qualification build")
@@ -371,14 +383,16 @@ def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False,
 
 
 def verify(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False, lease=False,
-           host_survey=False, sizing=False, pmu=False, audit=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False, dock=False, one=False):
+           host_survey=False, sizing=False, pmu=False, audit=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False, dock=False, one=False, capture=False):
     bundle = bundle.absolute()
     files,counts = _reviewed(bundle,capacity=capacity,survey=survey,board=board,paths=paths,
                              drain=drain,lease=lease,host_survey=host_survey,sizing=sizing,pmu=pmu,
-                             audit=audit,pace=pace,owner=owner,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge,dock=dock,one=one)
+                             audit=audit,pace=pace,owner=owner,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge,dock=dock,one=one,capture=capture)
     providers = resolve(bundle)
     if one:
         verify_one_imports(providers)
+    if capture:
+        verify_capture_imports(providers)
     expected = {"com.apple.kpi."+key: n for key, n in zip(("iokit", "libkern", "mach", "bsd"), counts) if n}
     expected["com.apple.iokit.IOPCIFamily"] = 4
     if Counter(providers.values()) != expected or inventory(bundle) != files:
@@ -391,12 +405,12 @@ def check_build(mode,bundle):
     """Compare bytes without requiring the build host to have the target BootKC."""
     if (bundle.name!="OrchardGP106Qualification.kext" or
             mode not in ("qualification","capacity","inventory","board","paths","drain",
-                         "lease","host-survey","sizing","pmu","audit","pace","owner","mirror","span","proof","step","bridge","dock","one")):
+                         "lease","host-survey","sizing","pmu","audit","pace","owner","mirror","span","proof","step","bridge","dock","one","capture")):
         raise ValueError("Expected a named qualification build")
     _reviewed(bundle,capacity=mode=="capacity",survey=mode=="inventory",board=mode=="board",
               paths=mode=="paths",drain=mode=="drain",lease=mode=="lease",
               host_survey=mode=="host-survey",sizing=mode=="sizing",pmu=mode=="pmu",audit=mode=="audit",
-              pace=mode=="pace",owner=mode=="owner",mirror=mode=="mirror",span=mode=="span",proof=mode=="proof",step=mode=="step",bridge=mode=="bridge",dock=mode=="dock",one=mode=="one")
+              pace=mode=="pace",owner=mode=="owner",mirror=mode=="mirror",span=mode=="span",proof=mode=="proof",step=mode=="step",bridge=mode=="bridge",dock=mode=="dock",one=mode=="one",capture=mode=="capture")
     print(f"Matched pinned {mode} executable and plist. Boot import verification remains separate.")
 
 

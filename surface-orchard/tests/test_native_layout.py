@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import native_layout as layout
 import check_peer_build as peer
 import peer_controller as controller
+import peer_layout
 import peer_setup as setup
 
 
@@ -173,6 +174,22 @@ class LayoutTests(unittest.TestCase):
             with self.subTest(key=key), patch.object(kernel, "read", side_effect=altered):
                 with self.assertRaises(ValueError):
                     setup.verify(kernel)
+
+    @unittest.skipUnless(os.getenv("ORCHARD_NATIVE_BINARY"), "needs local 24G720 kernel")
+    def test_startup_owner_and_role_checks_require_reviewed_methods(self):
+        kernel = layout.Image(layout.KERNEL, 12)
+        peer_layout.check_peer_start(kernel)
+        self.assertEqual(len(set(peer_layout.START_METHODS)), 9)
+        read = kernel.read
+        for key, n, _ in peer_layout.START_METHODS:
+            def altered(where, size):
+                data = read(where, size)
+                if where == kernel.symbols[key] and size == n:
+                    return data[:-1] + bytes([data[-1] ^ 1])
+                return data
+            with self.subTest(key=key), patch.object(kernel, "read", side_effect=altered):
+                with self.assertRaisesRegex(ValueError, "peer controller startup order"):
+                    peer_layout.check_peer_start(kernel)
 
     def test_pure_slots_require_the_concrete_method_and_parameter_types(self):
         pure = {"___cxa_pure_virtual"}

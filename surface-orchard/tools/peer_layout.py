@@ -86,6 +86,36 @@ def check_entries(kernel, table):
             "Peer method ownership changed")
 
 
+# The controller is assigned by Skywalk::start, not the virtual interface
+# initializer. Check the superclass bodies, not only the two getters.
+START_METHODS = (
+    ("__ZN23IO80211SkywalkInterface13getControllerEv", 18,
+     "b793e2958438e3706b1e1a5bd4e68b2c0564f417576e598d5180c7687c3a5c44"),
+    ("__ZN23IO80211SkywalkInterface16getInterfaceRoleEv", 16,
+     "17cb7117d53a7e7955c277e11519e9d0e51138a2056567050935a9322a77bc0c"),
+    ("__ZN23IO80211SkywalkInterface16setInterfaceRoleEj", 148,
+     "58883f7bc7f80581904ad6d5cb09353bc81a01dab3b35428e16d0b8f35455817"),
+    ("__ZN23IO80211SkywalkInterface4initEP9IOServiceP10ether_addr", 176,
+     "319f731b091164a4223b64a9c7cbd991553415f706bfba38443216f9eeb3afc5"),
+    ("__ZN23IO80211VirtualInterface4initEP17IO80211ControllerP10ether_addrjPKc", 524,
+     "3df69a05a5d89b0e41b962f8b33762e90261aafa906d82a560074ccf6e3241d8"),
+    ("__ZN23IO80211SkywalkInterface5startEP9IOService", 1828,
+     "33cd9cc67e7460288b7b9bf12d3ad664d31db02f1060a98d04de0b396a65f5d4"),
+    ("__ZN23IO80211SkywalkInterface9initIvarsEv", 166,
+     "e8494e9f44267f0f2b76e9fbfeec834fde3147d17e72d94fab5098b56405a060"),
+    ("__ZN23IO80211VirtualInterface6attachEP9IOService", 66,
+     "40cd6940274233ef486a07e874f5e44c4d855f12dcd9fce12de37253fc4626b5"),
+    ("__ZN23IO80211VirtualInterface5startEP9IOService", 10,
+     "4745390c11976be3c1c03041a8c525fe8adcb982c1de98c12b2ca836a0513bd0"),
+)
+
+
+def check_peer_start(kernel):
+    for name, size, digest in START_METHODS:
+        require(name in kernel.symbols and sha256(kernel.read(kernel.symbols[name], size)).hexdigest() == digest,
+                "Review the 24G720 peer controller startup order")
+
+
 def verify_object(kernel, path, imports):
     check_creation(kernel)
     check_entries(kernel, entries(Image(path, 1)))

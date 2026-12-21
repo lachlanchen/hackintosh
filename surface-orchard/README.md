@@ -19,27 +19,22 @@ include a ready-to-boot EFI, proprietary firmware or the [signed camera app](doc
 The [typing guard](docs/DAILY-USE.md#plain-boot-input) is a USB trial.
 On [Auto](docs/FUSION.md#auto), the Mac discovered an iPad and an iPhone
 in Finder after the [Bluetooth startup fix](docs/DAILY-USE.md#bluetooth-at-boot).
-The devices did not discover the Mac in the initial test. [Bluetooth advertising](docs/DAILY-USE.md#continuity)
-subsequently started, but the Apple peer Wi-Fi interface is still absent.
-A native send to the iPad reached Waiting, then Failed.
+On [Ready](docs/FUSION.md#ready), the iPad also discovered the Mac.
+Native transfers failed **in both directions**. [Bluetooth advertising](docs/DAILY-USE.md#continuity)
+was active but the Apple peer Wi-Fi interface was absent.
 No AirDrop transfer, Universal Clipboard,
 infrared video or GTX 1060 CUDA workload is confirmed.
 
 **On the original Surface:** use plain internal macOS for daily work.
-For the next attended USB test use [`configfile /ready.cfg`](docs/FUSION.md#ready)
-on the prepared Kingston. **No A or T key.** The Apple peer service
-ignored the Marvell port on Auto even while ordinary Wi-Fi worked.
-The new driver publishes a [wireless medium](docs/NATIVE-WIFI.md#wireless-medium)
-before join and can hold a [down peer port across a private Wi-Fi address
-change](docs/NATIVE-WIFI.md#a-peer-request-before-joining-wi-fi). It accepts
-[local peer settings](docs/NATIVE-WIFI.md#configuring-the-named-peer) before
-or after joining Wi-Fi, without reporting a synchronized link. It retains automatic AC startup,
-[primary channel 36](docs/NATIVE-WIFI.md#home-channel-36) in the
-peer experiment and the option of a locally approved
-[passive IR still](docs/CAMERA.md#independent-passive-infrared). An optional
-[GTX cache comparison](docs/NVIDIA-RESEARCH.md#transfer-comparison-before-boot) runs first,
-then continues to OpenCore. All 392 files and 1,042 recovery files
-were verified on the Kingston.
+For the next attended USB test use [`configfile /peer.cfg`](docs/FUSION.md#peer)
+on the prepared Kingston. **No A or T key.** It retains the independent
+Wi-Fi, Bluetooth, color cameras and touch startup paths. It tests a
+[peer startup change](docs/NATIVE-WIFI.md#peer-startup), keeps
+the locally approved [passive IR still](docs/CAMERA.md#independent-passive-infrared)
+and supports an optional [private GTX ROM copy](docs/NVIDIA-RESEARCH.md#peer-board-copies)
+without flashing or writing NVRAM. Use `./orchard gpu-rom --usb "$KINGSTON"`
+to check the one-time preboot report. No live GPU request is needed to
+start Wi-Fi or open a color camera.
 The new build has not been boot-tested on the Surface. It does not
 enable CUDA or establish AirDrop. The older [One T](docs/FUSION.md#one) manual
 profile intentionally holds the radio during GPU tests.
@@ -202,7 +197,7 @@ Kingston, `configfile /one.cfg` and **no further key** selects the checked
 separate network adapter. Sign in within three minutes. Both paths make
 the cameras available without starting a stream.
 
-**For the next attended test:** use [One](docs/FUSION.md#one). Cold
+**Historical manual test only:** [One](docs/FUSION.md#one). Cold
 boot with the base, AC, Kingston and separate adapter connected. In GRUB
 press `c`, enter `configfile /one.cfg`, then press **T** within five
 seconds. Select macOS, sign in and leave Camera closed. This entry

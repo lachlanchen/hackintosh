@@ -203,6 +203,9 @@ struct Scenario {
         port->base=true;
         port->peer->bsd=true;
         assert(owner.witness() && !owner.witness());
+#ifdef ORCHARD_PEER_START
+        assert(owner.startHistory()==11);
+#endif
     }
     OrchardPeerPort *client() { assert(c.client); return static_cast<OrchardPeerPort *>(c.client); }
     void verify() {
@@ -1064,6 +1067,19 @@ int main() {
     calls();
     offer(false);
     offer(true);
+#ifdef ORCHARD_PEER_START
+    for (fault=23;fault<=25;++fault) {
+        MarvellW8897Controller other;
+        OrchardPeerInterface::otherCard=&other;
+        Scenario s;
+        assert(!s.begin() && !s.c.client && !s.owner.publish());
+        assert(s.owner.startHistory()==6);
+        s.close();
+        assert(s.owner.startHistory()==6);
+        OrchardPeerInterface::otherCard=nullptr;
+    }
+    puts("Peer start: delayed identity, absent/wrong owner and post-start role change checked.");
+#endif
     for (fault=1;fault<=11;++fault) {
         Scenario s;
         assert(!s.begin());

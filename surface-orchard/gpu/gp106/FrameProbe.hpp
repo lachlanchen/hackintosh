@@ -7,6 +7,12 @@
 #endif
 #ifdef ORCHARD_BOARD_WINDOW
 #include "BoardAudit.hpp"
+#ifdef ORCHARD_BOARD_CAPTURE
+#ifndef ORCHARD_BOARD_SHAPE
+#error "The separate capture target needs the full Surface board survey"
+#endif
+#include "BoardCapture.hpp"
+#endif
 #endif
 #ifdef ORCHARD_PMU_WINDOW
 #if !defined(ORCHARD_BOARD_WINDOW) || !defined(ORCHARD_BOOT_LIMITS)
@@ -219,6 +225,9 @@ struct BoardScratch { uint8_t bytes[0x90000]; };
 class BoardWindow final {
     bool used=false;
 public:
+#ifdef ORCHARD_BOARD_CAPTURE
+    bool capture=false;
+#endif
 #ifdef ORCHARD_BOARD_AUDIT
     BoardAudit audit{};
 #endif

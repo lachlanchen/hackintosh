@@ -89,9 +89,13 @@ def startup(pid):
     return counts(raw, pid) if raw else None
 
 
+MISSING_AWDL = "Cannot create AWDL interface because the device is missing the capability"
+AWDL_FAILED = "Failed to create interface AWDL on "
+
+
 def peer_start_events(raw, boot, name, start):
-    """Report only the two observed 24G720 decisions, never raw log text."""
-    added, ignored = [], []
+    """Attribute startup decisions only to the named station. No raw log output."""
+    added, ignored, recognized, missing, failed = [], [], [], [], []
     for line in raw.splitlines():
         try:
             row = json.loads(line)
@@ -109,11 +113,41 @@ def peer_start_events(raw, boot, name, start):
                 re.fullmatch(r"\[corewifi\] @\[[0-9]+\.[0-9]{6}\] \[iflist\] WiFi network interface added \("
                              + re.escape(name) + r"\), posted notification", message)):
             added.append((ticks, time))
-        if (source == ("/usr/libexec/wifip2pd", "com.apple.wifip2pd") and
-                message == f"Ignoring {name} because its not a WiFi interface"):
+        if source != ("/usr/libexec/wifip2pd", "com.apple.wifip2pd"):
+            continue
+        if message == f"Ignoring {name} because its not a WiFi interface":
             ignored.append((ticks, time))
-    if len(added) > 1 or len(ignored) > 1:
+        pid, thread = row.get("processID"), row.get("threadID")
+        if any(type(n) is not int or n <= 0 for n in (pid, thread)):
+            continue
+        event = (ticks, time, pid, thread)
+        if message == f"Found new interface {name} with role Infrastructure":
+            recognized.append(event)
+        elif message == MISSING_AWDL:
+            missing.append(event)
+        elif message.startswith(AWDL_FAILED):
+            # Another interface failure makes the unqualified cause ambiguous.
+            expected = AWDL_FAILED + name + " with error <Apple80211Error Operation Not Supported>"
+            failed.append((event, message == expected))
+    if len(added) > 1 or len(ignored) + len(recognized) > 1:
         return "Repeated interface events; order not attributed."
+    if recognized:
+        result = "Peer service recognized the Wi-Fi station."
+        if len(failed) != 1 or not failed[0][1]:
+            return result + " AWDL creation not confirmed."
+        seen, failure = recognized[0], failed[0][0]
+        if seen[2] != failure[2] or seen[0] >= failure[0] or seen[1] >= failure[1]:
+            return result + " Timing not established."
+        # The reason has no port. Require one pair on the same execution
+        # thread, in order within 1 ms in both clocks on this Intel build.
+        if len(missing) == 1:
+            cause = missing[0]
+            if (cause[2:] == failure[2:] and seen[0] < cause[0] and seen[1] < cause[1] and
+                    0 < failure[0] - cause[0] <= 1_000_000 and
+                    timedelta(0) < failure[1] - cause[1] <= timedelta(milliseconds=1)):
+                delay = (failure[1] - seen[1]).total_seconds()
+                return result + f" AWDL creation failed {delay*1000:.0f} ms later: missing capability."
+        return result + " AWDL creation failed: operation not supported."
     if not ignored:
         return ("Wi-Fi addition observed. Peer service decision unknown." if added else
                 "No matching startup events. Peer service decision unknown.")
@@ -145,8 +179,11 @@ def peer_startup(session, name):
     predicate = ('((process == "airportd" AND subsystem == "com.apple.WiFiManager" AND '
                  'eventMessage CONTAINS "WiFi network interface added") OR '
                  '(process == "wifip2pd" AND subsystem == "com.apple.wifip2pd" AND '
-                 'eventMessage CONTAINS "because its not a WiFi interface")) '
-                 f'AND eventMessage CONTAINS "{name}"')
+                 '(eventMessage CONTAINS "because its not a WiFi interface" OR '
+                 'eventMessage CONTAINS "Found new interface"))) '
+                 f'AND eventMessage CONTAINS "{name}" OR '
+                 '(process == "wifip2pd" AND subsystem == "com.apple.wifip2pd" AND '
+                 f'(eventMessage == "{MISSING_AWDL}" OR eventMessage BEGINSWITH "{AWDL_FAILED}"))')
     raw = read("/usr/bin/log", "show", "--start", str(begin.replace(microsecond=0)),
                "--end", str(end.replace(microsecond=0)), "--style", "ndjson", "--info", "--debug",
                "--predicate", predicate, timeout=25)

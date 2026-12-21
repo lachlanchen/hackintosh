@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Standalone x86-64 UEFI application. Inspect only the PCI bus driver's
-// *existing* RAM copy; never map a BAR, load an image, or access a file.
+// *existing* RAM copy; never map a BAR or execute a ROM. Only the explicit
+// capture target may access a preallocated file on its own USB volume.
 #include <Uefi.h>
 #include <Protocol/PciIo.h>
+#ifdef ORCHARD_EFI_CAPTURE
+#if !defined(ORCHARD_EFI_PACKING) || !defined(ORCHARD_EFI_CHAIN) || defined(ORCHARD_EFI_FINGERPRINT)
+#error "Capture needs the complete Surface survey and no fingerprint output"
+#endif
+#include <Protocol/DevicePath.h>
+#include <Protocol/LoadedImage.h>
+#include <Protocol/SimpleFileSystem.h>
+#include <Guid/FileInfo.h>
+#endif
 #include "../gpu/gp106/Vbios.hpp"
 #ifdef ORCHARD_EFI_FINGERPRINT
 #include <mbedtls/sha256.h>
@@ -58,6 +68,9 @@ struct Report {
 #endif
 #ifdef ORCHARD_EFI_CHAIN
     CacheGeometry geometry{};
+#endif
+#ifdef ORCHARD_EFI_CAPTURE
+    UINT8 *retained=nullptr;
 #endif
 };
 
@@ -145,6 +158,17 @@ Report inspectCache(Boot &boot,PCI &device) {
 #endif
         bool same=current();
         for (UINTN i=0;i<size && same;++i) same=data[i]==source[i];
+#ifdef ORCHARD_EFI_CAPTURE
+        // Transfer ownership only after the exact Surface survey and
+        // byte-for-byte resampling. Never save a generic PCI option ROM.
+        if (surface && same) {
+            same=current();
+            if (same) {
+                match.retained=data;
+                return match;
+            }
+        }
+#endif
         for (UINTN i=0;i<size;++i) static_cast<volatile UINT8 *>(snapshot)[i]=0;
         if (!same || !current()) result={State::changed};
 #if defined(ORCHARD_EFI_FINGERPRINT) || defined(ORCHARD_EFI_CHAIN)
@@ -294,9 +318,13 @@ EFI_STATUS display(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL &console,const Report &r) {
 #endif
     return console.OutputString(&console,line.data);
 }
+#ifdef ORCHARD_EFI_CAPTURE
+#include "gp106_efi_capture.inc"
+#endif
 }
 
-extern "C" EFI_STATUS EFIAPI EfiMain(EFI_HANDLE,EFI_SYSTEM_TABLE *system) {
+extern "C" EFI_STATUS EFIAPI EfiMain(EFI_HANDLE imageHandle,EFI_SYSTEM_TABLE *system) {
+    (void)imageHandle;
     if (!system || system->Hdr.Signature!=EFI_SYSTEM_TABLE_SIGNATURE || !system->BootServices ||
         system->BootServices->Hdr.Signature!=EFI_BOOT_SERVICES_SIGNATURE ||
         !system->BootServices->LocateHandleBuffer || !system->BootServices->HandleProtocol ||
@@ -304,6 +332,16 @@ extern "C" EFI_STATUS EFIAPI EfiMain(EFI_HANDLE,EFI_SYSTEM_TABLE *system) {
         !system->BootServices->GetMemoryMap || !system->ConOut || !system->ConOut->OutputString)
         return EFI_INVALID_PARAMETER;
     const auto report=probe(*system->BootServices);
+#ifdef ORCHARD_EFI_CAPTURE
+    const bool saved=capture(*system->BootServices,imageHandle,report);
+    if (report.retained) clearPool(*system->BootServices,report.retained,report.bytes);
+    if (saved) {
+        Line line;
+        line.put(report.state==State::surface ? "Orchard USB: ROM copy matched\r\n" :
+                                                "Orchard USB: status only\r\n");
+        system->ConOut->OutputString(system->ConOut,line.data);
+    }
+#endif
     if (display(*system->ConOut,report)!=EFI_SUCCESS) return EFI_DEVICE_ERROR;
     return report.state==State::layout ? EFI_SUCCESS : EFI_NOT_FOUND;
 }

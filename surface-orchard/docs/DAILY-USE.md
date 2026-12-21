@@ -121,6 +121,16 @@ UUID and full port name, rechecks the station identity after the query
 and never infers a current claim from history. This query is omitted
 with `--handoff`.
 
+**Ready, December 21.** The iPad saw the Surface and the Surface had
+seen both nearby devices. Files failed in both directions. The Wi-Fi
+service recognized the station; the peer service then reported a missing
+AWDL capability. The [Peer change](NATIVE-WIFI.md#peer-startup) targets
+that startup path. The event check pairs the station with the same
+boot and peer-service instance. It refuses ambiguous or repeated
+events instead of assigning a failure to the wrong adapter. On Ready
+the local advertising, scanning and user-activity listeners were present.
+No cross-device paste was confirmed.
+
 Use `--handoff` to check the Mac side independently of AirDrop. It checks
 the three signed-in Apple services twice and requires matching launches
 with active Handoff advertising, scanning and user-activity listeners.

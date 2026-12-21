@@ -43,6 +43,39 @@ class Continuity(unittest.TestCase):
         other = dict(added, eventMessage=added["eventMessage"].replace("en5", "en50"))
         self.assertIn("Timing not established", check(other, ignored))
 
+    def test_peer_recognized_but_capability_missing(self):
+        boot = c.UUID(int=7)
+        seen = dict(bootUUID=str(boot), timestamp="2020-01-01 00:00:22.000000+0000",
+                    machTimestamp=22_000_000_000, processImagePath="/usr/libexec/wifip2pd",
+                    subsystem="com.apple.wifip2pd", processID=95, threadID=1,
+                    eventMessage="Found new interface en5 with role Infrastructure")
+        reason = dict(seen, threadID=2, timestamp="2020-01-01 00:00:28.033000+0000",
+                      machTimestamp=28_033_000_000, eventMessage=c.MISSING_AWDL)
+        failed = dict(reason, timestamp="2020-01-01 00:00:28.033160+0000", machTimestamp=28_033_160_000,
+                      eventMessage="Failed to create interface AWDL on en5 with error "
+                                   "<Apple80211Error Operation Not Supported>")
+
+        def check(*rows):
+            raw = b"\n".join(json.dumps(r).encode() for r in rows)
+            return c.peer_start_events(raw, boot, "en5", 1577836800)
+
+        self.assertIn("6033 ms later: missing capability", check(failed, reason, seen))
+        self.assertIn("operation not supported", check(seen, failed))
+        self.assertIn("decision unknown", check(reason, failed))
+        other = dict(failed, eventMessage=failed["eventMessage"].replace("en5", "en50"))
+        for rows in ((seen, reason, other), (seen, reason, other, failed),
+                     (seen, reason, reason, failed), (seen, seen, reason, failed),
+                     (seen, reason), (seen, dict(reason, eventMessage=c.MISSING_AWDL+" private"), failed)):
+            result = check(*rows)
+            self.assertNotIn("missing capability", result)
+            self.assertNotIn("private", result)
+        for change in (dict(threadID=1), dict(processID=96), dict(processID=True),
+                       dict(threadID=None), dict(machTimestamp=failed["machTimestamp"]),
+                       dict(machTimestamp=failed["machTimestamp"]-1_000_001),
+                       dict(timestamp="2020-01-01 00:00:28.032159+0000"),
+                       dict(bootUUID=str(c.UUID(int=8))), dict(subsystem="other")):
+            self.assertNotIn("missing capability", check(seen, dict(reason, **change), failed))
+
     def test_peer_query_validates_port_and_boot(self):
         boot = str(c.UUID(int=1))
         with patch.object(c, "read", side_effect=[b"{ sec = 1577836800, usec = 1 }", None]) as read:

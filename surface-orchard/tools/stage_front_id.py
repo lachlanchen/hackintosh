@@ -39,10 +39,11 @@ class Trial:
 class PrimaryTrial(Trial):
     @property
     def shortcut(self):
-        titles = {"home": "Home", "wifi": "Wi-Fi", "share": "Share", "ready": "Ready"}
-        if self.slug not in titles or self.revision != "-1":
+        titles = {"home": "Home", "wifi": "Wi-Fi", "share": "Share", "ready": "Ready", "peer": "Peer"}
+        if self.slug not in titles or self.revision != ("-2" if self.slug == "peer" else "-1"):
             raise ValueError("Unexpected primary channel profile")
-        # Read only the optional PCI RAM cache. Continue even if absent.
+        # All readers use only the cached PCI image. Peer also honors a
+        # separately provisioned USB data slot. Always allow a missing reader.
         title = titles[self.slug]
         return (f"if chainloader /SB2/{self.slug}/Cache.efi; then\n  boot\nfi\n"
                 f"echo 'Optional cache check ended. Continuing to {title}.'\n"

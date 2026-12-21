@@ -58,11 +58,14 @@ bool OrchardPeerOwner::startSkywalk() {
 #else
     if (!peer || !peer->configure(card,initial,callbacks) || !valid()) return false;
 #endif
+    reached(Startup::configured);
     attached=peer->attach(card);
     if (!attached || !valid()) return false;
+    reached(Startup::attached);
     Ether info{};
     if (!peer->initRegistrationInfo(&info,1,sizeof(info)) || !valid() ||
         peer->getInterfaceRole()!=APPLE80211_VIF_AWDL) return false;
+    reached(Startup::registered);
     auto net=peer->mExpansionData;
     auto ether=peer->mExpansionData2;
     if (!net || !ether || net->fRegistrationInfo || ether->fRegistrationInfo) return false;
@@ -76,8 +79,17 @@ bool OrchardPeerOwner::startSkywalk() {
     ether->fRegistrationInfo=b;
     peer->deferBSDAttach(true);
     if (!valid()) return false;
+    reached(Startup::allocated);
     started=peer->start(card);
-    if (!started || !valid() || peer->getBSDInterface()) return false;
+    if (!started || !valid()) return false;
+    reached(Startup::started);
+    if (peer->getBSDInterface()) return false;
+#ifdef ORCHARD_PEER_START
+    // 24G720 assigns the Skywalk controller in start(). Check the
+    // retained owner and role now, before creating any BSD endpoint.
+    if (peer->getController()!=card || peer->getInterfaceRole()!=APPLE80211_VIF_AWDL) return false;
+    reached(Startup::verified);
+#endif
     port=new OrchardPeerPort;
     return port && port->configure(peer,station) && valid();
 }
@@ -152,6 +164,7 @@ bool OrchardPeerOwner::attachPeer(MarvellW8897Controller *controller,uint64_t to
 #endif
     generation=token;
     accepts=check;
+    reached(Startup::admitted);
     if (!startSkywalk()) {
         if (started) {
             // Never offered to IONetworkController. A partially initialized
@@ -163,6 +176,7 @@ bool OrchardPeerOwner::attachPeer(MarvellW8897Controller *controller,uint64_t to
         return false;
     }
     stage=Stage::staged;
+    reached(Startup::port);
     return true;
 }
 
@@ -189,10 +203,12 @@ bool OrchardPeerOwner::publish() {
     if (!offered || !attachedOK || out!=port) return false;
     network=true;
     out->release();
+    reached(Startup::network);
     if (card->isCommandProhibited(0) || !connected()) return false;
     port->registerService();
     if (card->isCommandProhibited(0) || !connected()) return false;
     stage=Stage::waiting;
+    reached(Startup::published);
     return true;
 }
 
@@ -213,6 +229,7 @@ bool OrchardPeerOwner::witness() {
         if (!currentStandby(card,park.seed,&live) || !assigned.matchesAddress(live.local) ||
             !publishing(timeNS()) || !valid()) return false;
         stage=Stage::parked;
+        reached(Startup::witnessed);
         return true;
     }
 #endif
@@ -220,6 +237,7 @@ bool OrchardPeerOwner::witness() {
     bound=timeNS();
     if (!publishing(bound) || !valid()) return false;
     stage=Stage::observed;
+    reached(Startup::witnessed);
     return true;
 }
 

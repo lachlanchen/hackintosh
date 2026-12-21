@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Only for the optional board reader. There is no ROM-control write,
-// user-selected offset or transfer of the image to a caller.
+// user-selected offset or image transfer during the mapping.
 bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvidence &out) {
     static_assert(sizeof(scratch)==0x90000 && sizeof(scratch)%4096==0);
     if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.valid()) return false;
@@ -235,6 +235,22 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
 #endif
         } else report.state=BoardStatus::Unrecognized;
     }
+#ifdef ORCHARD_BOARD_CAPTURE
+    if (capture) {
+        // Keep the two-pass scratch only until the enclosing transaction
+        // verifies PCI close and wipes it. Never reopen BAR0 to survey PMU.
+        audit.step("compare-surface");
+        if (ok && report.state==BoardStatus::Unrecognized && audit.drops && !audit.fault &&
+            captureMatch(prefix,audit.layout,audit.evidence,sizing) && current()) {
+            audit.matched=true;
+            out=report;
+            return true;
+        }
+        volatile uint8_t *wipe=scratch.bytes;
+        for (unsigned i=0;i<sizeof(scratch);++i) wipe[i]=0;
+        return audit.fail("surface-image-not-confirmed");
+    }
+#endif
     volatile uint8_t *clear=scratch.bytes;
     for (unsigned i=0;i<sizeof(scratch);++i) clear[i]=0;
 #ifdef ORCHARD_PMU_WINDOW

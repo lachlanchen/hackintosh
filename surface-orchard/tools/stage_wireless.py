@@ -7,7 +7,8 @@ import subprocess
 from uuid import UUID
 
 from fusion_state import ONE_GPU_UUID, require
-from independent_devices import HOME_UUID, PASSIVE_UUID, READY_UUID, SHARE_UUID, WIRELESS_UUID
+from independent_devices import CAPTURE_UUID, HOME_UUID, PASSIVE_UUID, PEER_UUID, READY_UUID, SHARE_UUID, WIRELESS_UUID
+from gp106_imports import CAPTURE, ONE
 from boot_imports import nm
 from stage_front_id import PrimaryTrial
 import stage_home as home
@@ -24,6 +25,11 @@ READY = PrimaryTrial("ready", lease.base.MANUAL, "Independent devices, peer setu
 READY_CACHE = (20480, "4c1be11f1adb09a2926f7683a3ee38664e8408620e80bb3c9e394cedc9d12532")
 READY_BINARY = "fdc822ef15b64461c39f25443dfcea3b1fedc13cf7a35f01be86590cbc490c2f"
 READY_TREE = "5d58a892e5c202914a3ea2ac4e52e2af4913d0c6ee242a1bc8b07fd693236f6e"
+PEER = PrimaryTrial("peer", lease.base.MANUAL, "Independent devices, peer startup and optional board copies", "-2")
+GPU_BIN = lease.board.KEXT + "/Contents/MacOS/" + lease.base.MANUAL
+PEER_CACHE = (22528, "6bafd84018c37e49883f448c93fe7481386094fee6d1678bcfd18d4dfd30c677")
+PEER_BINARY = "981d68edda5979218dbfd1c164ee649b1aaf0d2efd870b1e67c52c7b6ab0474a"
+PEER_TREE = "1a3742f0a888c1cc1f4b9c81640e9774dc982b62f7a8e98f964ee3174d852923"
 CONTROLLER = {"__ZN17IO80211Controller16getAwdlInterfaceEv",
               "__ZN17IO80211Controller16setAwdlInterfaceEP23IO80211VirtualInterface"}
 
@@ -45,20 +51,25 @@ def verify_change(previous, candidate):
     require(previous[cursor:] == candidate[cursor:], "Unexpected code after medium change")
 
 
-def project(original, config, *, share=False, ready=False):
+def project(original, config, *, share=False, ready=False, peer=False):
     key = lease.base.WIFI_BIN
-    require(not (share and ready), "Select one predecessor")
-    source, binary = (TREE, BINARY) if share else (home.TREE, home.BINARY)
-    if ready:
-        source, binary = SHARE_TREE, SHARE_BINARY
+    require(sum((share, ready, peer)) <= 1, "Select one predecessor")
+    if peer:
+        source, binary, cache, expected = READY_TREE, READY_BINARY, READY_CACHE, PEER_TREE
+        require(original.get(GPU_BIN) == ONE[1], "Unexpected board driver in Ready")
+        changes = {key: PEER_BINARY, "Cache.efi": PEER_CACHE[1], GPU_BIN: CAPTURE[1]}
+    elif ready:
+        source, binary, cache, expected = SHARE_TREE, SHARE_BINARY, home.CACHE, READY_TREE
+        changes = {key: READY_BINARY, "Cache.efi": READY_CACHE[1]}
+    else:
+        source, binary = (TREE, BINARY) if share else (home.TREE, home.BINARY)
+        cache, expected = home.CACHE, SHARE_TREE if share else TREE
+        changes = {key: SHARE_BINARY if share else BINARY}
     require(len(original) == 392 and lease.base.fingerprint(original) == source and
-            original.get(key) == binary and original.get("Cache.efi") == home.CACHE[1] and
+            original.get(key) == binary and original.get("Cache.efi") == cache[1] and
             original.get("config.plist") == sha256(config).hexdigest(), "Unexpected source profile")
     lease.check_picker(plistlib.loads(config))
-    files = original | {key: SHARE_BINARY if share else BINARY}
-    if ready:
-        files = original | {key: READY_BINARY, "Cache.efi": READY_CACHE[1]}
-    expected = READY_TREE if ready else SHARE_TREE if share else TREE
+    files = original | changes
     require(lease.base.fingerprint(files) == expected, "Unexpected Wi-Fi projection")
     return files
 
@@ -78,24 +89,32 @@ def check_ready(folder, files):
             lease.inventory(folder) == files, "Unexpected Ready profile")
 
 
+def check_peer(folder, files):
+    require(folder.resolve(strict=True) == folder and lease.base.fingerprint(files) == PEER_TREE and
+            lease.inventory(folder) == files, "Unexpected Peer profile")
+
+
 def controller_imports(old, new):
     require(len(old) == 1082 and not old.intersection(CONTROLLER) and new == old | CONTROLLER,
             "Only the two reviewed AWDL controller methods may differ")
 
 
-def validate(folder, files, *, share=False, ready=False):
+def validate(folder, files, *, share=False, ready=False, peer=False):
     key = lease.base.WIFI_BIN
-    require(not (share and ready), "Select one radio")
+    require(sum((share, ready, peer)) <= 1, "Select one radio")
     verify, radio = (check_share, SHARE_UUID) if share else (check, WIRELESS_UUID)
-    if ready:
+    if peer:
+        verify, radio = check_peer, PEER_UUID
+    elif ready:
         verify, radio = check_ready, READY_UUID
-    lease.validate_bundle(folder, files, verify, (ONE_GPU_UUID, PASSIVE_UUID, radio),
+    lease.validate_bundle(folder, files, verify, (CAPTURE_UUID if peer else ONE_GPU_UUID, PASSIVE_UUID, radio),
                           pmu=True, audit=True, pace=True, owner=True, mirror=True, span=True,
                           proof=True, step=True, bridge=True, dock=True, one=True,
                           independent=True, policy=True, clock=True, home36=True, wireless=True,
-                          share=share or ready, ready=ready)
-    if ready:
-        require(nm(SHARE.profile / key, "-ju") == nm(folder / key, "-ju"), "Unexpected controller imports")
+                          share=share or ready or peer, ready=ready or peer, peer=peer)
+    if ready or peer:
+        prior = READY if peer else SHARE
+        require(nm(prior.profile / key, "-ju") == nm(folder / key, "-ju"), "Unexpected controller imports")
     elif share:
         controller_imports(nm(WIRELESS.profile / key, "-ju"), nm(folder / key, "-ju"))
     else:
@@ -107,35 +126,45 @@ def main():
     profiles = parser.add_mutually_exclusive_group()
     profiles.add_argument("--share", action="store_true", help="Separate early peer trial based on Wi-Fi")
     profiles.add_argument("--ready", action="store_true", help="Named peer setup and read-only cache comparison")
+    profiles.add_argument("--peer", action="store_true", help="Late controller check and optional USB capture")
     cmd = parser.add_subparsers(dest="action", required=True)
     prepare = cmd.add_parser("prepare")
     prepare.add_argument("radios", nargs=2, type=Path, metavar="RADIO_BUILD")
-    prepare.add_argument("--readers", nargs=2, type=Path, metavar="Cache.efi", help="Two matching Ready readers")
+    prepare.add_argument("--readers", nargs=2, type=Path, metavar="Cache.efi", help="Two matching profile readers")
+    prepare.add_argument("--gpu", nargs=2, type=Path, metavar="GPU_BUILD", help="Two matching capture builds")
     for action in ("review", "check", "publish"):
         cmd.add_parser(action)
     args = parser.parse_args()
-    if args.action == "prepare" and args.ready != bool(args.readers):
-        parser.error("Supply --readers exactly for the Ready preparation")
+    if args.action == "prepare" and (args.ready or args.peer) != bool(args.readers):
+        parser.error("Only Ready and Peer preparation require --readers")
+    if args.action == "prepare" and args.peer != bool(args.gpu):
+        parser.error("Only Peer preparation requires --gpu")
     lease.platform()
     pace.audit.checked_helpers()
     prior, prior_check = (WIRELESS, check) if args.share else (home.HOME, home.check)
     trial, verify = (SHARE, check_share) if args.share else (WIRELESS, check)
-    if args.ready:
+    if args.peer:
+        prior, prior_check = READY, check_ready
+        trial, verify = PEER, check_peer
+    elif args.ready:
         prior, prior_check = SHARE, check_share
         trial, verify = READY, check_ready
     source = prior.profile
     original = lease.inventory(source)
     prior_check(source, original)
     config = (source / "config.plist").read_bytes()
-    files = project(original, config, share=args.share, ready=args.ready)
+    options = dict(share=args.share, ready=args.ready, peer=args.peer)
+    files = project(original, config, **options)
 
     def review(folder, manifest):
-        validate(folder, manifest, share=args.share, ready=args.ready)
+        validate(folder, manifest, **options)
 
     if args.action == "prepare":
         inputs = auto.paired(args.radios, lease.base.RADIO, files)
-        if args.ready:
-            home.verified_app(args.readers, READY_CACHE)
+        if args.peer:
+            inputs.update(auto.paired(args.gpu, lease.board.KEXT, files))
+        if args.ready or args.peer:
+            home.verified_app(args.readers, PEER_CACHE if args.peer else READY_CACHE)
             inputs["Cache.efi"] = args.readers[0].absolute()
         auto.assemble(source, trial.profile, inputs, files, config, review, verify)
     else:

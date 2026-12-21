@@ -87,6 +87,27 @@ class WirelessImage(unittest.TestCase):
             self.assertEqual(source[radio], wifi.SHARE_BINARY)
             self.assertEqual(source["Cache.efi"], home.CACHE[1])
 
+    def test_peer_preserves_ready_except_for_the_reader_board_and_radio(self):
+        self.assertEqual(direct_profiles()["peer"], (wifi.PEER, wifi.PEER_TREE, wifi.check_peer))
+        self.assertNotEqual(wifi.PEER.profile, wifi.READY.profile)
+        data = plistlib.dumps({})
+        radio = home.lease.base.WIFI_BIN
+        source = {str(i):"f"*64 for i in range(388)}
+        source.update({radio:wifi.READY_BINARY, "Cache.efi":wifi.READY_CACHE[1], "config.plist":sha256(data).hexdigest(),
+                       wifi.GPU_BIN:wifi.ONE[1]})
+        expected = source | {radio:wifi.PEER_BINARY, "Cache.efi":wifi.PEER_CACHE[1], wifi.GPU_BIN:wifi.CAPTURE[1]}
+        digest = home.lease.base.fingerprint
+        with (patch.object(wifi, "READY_TREE", digest(source)),
+              patch.object(wifi, "PEER_TREE", digest(expected)), patch.object(home.lease, "check_picker")):
+            self.assertEqual(wifi.project(source, data, peer=True), expected)
+            for key in (radio, "Cache.efi", "config.plist", "0", wifi.GPU_BIN):
+                self.assertRaises(ValueError, wifi.project, source | {key:"a"*64}, data, peer=True)
+            for key in (radio, "Cache.efi", wifi.GPU_BIN):
+                with patch.object(wifi, "PEER_TREE", digest(expected | {key:source[key]})):
+                    self.assertRaises(ValueError, wifi.project, source, data, peer=True)
+            for other in ("share", "ready"):
+                self.assertRaises(ValueError, wifi.project, source, data, peer=True, **{other:True})
+
     def test_share_changes_only_the_radio_of_the_wireless_trial(self):
         trial, pin, verify = direct_profiles()["share"]
         self.assertEqual((trial, pin, verify), (wifi.SHARE, wifi.SHARE_TREE, wifi.check_share))

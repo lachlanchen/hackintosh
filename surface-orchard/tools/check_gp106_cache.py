@@ -28,6 +28,7 @@ HOME_RESUME = b"Continuing to Home."
 WIFI_RESUME = b"Continuing to Wi-Fi."
 SHARE_RESUME = b"Continuing to Share."
 READY_RESUME = b"Continuing to Ready."
+PEER_RESUME = b"Continuing to Peer."
 PACKING = b"DEVINIT comparison: source disagreement"
 GEOMETRY = b"E0 count 1, estimated IMEM/DMEM 2/9, combined 20/9 blocks"
 EXPECTED = {"empty": b"no matching location", "fixture": b"Surface metadata only, NOT validated",
@@ -61,7 +62,7 @@ def digest_objects(clang, edk, work, *, hosted):
     return ["-DORCHARD_EFI_FINGERPRINT", *headers], objs
 
 
-def build(llvm, edk, work, *, fingerprint=False, geometry=False, packing=False):
+def build(llvm, edk, work, *, fingerprint=False, geometry=False, packing=False, capture=False):
     clang = llvm / "clang++"
     inc = edk / "MdePkg/Include"
     headers = ("-I", inc, "-I", inc / "X64")
@@ -71,6 +72,10 @@ def build(llvm, edk, work, *, fingerprint=False, geometry=False, packing=False):
         if not geometry or fingerprint:
             raise ValueError("Transfer comparison requires only the geometry reader")
         shape.append("-DORCHARD_EFI_PACKING")
+    if capture:
+        if not packing:
+            raise ValueError("USB capture requires a complete Surface survey")
+        shape.append("-DORCHARD_EFI_CAPTURE")
     for unit, obj, policy in ((EFI, "cache.obj", ["-DORCHARD_EFI_CACHE", *extra, *shape]),
                               (GPU / "Vbios.cpp", "strict.obj", []),
                               (GPU / "Vbios.cpp", "survey.obj", ["-DORCHARD_EFI_CACHE_SURVEY", *shape])):
@@ -126,7 +131,7 @@ def verify(data):
         raise ValueError("No unique executable entry")
 
 
-def test_host(edk, work, *, fingerprint=False, geometry=False, packing=False):
+def test_host(edk, work, *, fingerprint=False, geometry=False, packing=False, capture=False):
     inc = edk / "MdePkg/Include"
     flags = ["/usr/bin/xcrun", "clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
              "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-O1", "-fshort-wchar",
@@ -135,6 +140,8 @@ def test_host(edk, work, *, fingerprint=False, geometry=False, packing=False):
         flags.append("-DORCHARD_EFI_CHAIN")
     if packing:
         flags.append("-DORCHARD_EFI_PACKING")
+    if capture:
+        flags.append("-DORCHARD_EFI_CAPTURE")
     run([*flags, "-DORCHARD_EFI_CACHE_SURVEY", "-c", GPU / "Vbios.cpp", "-o", "survey.o"], work)
     extra, objs = digest_objects(["/usr/bin/xcrun", "clang"], edk, work, hosted=True) if fingerprint else ([], [])
     run([*flags, "-DORCHARD_TEST_EFI_CACHE", "-DORCHARD_EFI_CACHE", "survey.o", *extra, *objs,
@@ -166,13 +173,16 @@ def clock_files(label, app):
     return files
 
 
-def home_files(label, app, *, wireless=False, share=False, ready=False):
+def home_files(label, app, *, wireless=False, share=False, ready=False, peer=False):
     from stage_home import HOME, CACHE
     verify(app)
-    if (share and not wireless) or (ready and not share):
+    if (share and not wireless) or (ready and not share) or (peer and not ready):
         raise ValueError("Invalid primary profile selection")
     profile, expected = HOME, CACHE
-    if ready:
+    if peer:
+        from stage_wireless import PEER, PEER_CACHE
+        profile, expected = PEER, PEER_CACHE
+    elif ready:
         from stage_wireless import READY, READY_CACHE
         profile, expected = READY, READY_CACHE
     elif wireless:
@@ -181,19 +191,23 @@ def home_files(label, app, *, wireless=False, share=False, ready=False):
     if label not in (*EXPECTED, "absent") or (len(app), sha256(app).hexdigest()) != expected:
         raise ValueError("Unexpected Home case or cache application")
     files = {profile.slug + ".cfg": profile.shortcut}
+    if peer:
+        from gp106_capture import ARMED, NAME
+        files[NAME] = ARMED
     if label != "absent":
         files[f"SB2/{profile.slug}/Cache.efi"] = app
     return files
 
 
-def check_return(label, serial, stamp, *, home=False, wireless=False, share=False, ready=False):
+def check_return(label, serial, stamp, *, home=False, wireless=False, share=False, ready=False, peer=False):
     expected = EXPECTED.get(label)
     ran_check = label not in ("direct", "return")
     if (label not in (*EXPECTED, "absent", "direct", "return") or len(serial) > 1024*1024 or
-            (home and not ran_check) or (wireless and not home) or (share and not wireless) or (ready and not share)):
+            (home and not ran_check) or (wireless and not home) or (share and not wireless) or
+            (ready and not share) or (peer and not ready)):
         raise ValueError("Unknown cache test or oversized console")
-    resumes = (RESUME, HOME_RESUME, WIFI_RESUME, SHARE_RESUME, READY_RESUME)
-    resume = resumes[sum(map(bool, (home, wireless, share, ready)))]
+    resumes = (RESUME, HOME_RESUME, WIFI_RESUME, SHARE_RESUME, READY_RESUME, PEER_RESUME)
+    resume = resumes[sum(map(bool, (home, wireless, share, ready, peer)))]
     marker = serial.find(resume)
     lines = serial[:marker].splitlines() if marker >= 0 else []
     show_hash = not home and label == "fixture"
@@ -211,7 +225,18 @@ def check_return(label, serial, stamp, *, home=False, wireless=False, share=Fals
         raise ValueError("Unexpected cache report in GRUB test: " + label)
 
 
-def clock_handoff(qemu, bios, work, app, llvm, archive, grub_dir, *, home=False, wireless=False, share=False, ready=False):
+def media_digest(image, *, slot):
+    if not slot:
+        return sha256(image.read_bytes()).digest()
+    from gp106_capture import NAME
+    from pyfatfs.PyFatFS import PyFatFS
+    with PyFatFS(str(image), read_only=True) as disk:
+        return {path: sha256(disk.readbytes(path)).digest() for path in disk.walk.files()
+                if path.lstrip("/") != NAME}
+
+
+def clock_handoff(qemu, bios, work, app, llvm, archive, grub_dir, *, home=False, wireless=False, share=False,
+                  ready=False, peer=False):
     from io import BytesIO
     import zipfile
     import check_mapper_vm as vm
@@ -229,22 +254,37 @@ def clock_handoff(qemu, bios, work, app, llvm, archive, grub_dir, *, home=False,
         for label in cases if home else ("direct", *cases, "return"):
             card = None if label == "empty" else "short" if label == "short" else "fixture"
             disk = vm.media(work, z, control, True, "nvram.plist", False, grub=grub, trial=trial,
-                            wireless=wireless, share=share, ready=ready, **{name: (label, app)})
-            before = sha256(disk.read_bytes()).digest()
+                            wireless=wireless, share=share, ready=ready, peer=peer, **{name: (label, app)})
+            slot = peer and label != "absent"
+            before = media_digest(disk, slot=slot)
             console = work / "serial.log"
             console.unlink(missing_ok=True)
-            result = vm.guest(qemu, bios, work, disk, cache_fixture=card)
-            if (result != b"trial:new:ram\n" or sha256(disk.read_bytes()).digest() != before
+            result = vm.guest(qemu, bios, work, disk, cache_fixture=card, virtual_usb=peer)
+            if (result != b"trial:new:ram\n" or media_digest(disk, slot=slot) != before
                     or not vm.retained((work / "vars.fd").read_bytes(), len(blank))):
                 raise ValueError("Unexpected loader, media or variable result: " + label)
-            check_return(label, console.read_bytes(), stamp, home=home, wireless=wireless, share=share, ready=ready)
+            check_return(label, console.read_bytes(), stamp, home=home, wireless=wireless, share=share,
+                         ready=ready, peer=peer)
+            if peer:
+                from gp106_capture import check_guest
+                check_guest(disk, label, (work / "fixture.rom").read_bytes() if label == "fixture" else None)
+                if label == "fixture":
+                    # A second pass with a different result must not overwrite the first.
+                    saved = sha256(disk.read_bytes()).digest()
+                    again = vm.guest(qemu, bios, work, disk, cache_fixture="short", virtual_usb=True)
+                    if (again != result or sha256(disk.read_bytes()).digest() != saved or
+                            not vm.retained((work / "vars.fd").read_bytes(), len(blank))):
+                        raise ValueError("Unexpected USB replay or loader change")
+                    check_return("short", console.read_bytes(), stamp, home=True, wireless=True, share=True,
+                                 ready=True, peer=True)
+                    print("Repeated boot preserved the first capture byte-for-byte.", flush=True)
             disk.unlink()
-            title = "Ready" if ready else "Share" if share else "Wi-Fi" if wireless else name.title()
-            print(f"{title} VM {label}: expected report and trial loader. Media and boot arguments unchanged.",
+            title = "Peer" if peer else "Ready" if ready else "Share" if share else "Wi-Fi" if wireless else name.title()
+            print(f"{title} VM {label}: expected report and trial loader. Boot files and arguments unchanged.",
                   flush=True)
 
 
-def guest(qemu, bios, work, app, *, fingerprint=False, geometry=False, packing=False):
+def guest(qemu, bios, work, app, *, fingerprint=False, geometry=False, packing=False, capture=False):
     from check_mapper_vm import firmware, CODE, STORE
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
@@ -261,14 +301,23 @@ def guest(qemu, bios, work, app, *, fingerprint=False, geometry=False, packing=F
     with PyFatFS(str(image)) as disk:
         disk.makedirs("EFI/BOOT")
         disk.writebytes("EFI/BOOT/BOOTX64.EFI", app)
-    # Private TCG guest. No USB, passthrough, shared folder, or physical GPU.
+        if capture:
+            from gp106_capture import ARMED, NAME, check_guest
+            disk.writebytes(NAME, ARMED)
+    # Only generated images and devices. No passthrough or network.
     args = [qemu, "-no-user-config", "-nodefaults", "-machine", "pc,accel=tcg",
             "-cpu", "qemu64,tcg-cpuid=on", "-m", "384", "-smp", "1", "-L", bios,
             "-display", "none", "-monitor", "none", "-nic", "none", "-no-reboot",
             "-drive", "if=pflash,unit=0,format=raw,readonly=on,file=code.fd",
             "-drive", "if=pflash,unit=1,format=raw,file=vars.fd",
             "-drive", "if=ide,index=0,format=raw,snapshot=on,file=cache.img"]
+    if capture:
+        original = image.read_bytes()
+        args[-2:] = ["-drive", "if=none,id=stick,format=raw,file=cache.img", "-device", "qemu-xhci,id=bus",
+                     "-device", "usb-storage,bus=bus.0,drive=stick"]
     emulate(args, work, "empty", EXPECTED["empty"])
+    if capture:
+        check_guest(image, "empty")
     if not (fingerprint or geometry):
         return
     for label in ("fixture", "short"):
@@ -285,7 +334,11 @@ def guest(qemu, bios, work, app, *, fingerprint=False, geometry=False, packing=F
         shape = geometry and label == "fixture"
         if packing and shape:
             stamp = PACKING
+        if capture:
+            image.write_bytes(original)
         emulate([*args, *virtual_card(label)], work, label, EXPECTED[label], stamp, geometry=shape)
+        if capture:
+            check_guest(image, label, fixture if shape else None)
 
 
 def emulate(args, work, label, expected, stamp=None, *, geometry=False):
@@ -333,6 +386,8 @@ def main():
                         help="Require ordered banks and report count and placement estimates")
     parser.add_argument("--packing", action="store_true",
                         help="Compare DEVINIT sources and transfer spans in a complete geometry cache")
+    parser.add_argument("--capture", action="store_true",
+                        help="Build the one-use USB reader. Does not provision or open physical media")
     parser.add_argument("--home-boot", nargs=2, type=Path, metavar=("OC_ZIP", "GRUB_DIR"),
                         help="Test the Home selector and geometry report in an isolated virtual boot")
     parser.add_argument("--wifi-boot", nargs=2, type=Path, metavar=("OC_ZIP", "GRUB_DIR"),
@@ -341,19 +396,27 @@ def main():
                         help="Test the Share selector and geometry report in an isolated virtual boot")
     parser.add_argument("--ready-boot", nargs=2, type=Path, metavar=("OC_ZIP", "GRUB_DIR"),
                         help="Test the Ready selector and packing comparison in an isolated virtual boot")
+    parser.add_argument("--peer-boot", nargs=2, type=Path, metavar=("OC_ZIP", "GRUB_DIR"),
+                        help="Test Peer with a virtual USB slot, GRUB and the trial loader")
     parser.add_argument("--keep", action="store_true", help="Retain the test application under build only")
     args = parser.parse_args()
     if os.getuid() == 0 or os.geteuid() == 0 or bool(args.qemu) != bool(args.bios):
         parser.error("Run unprivileged. Provide both --qemu and --bios or neither")
-    if sum(map(bool, (args.home_boot, args.clock_boot, args.wifi_boot, args.share_boot, args.ready_boot))) > 1:
+    if sum(map(bool, (args.home_boot, args.clock_boot, args.wifi_boot, args.share_boot, args.ready_boot,
+                     args.peer_boot))) > 1:
         parser.error("Use one isolated boot selector")
     if args.clock_boot and (not args.qemu or not args.fingerprint or args.geometry or args.home_boot):
         parser.error("--clock-boot requires --qemu, --bios and only --fingerprint")
     if args.ready_boot and not args.packing:
         parser.error("--ready-boot requires --geometry --packing")
-    primary_boot = args.ready_boot or args.share_boot or args.wifi_boot or args.home_boot
-    if args.packing and (not args.geometry or args.fingerprint or args.clock_boot or (primary_boot and not args.ready_boot)):
-        parser.error("--packing requires --geometry and only supports the Ready selector")
+    if args.peer_boot and not args.capture:
+        parser.error("--peer-boot requires --capture")
+    primary_boot = args.peer_boot or args.ready_boot or args.share_boot or args.wifi_boot or args.home_boot
+    if args.capture and (not args.packing or (primary_boot and not args.peer_boot)):
+        parser.error("--capture requires --geometry --packing without a legacy boot selector")
+    if args.packing and (not args.geometry or args.fingerprint or args.clock_boot or
+                         (primary_boot and not (args.ready_boot or args.peer_boot))):
+        parser.error("--packing requires --geometry and only supports Ready or Peer")
     if primary_boot and (not args.qemu or not args.geometry or args.fingerprint):
         parser.error("Primary selectors require --qemu, --bios and --geometry without --fingerprint")
     llvm, edk = args.llvm.resolve(strict=True), args.edk.resolve(strict=True)
@@ -363,7 +426,8 @@ def main():
         raise ValueError("Expected a local build directory")
     with tempfile.TemporaryDirectory(dir=folder, prefix="gp106-cache.") as temp:
         work = Path(temp)
-        options = dict(fingerprint=args.fingerprint, geometry=args.geometry, packing=args.packing)
+        options = dict(fingerprint=args.fingerprint, geometry=args.geometry, packing=args.packing,
+                       capture=args.capture)
         app = build(llvm, edk, work, **options)
         test_host(edk, work, **options)
         if args.qemu:
@@ -371,8 +435,10 @@ def main():
             if args.clock_boot or primary_boot:
                 clock_handoff(args.qemu.resolve(strict=True), args.bios.resolve(strict=True),
                               work, app, llvm, *(primary_boot or args.clock_boot),
-                              home=bool(primary_boot), wireless=bool(args.wifi_boot or args.share_boot or args.ready_boot),
-                              share=bool(args.share_boot or args.ready_boot), ready=bool(args.ready_boot))
+                              home=bool(primary_boot),
+                              wireless=bool(args.wifi_boot or args.share_boot or args.ready_boot or args.peer_boot),
+                              share=bool(args.share_boot or args.ready_boot or args.peer_boot),
+                              ready=bool(args.ready_boot or args.peer_boot), peer=bool(args.peer_boot))
         if args.keep:
             out = Path(tempfile.mkdtemp(dir=folder, prefix="gp106-app.")) / "Cache.efi"
             with out.open("xb") as handle:

@@ -29,6 +29,23 @@ static void transport(NSMutableDictionary *d,NSString *key,uint32_t value,Qualif
 #ifdef ORCHARD_BOARD_WINDOW
 static void boardReports(NSDictionary *prior) {
     NSMutableDictionary *d=prior.mutableCopy;
+#ifdef ORCHARD_BOARD_CAPTURE
+    d[@"OrchardLayoutPolicy"]=@"capture-v10";
+    d[@"OrchardBoardBudget"]=@"two-passes-v1";
+    d[@"OrchardBoardState"]=@"surface-image-and-released";
+    assert(report(d)==Stop);
+    d[@"OrchardBoardFingerprint"]=[NSMutableData dataWithLength:31];
+    assert(report(d)==Stop);
+    d[@"OrchardBoardFingerprint"]=[NSMutableData dataWithLength:32];
+    assert(report(d)==BoardCopied);
+    for (NSString *key in @[@"OrchardLayoutPolicy",@"OrchardBoardBudget",@"OrchardBoardState",
+                            @"OrchardGP106BoardCopy",@"OrchardBoardFault",@"OrchardDecodeRestored"]) {
+        NSMutableDictionary *changed=d.mutableCopy;
+        changed[key]=@NO;
+        assert(report(changed)==Stop);
+    }
+    d=prior.mutableCopy;
+#endif
     NSArray *fields=@[@"OrchardBoardImages",@"OrchardBoardVersion",@"OrchardBoardPreOS"];
 #ifdef ORCHARD_BOOT_LIMITS
     fields=[fields arrayByAddingObjectsFromArray:@[@"OrchardInitBlocks",@"OrchardCombinedBlocks"]];

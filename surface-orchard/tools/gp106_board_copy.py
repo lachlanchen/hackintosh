@@ -1,0 +1,102 @@
+"""One attended GP106 diagnostic read after recovery and USB slot verification."""
+import fcntl
+from hashlib import sha256
+import os
+import stat
+import subprocess
+import time
+
+import fusion_state as state
+import independent_devices as auto
+import independent_infrared as ir
+import stage_lease_all as lease
+from fusion_state import require
+from gp106_capture import private_folder
+from trial_fusion import ADMIN, HELPERS, gpu_pending, login_snapshot
+from verify_recovery import digest
+
+HELPER = "c68a5e686edbc1a0d9bb9062e8a14b20dd0771171a119a3bc0c47bfeb43f6003"
+LENGTH = 0x90000
+
+
+def reader(root):
+    for path in sorted((root / "build").glob("gp106.??????/request-capture")):
+        info = path.lstat()
+        if (stat.S_ISREG(info.st_mode) and path.resolve(strict=True) == path and
+                info.st_uid == os.getuid() and info.st_nlink == 1 and not info.st_mode & 0o022 and
+                os.access(path, os.X_OK) and digest(path) == HELPER):
+            return path
+    raise ValueError("No pinned request-capture helper. Build scripts/build_gp106.sh capture first.")
+
+
+def check_live():
+    ir.attend()
+    status = ir.snapshot()
+    login = login_snapshot()
+    require(login and status and status[0] == login["boot_session"] and status[2] in (state.IDLE, ir.DONE)
+            and state.automatic_profile(login) == "peer.cfg" and login.get("auto_gtx_loaded") is True,
+            "Expected Peer login with the independent camera idle, not an interrupted test")
+    loaded = ir.camera.run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
+    require(auto.loaded_once(loaded, state.GPU, "0.1.0", auto.CAPTURE_UUID) and
+            auto.loaded_once(loaded, state.WIFI, "1.0.0", auto.PEER_UUID),
+            "Running GTX and peer drivers do not match")
+    return login
+
+
+def validate_copy(body, node):
+    require(isinstance(node, dict) and len(body) == LENGTH and body[:2] == b"\x55\xaa" and
+            node.get("OrchardLayoutPolicy") == "capture-v10" and
+            node.get("OrchardBoardBudget") == "two-passes-v1" and
+            node.get("OrchardBoardState") == "surface-image-and-released" and
+            node.get("OrchardDecodeRestored") is True and
+            node.get("OrchardBoardFingerprint") == sha256(body).digest() and
+            not any(k in node for k in ("OrchardBoardFault", "OrchardBoardTransaction", "OrchardBoardStep",
+                                        "OrchardBoardCleanup", "OrchardGP106BoardCopy")),
+            "Incomplete board read or changed PCI state. Do not retry.")
+
+
+def collect(parent, helper):
+    directory = private_folder(parent, "board")
+    pending, path = directory / "incomplete", directory / "board.rom"
+    with os.fdopen(os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "wb") as out:
+        original = os.fstat(out.fileno())
+        require(subprocess.run([*ADMIN, helper, "--capture"], stdout=out, timeout=30).returncode == 0,
+                "No verified board result. Do not retry on this boot.")
+    with os.fdopen(os.open(pending, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
+        info = os.fstat(src.fileno())
+        require(os.path.samestat(original, info) and info.st_nlink == 1 and info.st_size == LENGTH and
+                info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600, "Output changed")
+        body = src.read(LENGTH + 1)
+    node, = ir.camera.registry("-c", "OrchardGP106Qualification", 1)
+    validate_copy(body, node)
+    require(os.path.samestat(info, pending.lstat()), "Private result changed")
+    os.link(pending, path, follow_symlinks=False)
+    pending.unlink()
+    require(os.path.samestat(info, path.lstat()) and path.read_bytes() == body, "Board readback changed")
+    return path
+
+
+def attended(root, mounts, pair):
+    with (HELPERS / "request-trial").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        login = check_live()
+        helper = reader(root)
+        require(subprocess.run([helper], timeout=10).returncode == 0,
+                "Unavailable GTX, AC, Intel panel, mapper or separate en1 default route")
+        require(subprocess.run(["/usr/bin/sudo", "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
+                "Use sudo -v in this local Terminal first")
+        print("This GTX test may blank the display or freeze the Mac. Stay at the Surface with work saved,")
+        print("screen visible, cameras closed, lights off, charger, keyboard base and en1 attached.")
+        start = time.monotonic()
+        try:
+            answer = input("Type BOARD to read once without flashing or executing: ")
+        except EOFError:
+            answer = ""
+        require(answer == "BOARD" and time.monotonic()-start < 60 and check_live() == login and
+                lease.base.mounted_identity(mounts) == pair and reader(root) == helper and
+                time.monotonic()-start < 75, "Confirmation or live state changed. No request.")
+        with gpu_pending(login, label="Surface ROM"):
+            path = collect(root / "private", helper)
+        print("Verified two passes, release and private readback:", path.relative_to(root))
+        print("Untrusted diagnostic data. No flashing, NVRAM writes or GPU execution.")
+        return 0

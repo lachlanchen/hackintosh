@@ -354,6 +354,8 @@ public:
     Registration *mExpansionData=fault==5 ? nullptr : &first;
     Registration *mExpansionData2=fault==6 ? nullptr : &second;
     bool attached=false,defer=false,started=false,closed=false;
+    IO80211Controller *providerCard=nullptr;
+    inline static IO80211Controller *otherCard=nullptr;
     unsigned unit=8;
     orchard_peer_registration binding{};
 #ifdef ORCHARD_PEER_STANDBY
@@ -384,21 +386,25 @@ public:
         ops=callbacks;
         queue=c->getWorkQueue();
         binding=r;
-        controller=c;
+        // 24G720 records the controller in Skywalk::start, not init.
+        providerCard=c;
         role=6;
         bsd=false;
         return fault!=2;
     }
-    bool attach(IO80211Controller *c) { assert(controller==c); return attached=(fault!=3); }
+    bool attach(IO80211Controller *c) { assert(providerCard==c && !controller); return attached=(fault!=3); }
     bool initRegistrationInfo(Registration::RegistrationInfo *r,int version,unsigned size) {
-        assert(attached && controller->work.gate && version==1 && size==sizeof(*r));
+        assert(attached && !controller && providerCard->work.gate && version==1 && size==sizeof(*r));
         r->bytes[0]=82;
         return fault!=4;
     }
     void deferBSDAttach(bool enabled) { assert(enabled); defer=true; }
     bool start(IO80211Controller *c) {
-        assert(c==controller && defer && first.fRegistrationInfo!=second.fRegistrationInfo);
+        assert(c==providerCard && !controller && defer && first.fRegistrationInfo!=second.fRegistrationInfo);
         assert(first.fRegistrationInfo->bytes[0]==82 && second.fRegistrationInfo->bytes[0]==82);
+        if (fault!=9 && fault!=23) controller=c;
+        if (fault==24) role=1;
+        if (fault==25) { assert(otherCard && otherCard!=c); controller=otherCard; }
         return started=(fault!=9);
     }
     bool inspect(IO80211SkywalkInterface *station,orchard::wifi::PeerPortReport &r) {
@@ -422,19 +428,19 @@ public:
         return true;
     }
     bool withdraw();
-    void stop(IO80211Controller *c) { assert(c==controller && started && !bsd); started=false; }
-    void detach(IO80211Controller *c) { assert(c==controller && !started && attached); attached=false; }
+    void stop(IO80211Controller *c) { assert(c==providerCard && started && !bsd); started=false; }
+    void detach(IO80211Controller *c) { assert(c==providerCard && !started && attached); attached=false; }
     bool delayed=false,held=false;
     unsigned requested=0;
     bool getParentEntry(int plane) const { assert(plane==gIOServicePlane); return attached; }
     bool isOpen() const { return held; }
     void finishStop() {
-        assert(inactive && !controller->work.gate);
-        stop(controller);
-        detach(controller);
+        assert(inactive && !providerCard->work.gate);
+        stop(providerCard);
+        detach(providerCard);
     }
     bool terminate(unsigned opts) override {
-        assert(!opts && !controller->work.gate && !inactive && !requested && !bsd);
+        assert(!opts && !providerCard->work.gate && !inactive && !requested && !bsd);
         inactive=true;
         ++requested;
         if (!delayed) finishStop();
@@ -507,10 +513,20 @@ public:
     OrchardPeerOwner owner;
     OrchardPeerOwner &peerOwner=owner;
     unsigned reportCalls=0,reported=0;
+#ifdef ORCHARD_PEER_START
+    unsigned startReport=0;
+#endif
 #ifdef ORCHARD_PEER_SETUP
     unsigned setupCalls=0,setupReport=0;
 #endif
     bool setProperty(const char *name,uint32_t bits,unsigned width) {
+#ifdef ORCHARD_PEER_START
+        if (!strcmp(name,"OrchardPeerStartHistory")) {
+            assert(!work.inGate() && !isInactive() && width==32 && bits>startReport && bits<=11);
+            startReport=bits;
+            return true;
+        }
+#endif
 #ifdef ORCHARD_PEER_SETUP
         if (!strcmp(name,"OrchardPeerSetupHistory")) {
             assert(!work.inGate() && !isInactive() && width==32 && !(bits&~0x7fffu));

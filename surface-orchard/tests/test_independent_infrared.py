@@ -85,6 +85,12 @@ class Passive(unittest.TestCase):
                 self.assertEqual(commands, ["--pulse", "--standby", "--bars", "--allow-still"][:(bad+1)//2])
 
     def test_status_never_runs_helpers(self):
+        with patch.object(ir, "snapshot", side_effect=ir.ExpiredStill("expired")), \
+             patch.object(ir, "prepare_still") as run:
+            self.assertEqual(ir.run(), 77)
+            with self.assertRaises(ir.ExpiredStill):
+                ir.run(prepare=True, viewer=True)
+            run.assert_not_called()
         with patch.object(ir, "snapshot", return_value=("boot", 83, ir.DONE)), patch.object(ir, "prepare_still") as run:
             self.assertEqual(ir.run(), 0)
             run.assert_not_called()
@@ -95,7 +101,7 @@ class Passive(unittest.TestCase):
     def test_guided_still_requires_a_published_device_and_fresh_viewer(self):
         first = ("stable", 83, state.IDLE)
         rows = [(first[0], first[1], row) for _, a, b in ir.STEPS for row in (a, b)]
-        for fault in ("no format", "stale", "unattended", "app replaced", "cancel", None):
+        for fault in ("no format", "stale", "unattended", "app replaced", "cancel", "busy", None):
             with self.subTest(fault=fault), ExitStack() as stack:
                 stack.enter_context(patch.object(ir, "helpers"))
                 stack.enter_context(patch.object(ir, "camera_wiring", return_value=True))
@@ -110,6 +116,8 @@ class Passive(unittest.TestCase):
                 readings = rows.copy()
                 if fault == "stale":
                     readings[-1] = ("other", 83, state.ARMED)
+                if fault == "busy":
+                    readings[0] = ValueError("camera client")
                 stack.enter_context(patch.object(ir, "snapshot", side_effect=readings))
                 if fault:
                     with self.assertRaises(ValueError):
@@ -120,12 +128,12 @@ class Passive(unittest.TestCase):
                 commands = [call.args[0] for call in actions.call_args_list]
                 if fault == "no format":
                     self.assertEqual(commands, [])
-                if fault == "cancel":
-                    self.assertEqual(len(commands), 1)  # sudo validation only
                 launches = [cmd for cmd in commands if cmd[0] == "/usr/bin/open"]
-                if fault:
-                    self.assertFalse(launches)
-                else:
-                    self.assertEqual(launches, [["/usr/bin/open", str(ir.camera.VIEWER)]])
+                if fault != "no format":
+                    self.assertEqual(commands[1], ["/usr/bin/open", str(ir.camera.VIEWER)])
+                    self.assertEqual(launches, [commands[1]] * (1 if fault else 2))
+                if fault in ("cancel", "busy"):
+                    self.assertEqual(len(commands), 2)  # sudo and idle viewer, no light
+                if not fault:
                     self.assertEqual(commands[-1], launches[0])
                     self.assertEqual(commands[-2][-1], "--allow-still")

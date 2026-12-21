@@ -32,7 +32,8 @@ def personality(original, *, independent=False):
 
 def build(source,reference,audit,threads,*,private_station=False,independent=False,policy=False,channel_map=False,
           home36=False,wireless_medium=False,rx_evidence=False,rx_erp=False,claim_turns=False,defer_home=False,
-          peer_subtype=False,controller_peer=False,standby=False,demand=False,idle_query=False,setup=False):
+          peer_subtype=False,controller_peer=False,standby=False,demand=False,idle_query=False,setup=False,
+          peer_start=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -53,6 +54,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not demand or standby,"Use --standby for --on-demand")
     require(not idle_query or demand,"Use --on-demand for --idle-query")
     require(not setup or idle_query,"Use --idle-query for --peer-setup")
+    require(not peer_start or setup,"Use --peer-setup for --peer-start")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
@@ -60,7 +62,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
               private_station=private_station,independent=independent,policy=policy,channel_map=channel_map,
               home36=home36,wireless_medium=wireless_medium,rx_evidence=rx_evidence,rx_erp=rx_erp,
               claim_turns=claim_turns,defer_home=defer_home,peer_subtype=peer_subtype,
-              controller_peer=controller_peer,standby=standby,demand=demand,idle_query=idle_query,setup=setup)
+              controller_peer=controller_peer,standby=standby,demand=demand,idle_query=idle_query,setup=setup,
+              peer_start=peer_start)
         binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map,
                       controller_peer=controller_peer)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
@@ -105,6 +108,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             prefix="station-idle."
         if setup:
             prefix="station-setup."
+        if peer_start:
+            prefix="station-start."
         out=Path(tempfile.mkdtemp(dir=parent,prefix=prefix))
         bundle.rename(out/bundle.name)
         print("Private candidate:",out.name,"No driver loaded or boot change.")
@@ -132,10 +137,11 @@ if __name__=="__main__":
     parser.add_argument("--on-demand",action="store_true",help="Wait for the family before probing an offered DOWN port")
     parser.add_argument("--idle-query",action="store_true",help="Answer GET 117 on the unsynchronized named port")
     parser.add_argument("--peer-setup",action="store_true",help="Accept the inactive Apple discovery settings")
+    parser.add_argument("--peer-start",action="store_true",help="Verify the peer controller after Skywalk start")
     opts=parser.parse_args()
     build(*(p.resolve(strict=True) for p in (opts.fusion,opts.reference,opts.dock)),opts.thread_sanitizer,
           private_station=opts.private_station,independent=opts.independent,policy=opts.observe_policy,
           channel_map=opts.observe_map,home36=opts.home_36,wireless_medium=opts.wireless_medium,
           rx_evidence=opts.rx_evidence,rx_erp=opts.rx_erp,claim_turns=opts.claim_turns,defer_home=opts.defer_home,
           peer_subtype=opts.peer_subtype,controller_peer=opts.controller_peer,standby=opts.standby,
-          demand=opts.on_demand,idle_query=opts.idle_query,setup=opts.peer_setup)
+          demand=opts.on_demand,idle_query=opts.idle_query,setup=opts.peer_setup,peer_start=opts.peer_start)

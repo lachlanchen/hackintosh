@@ -4514,9 +4514,92 @@ optional: GRUB must reach this profile's OpenCore even without a reader,
 without a device or with a truncated cache. On the complete **generated**
 image the expected result is a source disagreement, not a match to the
 physical board. All four isolated boots reached the intended loader,
-with unchanged media and persistent boot arguments. A Surface boot is
-still needed for a physical observation. This does not start the GTX,
+with unchanged media and persistent boot arguments. Ready booted on the
+Surface, but the operator could not read the transient result. This does not start the GTX,
 program the PMU, launch a compute job or enable CUDA.
+
+#### Peer board copies
+
+**24G720, original GP106 A1, opt-in Kingston only.** The goal is a
+private source for comparing the firmware ranges in the [One board
+result](#one-board-comparison), not permission to run them. Neither path
+flashes the ROM, writes a boot variable or accepts a caller-supplied
+hardware address. A byte-for-byte repeat proves consistency, not
+provenance. The operating system still has no GTX compute service.
+
+1. The [firmware reader](../tools/gp106_efi_capture.inc) uses the
+   existing PCI I/O RAM cache and the filesystem of the loaded image.
+   It requires a USB device path and an exact, preallocated
+   `SB2ROM.DAT` on that volume. The [host command](../tools/gp106_capture.py)
+   verifies the Kingston and the published Peer entry, then creates a
+   590,336-byte slot **once** with exclusive creation. Only an armed
+   marker and otherwise zero file is eligible. A missing or invalid slot
+   is not created, resized or repaired by firmware.
+2. Only a repeatable Surface metadata match can include ROM bytes. The
+   other recorded outcomes carry no payload. The reader flushes and
+   compares the file after writing. The host checks length, CRC, status,
+   signature, zero padding and two reads. The CRC detects torn writes;
+   it does not identify firmware. A completed slot survives another boot.
+   The **FAT copy is not private from anyone holding the drive**.
+3. The optional macOS [capture target](../gpu/gp106/BoardCapture.hpp)
+   reuses One's attended identity, 12 **host** pages, inventory and
+   double-read sequence only when a complete USB image is missing.
+   It requires the clear initialization marker, already disabled shadow,
+   two matching 144-page passes, exact extension signature, family,
+   optional product word, version, 2/1 tails and 63/89 bounds. It does
+   not reopen the BAR for PMU samples. A match remains unrecognized by
+   the ordinary firmware loader.
+4. After unmap, decode restoration, provider close and owner checks,
+   the driver copies the image, wipes scratch, and checks the final
+   power transition before making the copy available. No ROM property
+   is inserted in the registry. The [foreground helper](../gpu/gp106/request_capture.m)
+   must be the same privileged task and PID and fetch once within ten
+   seconds. Power change or detach cancels the handoff. The registry
+   getter cannot trigger a read. The helper checks the digest and writes
+   only to an empty, private regular file opened by the signed-in user;
+   [host readback](../tools/gp106_board_copy.py) checks the digest and
+   release again before publishing a local `board.rom`. An interrupted
+   attempt is not a retry opportunity.
+
+On the original checkout **before** the first [Peer boot](FUSION.md#peer),
+after publishing the new entry:
+
+```sh
+./orchard gpu-rom --usb "$KINGSTON" --provision
+```
+
+After that boot, confirm the current Kingston mount. Read the result,
+then copy a positive result to an owner-only folder under `private/`:
+
+```sh
+./orchard gpu-rom --usb "$KINGSTON"
+./orchard gpu-rom --usb "$KINGSTON" --save
+```
+
+**Only if the full cache is absent:** with the recovery drive verified,
+work saved, the Surface screen visible, base and charger connected,
+independent en1 primary and both camera lights off, use the local
+Terminal. A GTX request has previously coincided with a black panel.
+Do not run unattended or while typing into a remote session.
+
+```sh
+sudo -v
+./orchard gpu-rom --usb "$KINGSTON" --board
+```
+
+The helper confirms before issuing hardware requests; no automatic
+command runs at login. A blocked or partial result is not a ROM.
+Do not repeat a failed transaction. Never publish a slot, image or
+private digest. Compare successful results offline as described below.
+
+**Tests, December 21.** The two independent capture builds matched.
+All 328 kernel imports resolved on this build. The host fixtures cover
+the last changed word, release faults, wrong metadata, expiry, duplicate
+claim and cancellation races. For the virtual boot command above, add
+`--capture --peer-boot "$MOD_ARCHIVE" "$UBUNTU_BOOT"` to the geometry
+and packing test with QEMU. Missing reader, missing device, short cache,
+generated 512 KiB and repeat boot all reached OpenCore. No physical
+image, engine start, GPU completion, NVML or CUDA result is implied.
 
 #### Compare a saved driver cache
 

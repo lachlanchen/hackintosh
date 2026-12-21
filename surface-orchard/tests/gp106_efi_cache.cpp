@@ -97,6 +97,10 @@ EFI_STATUS EFIAPI print(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *,CHAR16 *s) {
 }
 }
 
+#ifdef ORCHARD_EFI_CAPTURE
+#include "gp106_efi_capture.inc"
+#endif
+
 void testCache(const uint8_t *input,size_t size,const uint8_t *observed,size_t bytes) {
     assert(size<span && bytes<span);
     EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL console{};
@@ -197,6 +201,9 @@ void testCache(const uint8_t *input,size_t size,const uint8_t *observed,size_t b
     d.Type=EfiBootServicesData;
     d.Attribute=EFI_MEMORY_RUNTIME;
     assert(!can(page,1));
+#ifdef ORCHARD_EFI_CAPTURE
+    checkSlot();
+#endif
     std::printf("UEFI cache: one synthetic GP106 layout, %u refusals, no device or file I/O.\n",
                 unsigned(Fault::end)-1);
 }

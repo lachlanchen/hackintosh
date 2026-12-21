@@ -107,6 +107,13 @@ bool publishLink(Radio *r,const uint8_t *a) {
 }
 struct MarvellW8897Controller {
     int radioState=1;
+#ifdef ORCHARD_PEER_START
+    unsigned primes=0;
+    void primePeer(void *station) {
+        assert(station && !locked && radioState==1);
+        ++primes;
+    }
+#endif
     bool locked=false,failed=false;
     bool *fFirmwareLock=&locked;
     Radio radio;
@@ -679,7 +686,40 @@ static void powerDrains() {
 }
 #endif
 
+#ifdef ORCHARD_PEER_START
+static void peerPower() {
+    bool off=false,on=true;
+    for (int reply:{0,1,-2}) {
+        Fixture f;
+        auto &s=f.sta;
+        assert(!f.controller.primes && !s.handle(Cmd::power,&off));
+        f.radio.reply=0;
+        s.step();
+        assert(!f.controller.primes && !f.controller.radioState);
+        assert(!s.handle(Cmd::power,&on) && !s.handle(Cmd::power,&on));
+        assert(!f.controller.primes && f.controller.radioState==-1);
+        f.radio.reply=reply;
+        s.step();
+        assert(f.controller.primes==unsigned(reply==1) && f.radio.powerSets==2);
+    }
+    {
+        Fixture f;
+        assert(!f.sta.handle(Cmd::power,&on));
+        assert(f.controller.primes==1 && !f.radio.powerSets);
+    }
+    {
+        Fixture f;
+        assert(!f.sta.handle(Cmd::scan,f.request));
+        assert(f.controller.primes==1 && !f.radio.powerSets);
+    }
+    puts("Peer power: initial Off/On, repeated On, failed readback and powered scan checked.");
+}
+#endif
+
 int main() {
+#ifdef ORCHARD_PEER_START
+    peerPower();
+#endif
 #ifdef ORCHARD_TOGGLE
     powerDrains();
 #endif

@@ -735,7 +735,24 @@ def setup_progress(before, current):
     return f"Idle peer setup history: {summary}. No synchronization or transfer proof."
 
 
+def start_progress(before, current):
+    """The last completed attachment step survives teardown. It is not link state."""
+    key = "OrchardPeerStartHistory"
+    if key not in before and key not in current:
+        return None
+    steps = ("owner admitted", "peer configured", "provider attached", "registration initialized",
+             "registration allocated", "Skywalk started", "controller and role verified",
+             "BSD port configured", "network attached", "port published", "paired port observed")
+    stage = _repeatable_uint(before, current, key, 1, len(steps))
+    if stage is None:
+        return "No stable peer startup history."
+    return f"Last peer startup step: {steps[stage-1]} ({stage}/{len(steps)}). Not link proof."
+
+
 def explain_creation(before, current):
+    startup = start_progress(before, current)
+    if startup:
+        print(startup)
     history = creation_history(before)
     if history is None or history != creation_history(current):
         print("No stable peer creation history.")

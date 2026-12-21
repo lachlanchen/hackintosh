@@ -121,11 +121,11 @@ def observer(work, llvm, *, alternate=False):
 
 def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False,
           all_devices=False, choice=False, work_profile=False, clock=None, home=None, wireless=False, share=False,
-          ready=False):
+          ready=False, peer=False):
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
 
-    if (wireless and home is None) or (share and not wireless) or (ready and not share):
+    if (wireless and home is None) or (share and not wireless) or (ready and not share) or (peer and not ready):
         raise ValueError("Wireless trial requires the independent cache reader")
     if clock is not None or home is not None:
         if (grub is None or not emulate or fusion or all_devices or choice or work_profile
@@ -157,7 +157,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         # Always keep both profiles, so an unintended fallback is observable.
         daily = "SB2/work" if choice in WORK_MENUS else "SB2/native"
         install(daily if choice or work_profile else "EFI/OC", False, probe)
-        slug = ("ready" if ready else "share" if share else "wifi" if wireless else "home" if home is not None else "clock" if clock is not None else "work" if work_profile else
+        slug = ("peer" if peer else "ready" if ready else "share" if share else "wifi" if wireless else "home" if home is not None else "clock" if clock is not None else "work" if work_profile else
                 choice if choice in (*WORK_MENUS,"next") else "go" if choice else
                 "all" if all_devices else "fusion" if fusion else "compute")
         install("SB2/"+slug, not work_profile, trial)
@@ -167,7 +167,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         files[shortcut] = f"if chainloader /{base}/OpenCore.efi; then\n  boot\nfi\n".encode("ascii")
         if home is not None:
             from check_gp106_cache import home_files
-            files.update(home_files(*home, wireless=wireless, share=share, ready=ready))
+            files.update(home_files(*home, wireless=wireless, share=share, ready=ready, peer=peer))
         elif clock is not None:
             from stage_sync import CLOCK
             from check_gp106_cache import clock_files
@@ -266,18 +266,21 @@ def choose_test(cmd, work, hotkey):
         return proc.returncode
 
 
-def guest(qemu, bios, work, image, *, manual=False, cache_fixture=None):
-    # QEMU sees temporary raw files, not physical media, host mounts, USB, network
+def guest(qemu, bios, work, image, *, manual=False, cache_fixture=None, virtual_usb=False):
+    # QEMU sees temporary raw files, not physical media, host mounts, host USB, network
     # or a forwarded GPU. Use relative fixed paths to disallow option injection.
     if image.is_symlink() or image not in (work / "control.img", work / "emulated.img"):
         raise ValueError("Unexpected virtual image")
+    drive = (["-drive", "if=none,id=stick,format=raw,file=" + image.name, "-device", "qemu-xhci,id=bus",
+              "-device", "usb-storage,bus=bus.0,drive=stick"] if virtual_usb else
+             ["-drive", "if=ide,index=0,format=raw,file=" + image.name])
     cmd = [qemu, "-no-user-config", "-nodefaults", "-machine", "pc,accel=tcg",
            "-cpu", "qemu64,tcg-cpuid=on", "-m", "384", "-smp", "1", "-L", bios,
            "-display", "none", "-monitor", "none", "-nic", "none", "-no-reboot",
            "-device", "VGA", "-serial", "file:serial.log",
            "-drive", "if=pflash,unit=0,format=raw,readonly=on,file=code.fd",
            "-drive", "if=pflash,unit=1,format=raw,file=vars.fd",
-           "-drive", "if=ide,index=0,format=raw,file=" + image.name,
+           *drive,
            "-chardev", "file,id=probe,path=result.txt",
            "-device", "isa-debugcon,chardev=probe,iobase=0x504,readback=0xa9",
            "-device", "isa-debug-exit,iobase=0xf4,iosize=4"]

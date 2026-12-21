@@ -28,7 +28,7 @@ from verify_recovery import digest
 NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
 GUARDED_TREE = "2bbc2335147034d8817c71c27f0d4870b72eba609def2e4ee9f57b554b1c242b"
 INACTIVE_TREE = "0a9f93d1dc89bb3e1948b6c0831eda2a0f8a25360e983d6fea2b9b2cca836fab"
-MENU = "7a39b2aa54f3c8e1d3e736b6df9930be40892bab34790270fa855843025ab196"
+MENU = "130bc303f085deafb54ff0d89052e4bc0011acaa210113df703065a0dfe1c524"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
@@ -108,11 +108,12 @@ def touch():
 
 def direct_entries(usb):
     """A partial direct profile must not fall back to an older recommendation."""
+    from stage_front_id import PrimaryTrial
     present = []
     for trial, expected, _ in direct_profiles().values():
         shortcut, folder = usb / (trial.slug + ".cfg"), usb / "SB2" / trial.slug
         if os.path.lexists(shortcut) or os.path.lexists(folder):
-            present.append((trial, 392 if trial.slug in ("home", "wifi", "share", "ready") else 391, expected))
+            present.append((trial, 392 if isinstance(trial, PrimaryTrial) else 391, expected))
     return present
 
 

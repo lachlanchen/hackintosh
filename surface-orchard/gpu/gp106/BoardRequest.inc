@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
+#ifdef ORCHARD_BOARD_CAPTURE
+IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci,OSData *&captured) {
+#else
 IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
+#endif
     using namespace orchard::pascal::frame;
     Receipt receipt{};
     if (!board.take(receipt)) return kIOReturnNotReady;
@@ -8,8 +12,8 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
 #ifdef ORCHARD_WORD_REVIEW
     session.wordWindow=&window;
 #endif
-    // Allocate before opening the endpoint. The window scrubs any image
-    // before returning. Neither the image nor its offsets leave the kernel.
+    // Allocate before opening the endpoint. The capture target defers the
+    // scratch wipe to just after the close checks below.
     session.scratch=static_cast<BoardScratch *>(IOMalloc(sizeof(BoardScratch)));
     if (!session.scratch) {
         setProperty("OrchardBoardState","allocation-failed");
@@ -21,6 +25,13 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
     const char *error=readCapacity(session,receipt,report,&audit);
 #else
     const char *error=readCapacity(session,receipt,report);
+#endif
+#ifdef ORCHARD_BOARD_CAPTURE
+    if (!error && audit.matched && !audit.fault && audit.drops && audit.closed &&
+        audit.restored && audit.released && session.released(receipt))
+        captured=OSData::withBytes(session.scratch->bytes,sizeof(BoardScratch));
+    volatile uint8_t *wipe=session.scratch->bytes;
+    for (unsigned i=0;i<sizeof(BoardScratch);++i) wipe[i]=0;
 #endif
     IOFree(session.scratch,sizeof(BoardScratch));
     session.scratch=nullptr;
@@ -41,6 +52,13 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
         setProperty("OrchardBoardState","read-not-confirmed");
         return kIOReturnIOError;
     }
+#ifdef ORCHARD_BOARD_CAPTURE
+    if (!captured || !setProperty("OrchardBoardFingerprint",audit.fingerprint,sizeof(audit.fingerprint))) {
+        setProperty("OrchardBoardState","copy-unavailable");
+        return kIOReturnNoMemory;
+    }
+    return kIOReturnSuccess;
+#else
     const char *state;
     switch (report.state) {
     case BoardStatus::Shadowed: state="shadowed-and-released"; break;
@@ -106,4 +124,5 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
     default: return kIOReturnIOError;
     }
     return setProperty("OrchardBoardState",state) ? kIOReturnSuccess : kIOReturnNoMemory;
+#endif
 }

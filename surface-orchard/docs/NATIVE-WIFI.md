@@ -3071,6 +3071,34 @@ the first GET. The parked history exposes a checked offer (bit 0) and
 entry (bit 1) separately from qualified creation (bit 8). None of
 these bits proves peer synchronization, discovery or a file transfer.
 
+#### Peer startup
+
+**Physical Ready, 24G720, December 21.** The Wi-Fi manager recognized
+the Marvell station as Wi-Fi. The Apple peer service reported a missing
+capability 6,034 ms later. The station was joined on primary 36; neither
+the virtual peer nor a paired `awdl0` was present. Finder discovery
+worked both ways but neither native send completed. See
+[`./orchard continuity --events`](DAILY-USE.md#continuity).
+
+The [Peer profile](FUSION.md#peer) changes two startup conditions:
+
+- Do not spend the single worker during the initial power-off event.
+  The [station patch](../trials/peer-start.patch) primes after confirmed
+  power-on or an eligible scan. The worker remains single-use.
+- The owner pointer checked by the virtual interface comes from
+  Skywalk **start**, not **init**, on this build. Verify the controller
+  and role after start and before BSD publication. Do not omit the
+  pre-start role, address or ownership checks. The [build check](../tools/peer_layout.py)
+  pins the two getters and seven related method bodies; no system
+  framework or installed kernel is modified.
+
+`--peer-start` requires `--peer-setup`. A failed owner or role check
+must not publish a port. `./orchard airdrop` reads the bounded
+`OrchardPeerStartHistory` step twice. This says how far startup reached,
+not whether Apple accepted a claim or a file arrived. The physical peer,
+synchronization, bidirectional data and end-to-end transfers still need
+separate evidence. A joined infrastructure network is not that evidence.
+
 #### Configuring the named peer
 
 **2026-12-21. Experimental, 24G720 only.** Append `--peer-setup` to

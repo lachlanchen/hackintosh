@@ -40,11 +40,12 @@ class DefaultTests(unittest.TestCase):
             wireless = proposed | {"0": "d"*64}
             share = proposed | {"0": "e"*64}
             ready = proposed | {"0": "f"*64, "extra":"b"*64}
+            peer = proposed | {"0": "0"*64, "extra":"a"*64}
             identity = root.stat().st_dev, "volume"
             with patch.object(base, "volume_identity", return_value=identity) as mounted, \
                  patch.object(defaults, "BOOT_FILES", boot), \
                  patch.object(defaults,"inventory",side_effect=lambda d: {"work":daily,"one":proposed,
-                              "home":proposed,"wifi":wireless,"share":share,"ready":ready}.get(d.name,manual)), \
+                              "home":proposed,"wifi":wireless,"share":share,"ready":ready,"peer":peer}.get(d.name,manual)), \
                  patch.object(one,"TREE",defaults.fingerprint(proposed)), \
                  patch.object(work,"TREE",defaults.fingerprint(daily)), \
                  patch.object(owner,"PROOF_TREE",defaults.fingerprint(manual)), \
@@ -109,6 +110,18 @@ class DefaultTests(unittest.TestCase):
                                     with patch.object(wifi, "READY_TREE", defaults.fingerprint(ready)):
                                         defaults.check_usb(root)
                                         self.assertIn("configfile /ready.cfg with no second hotkey", out.getvalue())
+                                        peer_cfg = root / "peer.cfg"
+                                        peer_cfg.write_bytes(wifi.PEER.shortcut)
+                                        self.assertRaises(ValueError, defaults.check_usb, root)
+                                        (root / "SB2/peer").mkdir()
+                                        self.assertRaises(ValueError, defaults.check_usb, root)
+                                        with patch.object(wifi, "PEER_TREE", defaults.fingerprint(peer)):
+                                            defaults.check_usb(root)
+                                            self.assertIn("configfile /peer.cfg with no second hotkey", out.getvalue())
+                                            peer_cfg.write_bytes(wifi.READY.shortcut)
+                                            self.assertRaises(ValueError, defaults.check_usb, root)
+                                        peer_cfg.unlink()
+                                        (root / "SB2/peer").rmdir()
                                         path.write_bytes(wifi.SHARE.shortcut)
                                         self.assertRaises(ValueError, defaults.check_usb, root)
                                     path.unlink()

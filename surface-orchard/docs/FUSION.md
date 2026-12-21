@@ -1,8 +1,59 @@
 # One boot for three attended tests
 
+## Peer
+
+**Next attended test, original 15-inch Surface Book 2 on 24G720 only.**
+Save work and shut down. Leave the base, AC adapter, independent network
+adapter and prepared Kingston attached. Hold Volume Down while powering
+on. At GRUB press `c`, enter **`configfile /peer.cfg`** and press Return.
+No second key. The optional cache reader returns to GRUB, then OpenCore
+continues after five seconds. Choose macOS, sign in, leave Camera closed.
+No need to photograph the reader. Do not restart remotely for this test.
+
+This keeps Ready's independent AC radio, login Wi-Fi power, Bluetooth
+startup, color video on demand, touchscreen and Type Cover typing guard.
+Three of 392 files differ: the [peer driver](NATIVE-WIFI.md#peer-startup),
+the USB cache reader and the [separately requested GTX reader](NVIDIA-RESEARCH.md#peer-board-copies).
+No GTX request is needed for any other device. No IR exposure at boot.
+No changes to internal EFI, NVRAM, boot order or the earlier USB entries.
+
+1. Check `./orchard check-defaults --usb "$KINGSTON"`, `./orchard startup`
+   and `./orchard gpu-rom --usb "$KINGSTON"`. Save a positive result with
+   `--save`. Treat the USB and local copies as private. Exit 77 is not a reason
+   to repeat a boot. Confirm the Kingston mount, not another Ubuntu volume.
+2. Check `./orchard wifi-link`, `./orchard airdrop` and
+   `./orchard continuity --events`. Check for a named port and actual peer
+   traffic separately. Verify arrival of one harmless file each way,
+   not just a Finder icon. Test [Handoff and paste](DAILY-USE.md#continuity)
+   separately. Do not disable a working network to try this.
+3. Test the [passive IR still](CAMERA.md#independent-passive-infrared)
+   only while present, with both lights off, after radio setup. Do not
+   overlap IR and the attended GTX read. A blackout or interrupted read
+   means stop. For daily startup disconnect the Kingston before power-on.
+
+### Reproduce Peer
+
+Use the Ready radio options below with `--peer-start` and two independent
+builds (address/undefined and thread sanitizer). Build the cache reader
+twice with `--geometry --packing --capture --keep` and the board reader
+twice with `bash scripts/build_gp106.sh capture`. The GPU service uses
+the same PCI match but a separate UUID and 328 reviewed imports. The
+Wi-Fi controller still uses the 1,084 Ready imports. The management
+helper must recognize this exact station. Only on the original checkout:
+
+```sh
+python3 -B tools/stage_wireless.py --peer prepare "$RADIO1" "$RADIO2" --readers "$EFI1" "$EFI2" --gpu "$GPU1" "$GPU2"
+python3 -B tools/stage_wireless.py --peer review
+```
+
+The separate `--peer publish` command adds a new entry to a verified
+Kingston with Ready present. Provision the data slot **once**, not on
+every boot. Check a published entry with `--peer check` and the normal
+USB defaults check. Do not substitute a different build or rename files.
+
 ## Ready
 
-**Next attended test on the original 15-inch Surface Book 2, 24G720.**
+**Predecessor, original 15-inch Surface Book 2, 24G720.**
 Close Camera, save work and shut down normally. Keep the base, charger,
 separate network adapter and prepared Kingston connected. Hold Volume
 Down during power-on, press `c` in GRUB and enter **`configfile /ready.cfg`**.
@@ -59,7 +110,15 @@ UUID `0E0AAE45-55CE-35F2-BABA-DD1621FDA0B2`. Two login-helper builds
 matched; the signed replacement and saved predecessor verified without
 interrupting the running process. The 669-test run included the private
 scratch rollbacks, kernel method checks and all 39 setup-method mutations.
-No first physical boot is claimed here.
+
+**Physical Ready, December 21.** Native Wi-Fi joined (23 scan rows,
+one confirmed connection), Bluetooth powered on and both color cameras
+were available. The iPad could now see the Surface too. The operator
+reported failed transfers in both directions. The receiver never had a
+verified Apple peer interface. The preboot message was not recorded;
+do not infer its result. The physical OV7251 passed standby and test
+bars. The passive still authorization expired without a recorded
+exposure; that is not evidence of an IR scene or continuous video.
 
 ## Share
 

@@ -155,6 +155,9 @@ static void pump() {
                         c.work.gate=false;
                         for (unsigned j=0;j<6;++j) fire();
                         assert(c.reportCalls==1 && (c.reported&(2|256))==(2|256));
+#ifdef ORCHARD_PEER_START
+                        assert(c.startReport==11);
+#endif
                         if (i==8) end();
                         if (i==9) c.inactive=true;
                         if (i==10) s.host.paired=false;

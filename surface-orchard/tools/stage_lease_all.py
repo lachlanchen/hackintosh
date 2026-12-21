@@ -94,7 +94,7 @@ def validate(folder,files,*,pmu=False):
 
 
 def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False,one=False,
-                    independent=False,policy=False,clock=False,home36=False,wireless=False,share=False,ready=False):
+                    independent=False,policy=False,clock=False,home36=False,wireless=False,share=False,ready=False,peer=False):
     verify(folder,files)
     require(len(uuids)==(3 if pmu else 0) and (not audit or pmu), "Missing driver identities")
     require(not clock or policy,"Station timing requires the paired policy observer")
@@ -102,13 +102,15 @@ def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner
     require(not wireless or home36,"IEEE 802.11 medium requires the Home build")
     require(not share or wireless,"Early peer requires the wireless build")
     require(not ready or share,"Peer setup requires the early peer")
+    require(not peer or ready,"Post-start inspection requires the setup profile")
     if policy:
-        from independent_devices import HOME_UUID, MAP_UUID, PASSIVE_UUID, POLICY_UUID, READY_UUID, SHARE_UUID, WIRELESS_UUID
+        from independent_devices import (CAPTURE_UUID, HOME_UUID, MAP_UUID, PASSIVE_UUID, PEER_UUID, POLICY_UUID,
+                                         READY_UUID, SHARE_UUID, WIRELESS_UUID)
         from fusion_state import ONE_GPU_UUID
         station=SHARE_UUID if share else WIRELESS_UUID if wireless else HOME_UUID if home36 else MAP_UUID if clock else POLICY_UUID
         if ready:
-            station=READY_UUID
-        require(independent and uuids==(ONE_GPU_UUID,PASSIVE_UUID,station),
+            station=PEER_UUID if peer else READY_UUID
+        require(independent and uuids==(CAPTURE_UUID if peer else ONE_GPU_UUID,PASSIVE_UUID,station),
                 "Unrecognized policy profile")
     if pmu:
         for name,uuid in zip((board.KEXT+"/Contents/MacOS/"+base.MANUAL,CAMERA_BIN,base.WIFI_BIN),uuids):
@@ -121,7 +123,7 @@ def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner
     base.validation(folder)
     base.libraries(folder,paths=True,roles=True,drain=True,lease=True,pmu=pmu,audit=audit,pace=pace,
                    owner=owner,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge,dock=dock,one=one,
-                   independent=independent,policy=policy,share=share)
+                   independent=independent,policy=policy,share=share,capture=peer)
     verify(folder,files)
 
 

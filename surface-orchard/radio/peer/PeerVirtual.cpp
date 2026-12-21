@@ -69,7 +69,11 @@ bool OrchardPeerInterface::initializePort(IO80211Controller *owner,IO80211WorkQu
 #endif
     __builtin_memcpy(&address,local,6);
     if (!IO80211AWDLProtocol::init(card,&address,APPLE80211_VIF_AWDL,"awdl") ||
-        !attachmentCurrent() || getController()!=card || getInterfaceRole()!=APPLE80211_VIF_AWDL ||
+        !attachmentCurrent() ||
+#ifndef ORCHARD_PEER_START
+        getController()!=card ||
+#endif
+        getInterfaceRole()!=APPLE80211_VIF_AWDL ||
         __builtin_memcmp(&address,local,6)) {
         closed=true;
         return false;

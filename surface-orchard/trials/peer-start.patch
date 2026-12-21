@@ -1,0 +1,32 @@
+--- a/orchard/NativeFlow.inc
++++ b/orchard/NativeFlow.inc
+@@ -33,3 +33,2 @@
+         }
+-        card->primePeer(this);
+         return kIOReturnSuccess;
+@@ -80,3 +79,12 @@
+         return kIOReturnBusy;
+-    if (cmd==Request::power) return p ? power(*static_cast<bool *>(p)) : kIOReturnBadArgument;
++    if (cmd==Request::power) {
++        if (!p) return kIOReturnBadArgument;
++        const bool on=*static_cast<bool *>(p);
++        const auto rc=power(on);
++        // Initial publication can precede airportd's Off/On cycle. A real
++        // transition is handled by the confirmed readback below.
++        if (!rc && on && !stopped && card && !noticeFailed && published && phase!=Phase::power &&
++            __atomic_load_n(&card->radioState,__ATOMIC_ACQUIRE)==1) card->primePeer(this);
++        return rc;
++    }
+     if ((offAfterScan || offAfterLeave) && cmd!=Request::abort && cmd!=Request::cancel)
+@@ -85,3 +93,10 @@
+     switch (cmd) {
+-    case Request::scan: return beginScan(p);
++    case Request::scan: {
++        const auto rc=beginScan(p);
++        // An already-on station may never receive an explicit power SET.
++        if (!rc && !stopped && card && !noticeFailed && !toggles.on && !toggles.off &&
++            !up && phase==Phase::scanning && __atomic_load_n(&card->radioState,__ATOMIC_ACQUIRE)==1)
++            card->primePeer(this);
++        return rc;
++    }
+     case Request::join: return beginJoin(p);

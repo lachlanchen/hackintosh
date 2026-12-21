@@ -253,10 +253,13 @@ def profile_name(data):
 
 
 def automatic_profile(data):
-    if "auto_share" in data or "auto_ready" in data:
+    if "auto_share" in data or "auto_ready" in data or "auto_peer" in data:
         keys = ("auto_share", "auto_wireless", "auto_home36", "auto_map", "auto_policy", "auto_passive")
         if not all(data.get(k) is True for k in keys):
             return "private channel observer"
+        if "auto_peer" in data:
+            return ("peer.cfg" if data["auto_peer"] is True and data.get("auto_ready") is True
+                    else "private channel observer")
         if "auto_ready" in data:
             return "ready.cfg" if data["auto_ready"] is True else "private channel observer"
         return "share.cfg"

@@ -21,6 +21,10 @@ STEPS = (("ir-pulse", state.IDLE, LIGHT), ("ir-standby", LIGHT, STANDBY),
          ("ir-pattern", STANDBY, TESTED), ("ir-still", TESTED, state.ARMED))
 
 
+class ExpiredStill(ValueError):
+    """The driver still records an armed ticket, but its window has closed."""
+
+
 def phase(nodes, now):
     value, ident = auto.color(nodes, passive=True)
     require(type(ident) is int and 0 < ident < 1 << 64 and value in ("rgb-on-demand", "rgb-ready"),
@@ -30,7 +34,10 @@ def phase(nodes, now):
     require(status in (state.IDLE, LIGHT, STANDBY, TESTED, state.ARMED, DONE) and
             (value == "rgb-ready" or status == state.IDLE), "Interrupted or expired IR check. Do not retry.")
     if status == state.ARMED:
-        require(0 < cam["InfraredPreviewDeadlineUS"] - now <= 30_000_000, "Expired IR ticket")
+        remaining = cam["InfraredPreviewDeadlineUS"] - now
+        if remaining <= 0:
+            raise ExpiredStill("IR approval expired without a recorded exposure. Do not retry.")
+        require(remaining <= 30_000_000, "Invalid IR deadline")
     return ident, status
 
 
@@ -73,10 +80,18 @@ def prepare_still(first, *, viewer=False):
         from surface_orchard import formats
         require(camera.VIEWER.resolve(strict=True) == camera.VIEWER and formats("11", "sealed") == 0,
                 "Expected signed viewer and all three camera formats. No indicator request.")
-        print("After approval Orchard Camera will open. Choose Surface Infrared Camera, then Still.")
     require(subprocess.run(["/usr/bin/sudo", "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
             "Use sudo -v in the local terminal before this test")
-    print("Close all camera apps. The first check pulses only the front white indicator.")
+    if viewer:
+        # Selecting an input in release 11 does not request a frame. Do this
+        # before either the indicator deadline or the exposure deadline starts.
+        print("In Orchard Camera select Surface Infrared Camera. Leave it stopped, then return here.",
+              flush=True)
+        print("Locked is expected. Wait to click Still until this Terminal says to do so.", flush=True)
+        subprocess.run(["/usr/bin/open", str(camera.VIEWER)], check=True, timeout=5)
+    else:
+        print("Close all camera apps.")
+    print("The first check pulses only the front white indicator.")
     print("Confirm WHITE only if it lights alone and goes off. Standby and test bars then run once.")
     print("Only the signed viewer can request the still after your separate STILL approval.")
     require(input("At the Surface, work saved, screen visible, both lights off? Type READY: ") == "READY",
@@ -94,7 +109,7 @@ def prepare_still(first, *, viewer=False):
                     camera.verify_stream_release(("11",)) == team, "Viewer changed. Do not retry.")
             attend()
         require(snapshot() == (session, identity, after), "Unconfirmed IR transition. Do not retry.")
-    print("Select Surface Infrared Camera > Still in Orchard Camera now. Verify the light goes off.", flush=True)
+    print("On Surface Infrared Camera, click Still once now. Verify the light goes off.", flush=True)
     if viewer:
         subprocess.run(["/usr/bin/open", str(camera.VIEWER)], check=True, timeout=5)
     return 0
@@ -102,7 +117,13 @@ def prepare_still(first, *, viewer=False):
 
 def run(*, prepare=False, viewer=False):
     require(not viewer or prepare, "Viewer needs attended still preparation")
-    current = snapshot()
+    try:
+        current = snapshot()
+    except ExpiredStill as exc:
+        if prepare:
+            raise
+        print("Independent passive IR: bars verified.", exc)
+        return 77
     if not current:
         print("Passive IR not available on this driver. No camera access requested.")
         return 77
