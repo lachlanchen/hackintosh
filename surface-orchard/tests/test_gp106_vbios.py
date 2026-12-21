@@ -31,6 +31,23 @@ class SavedRomTests(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs["input"],read.return_value)
             self.assertIn("-DORCHARD_EFI_CACHE_SURVEY",run.call_args_list[0].args[0])
             self.assertNotIn("-DORCHARD_EFI_CACHE_SURVEY",run.call_args_list[1].args[0])
+            self.assertTrue(all("-DORCHARD_EFI_PACKING" in c.args[0] for c in run.call_args_list[:2]))
+
+    def test_window_only_accepts_complete_diagnostic_image(self):
+        with patch("check_gp106_vbios.read_saved") as read, patch("check_gp106_vbios.subprocess.run") as run:
+            path = Path("private")
+            self.assertRaises(ValueError, check, None, path, board_window=True)
+            self.assertRaises(ValueError, check, None, None, shadow=True, board_window=True)
+            read.assert_not_called()
+            for size in (0x80000, BOARD_BYTES-1, BOARD_BYTES+1):
+                read.return_value = bytes(size)
+                self.assertRaises(ValueError, check, None, path, shadow=True, board_window=True)
+            run.assert_not_called()
+            read.return_value = bytes(BOARD_BYTES)
+            run.return_value.returncode = 77
+            self.assertEqual(check(None, path, shadow=True, board_window=True), 77)
+            self.assertEqual(run.call_args.args[0][1:], ["--saved-window"])
+            self.assertEqual(run.call_args.kwargs["input"], read.return_value)
 
     def test_surface_mode_is_separate_from_ordinary_layout_and_live_reader(self):
         data=bytes(BOARD_BYTES)

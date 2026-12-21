@@ -4611,6 +4611,28 @@ needing a firmware SDK. On macOS with the developer tools:
 python3 -B tools/check_gp106_vbios.py --shadow --image "$SAVED_ROM"
 ```
 
+For the **macOS board copy only**, keep all 576 KiB and run:
+
+```sh
+python3 -B tools/check_gp106_vbios.py --shadow --board-window --image "$SAVED_BOARD"
+```
+
+This option never supplies a missing byte. If the final 64 KiB repeat
+the beginning of a 512 KiB image, all 65,536 bytes must agree, and the
+first 512 KiB cannot themselves be two identical halves. The diagnostic
+then bounds both readers to the first bank, so a record cannot cross
+into the repeated header. A non-repeating window follows the full
+chain checks. A separate second header with different bytes is refused.
+An ordinary cache check does not opt into this interpretation.
+
+Both saved-image checks now print the independent BIOS record status
+and specific transfer concerns from the same packing code as the preboot
+reader. An unavailable comparison is not a zero-conflict result. The
+exit status still describes **only** agreement with the historical
+estimate. It never selects a bank for the GPU. Five generated 512 KiB
+banks with repeated prefixes passed; five shorter periods and 35 changes
+in the repeated bytes failed.
+
 This reads an existing **regular file** only. No PCI access, live
 registry lookup or firmware upload. The source can be a previously
 saved display cache, including one from an already running Nouveau

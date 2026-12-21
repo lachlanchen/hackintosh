@@ -51,6 +51,15 @@ Kingston with Ready present. Provision the data slot **once**, not on
 every boot. Check a published entry with `--peer check` and the normal
 USB defaults check. Do not substitute a different build or rename files.
 
+**Kingston readback, December 21.** Compared the 392-file Peer profile
+with Ready: the two drivers and `Cache.efi` changed; the other 389 files
+matched. Verified all 1,042 recovery files, rollback helpers, eleven
+timed menus, earlier direct entries and the new shortcut. Created the
+empty one-use USB slot and checked its contents again after verification.
+Both GPU helpers and driver builds matched independently. The 684-test
+suite passed, including rollback rehearsals. No physical Peer result
+is implied by these checks.
+
 ## Ready
 
 **Predecessor, original 15-inch Surface Book 2, 24G720.**

@@ -609,11 +609,23 @@ static Buffer cacheRecord() {
 #ifdef ORCHARD_SAVED_SHADOW
 // The strict reader must reject the product mismatch first. Only the
 // separate survey translation can compare it, without returning a layout.
-static bool shadowRecord(const Buffer &b,CacheGeometry &geometry) {
+static bool shadowRecord(const Buffer &b,CacheGeometry &geometry,bool window=false) {
     geometry={};
+    size_t span=b.size();
+    if (window) {
+        constexpr size_t bank=0x80000,tail=0x10000;
+        if (span!=bank+tail) return false;
+        const auto *base=b.data(),*end=base+bank;
+        // Compare the complete alias, not just a second signature. Reject
+        // a torn header or smaller repeated banks rather than trimming them.
+        if ((end[0]==0x55 && end[1]==0xaa) || !std::memcmp(base+2,end+2,tail-2)) {
+            if (std::memcmp(base,end,tail) || !std::memcmp(base,base+bank/2,bank/2)) return false;
+            span=bank;
+        }
+    }
     Layout strict{};
-    return inspect({b.data(),b.size()},strict)==Result::wrongDevice && !strict.images &&
-           surfaceCacheRecord({b.data(),b.size()},&geometry);
+    return inspect({b.data(),span},strict)==Result::wrongDevice && !strict.images &&
+           surfaceCacheRecord({b.data(),span},&geometry);
 }
 
 static void checkShadow() {
@@ -654,6 +666,20 @@ static void checkShadow() {
         for (unsigned size:{0x80000u,0x90000u}) {
             b.resize(size,0xff);
             assert(shadowRecord(b,g) && g.banks==count && g.init==0x3f0059);
+            if (size==0x80000) {
+                assert(!shadowRecord(b,g,true));
+                auto repeat=b;
+                repeat.insert(repeat.end(),b.begin(),b.begin()+0x10000);
+                assert(!shadowRecord(repeat,g));
+                assert(shadowRecord(repeat,g,true) && g.banks==count && g.init==0x3f0059);
+                for (unsigned at:{0u,1u,2u,63u,4096u,32768u,65535u}) {
+                    repeat[0x80000+at]^=1;
+                    assert(!shadowRecord(repeat,g,true) && !g.banks && !g.init && !g.combined);
+                    repeat[0x80000+at]^=1;
+                }
+                std::memcpy(repeat.data()+0x40000,repeat.data(),0x40000);
+                assert(!shadowRecord(repeat,g,true));
+            } else assert(shadowRecord(b,g,true) && g.banks==count);
             for (size_t offset:{size_t(pcir+6),size_t(bank+pcir+6),tail+pcir+20}) {
                 b[offset]^=1;
                 assert(!shadowRecord(b,g) && !g.banks && !g.init && !g.combined);
@@ -665,18 +691,21 @@ static void checkShadow() {
         assert(!shadowRecord(b,g) && !g.banks && !g.init && !g.combined);
     }
     std::puts("Surface cache: 5 short chains, 11 full windows and 36 refusals. Generated only.");
+    std::puts("GP106: 5 mirrored windows; 35 changed tail bytes and ambiguous banks rejected.");
 }
 
-static int savedShadow() {
+static int savedShadow(bool window) {
     Buffer b(0x90001);
     const auto n=std::fread(b.data(),1,b.size(),stdin);
     if (std::ferror(stdin) || n==b.size()) return 77;
     b.resize(n);
     CacheGeometry g{};
-    if (!shadowRecord(b,g)) {
+    if (!shadowRecord(b,g,window)) {
         std::puts("No full matching Surface record chain. No firmware approval.");
         return 77;
     }
+    if (window) std::puts(!std::memcmp(b.data(),b.data()+0x80000,0x10000) ?
+        "Window: 512 KiB followed by its exact first 64 KiB." : "Window: no 512 KiB repeat.");
     std::puts("Surface metadata only: 1C20 / 1C00, zero BIT i product, 86.06.62.00.01, tails 2/1.");
     std::puts("No programming layout, measured capacity, firmware approval or CUDA result.");
     if (!g.banks) {
@@ -684,6 +713,19 @@ static int savedShadow() {
         return 77;
     }
     std::printf("E0 count: %u.\n",g.banks);
+#ifdef ORCHARD_EFI_PACKING
+    using Check=CacheGeometry::Check;
+    if (g.check==Check::measured) {
+        std::printf("Version records: %s.\n",g.biosData ? "B and i agree" : "i only");
+        const char *names[]={"table tail","script tail","boot status","source pointers",
+                             "table span","instruction transfer","data transfer","data alignment","gap before tables"};
+        if (!g.conflicts) std::puts("No packing conflict in these checks. Not a transfer test.");
+        else for (unsigned bit=0;bit<sizeof(names)/sizeof(*names);++bit)
+            if (g.conflicts&(1u<<bit)) std::printf("Packing concern: %s.\n",names[bit]);
+    } else if (g.check==Check::biosConflict) std::puts("Version records conflict; packing not compared.");
+    else if (g.check==Check::pointers) std::puts("Source disagreement; packing not compared.");
+    else std::puts("Packing comparison unavailable.");
+#endif
     if (!g.init) return 77;
     std::printf("Estimated DEVINIT blocks IMEM/DMEM: %u/%u.\n",g.init>>16,g.init&65535);
     if (g.combined)
@@ -730,7 +772,8 @@ static void secondInterface() {
 
 int main(int argc, char **argv) {
 #ifdef ORCHARD_SAVED_SHADOW
-    if (argc==2 && !std::strcmp(argv[1],"--saved-shadow")) return savedShadow();
+    if (argc==2 && !std::strcmp(argv[1],"--saved-shadow")) return savedShadow(false);
+    if (argc==2 && !std::strcmp(argv[1],"--saved-window")) return savedShadow(true);
     if (argc!=1) return 77;
     checkShadow();
 #endif

@@ -282,9 +282,11 @@ def nvdriver_reference(folder, work):
 
 
 def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_rom=None,
-          reference_sha256=None, proof=False, dmem_words=False, nvdriver=None, shadow=False):
+          reference_sha256=None, proof=False, dmem_words=False, nvdriver=None, shadow=False, board_window=False):
     sequence = sequence or port
     comparing = reference_rom is not None or reference_sha256 is not None
+    if board_window and (not shadow or not image):
+        raise ValueError("Board-window comparison requires --shadow and a saved --image")
     if shadow and (nvgpu or sequence or comparing or proof or dmem_words or nvdriver):
         raise ValueError("Cache comparison is separate from layout approval and power checks")
     if nvdriver is not None and not (nouveau and nvgpu and dmem_words):
@@ -299,6 +301,8 @@ def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_r
         data = compare_saved(image, reference_rom, reference_sha256)
     else:
         data = read_saved(image) if image else None
+    if board_window and len(data) != BOARD_BYTES:
+        raise ValueError("A saved board window must be exactly 576 KiB")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=address,undefined",
@@ -306,7 +310,7 @@ def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_r
         extra = reference(nouveau, work, flags) if nouveau else []
         if shadow:
             survey = work / "survey.o"
-            flags.append("-DORCHARD_EFI_CHAIN")
+            flags.extend(["-DORCHARD_EFI_CHAIN", "-DORCHARD_EFI_PACKING"])
             subprocess.run(["/usr/bin/clang++", "-std=c++17", *flags, "-DORCHARD_EFI_CACHE_SURVEY",
                             "-c", ROOT/"gpu/gp106/Vbios.cpp", "-o", survey], timeout=600, check=True)
             extra.extend(["-DORCHARD_EFI_CACHE", "-DORCHARD_SAVED_SHADOW", survey])
@@ -344,7 +348,8 @@ def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_r
                         *extra, "-o", exe], timeout=600, check=True)
         subprocess.run([exe], timeout=600, check=True)
         if data is not None:
-            mode = "--saved-shadow" if shadow else "--saved-board" if comparing else "--saved"
+            mode = ("--saved-window" if board_window else "--saved-shadow" if shadow
+                    else "--saved-board" if comparing else "--saved")
             result = subprocess.run([exe, mode], input=data, timeout=60)
             if result.returncode not in (0, 77):
                 result.check_returncode()
@@ -367,6 +372,8 @@ if __name__ == "__main__":
                         help="compare strict Span and diagnostic Proof decisions offline; no approval")
     parser.add_argument("--shadow", action="store_true",
                         help="Compare the One metadata with a saved driver cache; no layout or approval")
+    parser.add_argument("--board-window", action="store_true",
+                        help="With --shadow only: compare a complete 576 KiB board window for an exact repeat")
     parser.add_argument("--sequence", action="store_true", help="Also check synthetic PPWR control transitions")
     parser.add_argument("--dmem-words", action="store_true", help="Check bounded DMEM tail words on generated images")
     parser.add_argument("--port", action="store_true", help="Include the PPWR adapter on synthetic PCI mappings")
@@ -375,6 +382,6 @@ if __name__ == "__main__":
         raise SystemExit(check(args.reference, args.image, args.nvgpu, args.sequence, args.port,
                                reference_rom=args.reference_rom, reference_sha256=args.reference_sha256,
                                proof=args.proof, dmem_words=args.dmem_words, nvdriver=args.nvdriver,
-                               shadow=args.shadow))
+                               shadow=args.shadow, board_window=args.board_window))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))

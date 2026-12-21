@@ -34,7 +34,8 @@ the locally approved [passive IR still](docs/CAMERA.md#independent-passive-infra
 and supports an optional [private GTX ROM copy](docs/NVIDIA-RESEARCH.md#peer-board-copies)
 without flashing or writing NVRAM. Use `./orchard gpu-rom --usb "$KINGSTON"`
 to check the one-time preboot report. No live GPU request is needed to
-start Wi-Fi or open a color camera.
+start Wi-Fi or open a color camera. The 392 profile files, 1,042 recovery
+files and empty capture slot were checked on the original Kingston.
 The new build has not been boot-tested on the Surface. It does not
 enable CUDA or establish AirDrop. The older [One T](docs/FUSION.md#one) manual
 profile intentionally holds the radio during GPU tests.
