@@ -1,39 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerSchedule.h"
-#include "PeerRequest.h"
-
-static inline t_u32 orchard_local_word(const t_u8 *p)
-{
-    return orchard_aw16(p) | ((t_u32)orchard_aw16(p+2)<<16);
-}
-
-/* The 24G720 request is not an over-the-air sequence. Its 400 bytes
- * contain up to 32 native channels, not 128 packed three-byte entries.
- * A 20 MHz infrastructure entry in either reviewed 5 GHz group can
- * explain a gap. Never count such an entry as a social channel or
- * as permission to leave the station channel. */
-static inline int orchard_local_mask(const t_u8 *request,unsigned size,t_u8 home,t_u16 *out)
-{
-    if (!request || size!=OrchardSequenceBytes || !out || !orchard_home_primary(home) ||
-        orchard_local_word(request)!=1 ||
-        request[4] || request[5]!=16 || request[6]!=3 || request[7]!=3 ||
-        request[8] || request[9]!=255 || request[10] || request[11]) return 0;
-    t_u16 mask=0;
-    for (unsigned i=0;i<16;++i) {
-        const t_u8 *entry=request+12+12*i;
-        const t_u32 channel=orchard_local_word(entry+4),flags=orchard_local_word(entry+8);
-        const int five=(channel>=36 && channel<=48 && !(channel%4)) ||
-                       (channel>=149 && channel<=161 && !((channel-149)%4));
-        if (orchard_local_word(entry)!=1 ||
-            (channel!=6 && !five) ||
-            (flags&~0x80u)!=(channel==6 ? 0xau : 0x12u)) return 0;
-        if (channel==home) mask|=(t_u16)(1u<<i);
-    }
-    if (!mask) return 0;
-    *out=mask;
-    return 1;
-}
+#include "PeerLocalChannels.h"
 
 static inline int orchard_sync_master(const t_u8 *p,const orchard_peer_binding *peer)
 {

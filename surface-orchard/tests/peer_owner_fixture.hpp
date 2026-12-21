@@ -36,8 +36,18 @@ struct apple80211_virt_if_create_data {
 #include "PeerCreate.hpp"
 #ifdef ORCHARD_PEER_IDLE_QUERY
 struct apple80211_awdl_sync_enabled {
-    uint32_t version,unknown,enabled;
+    uint32_t version,unk1,enabled;
 } __attribute__((packed));
+#endif
+#ifdef ORCHARD_PEER_SETUP
+#include "PeerSetupRecords.h"
+struct apple80211_awdl_sync_channel_sequence { uint32_t version; uint8_t raw[396]; } __attribute__((packed));
+struct apple80211_awdl_bssid { uint32_t version; uint8_t bssid[6],unk_mac[6]; } __attribute__((packed));
+struct apple80211_awdl_cap { uint32_t version; uint8_t cap; } __attribute__((packed));
+struct apple80211_awdl_election_id { uint32_t version,election_id; } __attribute__((packed));
+struct apple80211_awdl_master_channel { uint32_t version,master_channel; } __attribute__((packed));
+struct apple80211_awdl_presence_mode { uint32_t version,mode; } __attribute__((packed));
+#include "PeerSetup.hpp"
 #endif
 #include "peer_protocol_fixture.hpp"
 #include "PeerGetters.hpp"
@@ -231,7 +241,7 @@ struct OrchardPeerCallbacks {
 #ifdef ORCHARD_PEER_STANDBY
     bool (*standby)(IO80211Controller *,const orchard_peer_standby &,orchard_peer_standby *)=nullptr;
 #ifdef ORCHARD_PEER_IDLE_QUERY
-    bool (*idle)(IO80211Controller *,IO80211SkywalkInterface *)=nullptr;
+    bool (*idle)(IO80211Controller *,IO80211SkywalkInterface *,uint32_t)=nullptr;
 #endif
 #endif
 };
@@ -349,10 +359,18 @@ public:
 #ifdef ORCHARD_PEER_STANDBY
     orchard_peer_standby standby{};
 #ifdef ORCHARD_PEER_IDLE_QUERY
-    bool namedDown() {
-        return queue && queue->inGate() && controller && !closed && !binding.adapter && standby.adapter &&
-            ops.idle && ops.idle(controller,this);
+    int setupBlocked=0;
+    bool namedIdle(int command=117,uint32_t events=0) {
+        return queue && queue->inGate() && controller && !closed && command!=setupBlocked &&
+            ops.idle && ops.idle(controller,this,events);
     }
+#ifdef ORCHARD_PEER_SETUP
+    friend class OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface>;
+    friend class OrchardPeerSetters<IO80211AWDLProtocol,OrchardPeerInterface>;
+    const uint8_t *portAddress(unsigned n) const { return standby.adapter ? standby.local[n] : binding.local[n]; }
+#include "PeerSetupMethods.inc"
+    bool configured() const { return setup.configured(); }
+#endif
 #endif
     bool configureStandby(IO80211Controller *c,const orchard_peer_standby &s,OrchardPeerCallbacks callbacks) {
         assert(!binding.adapter && callbacks.standby && callbacks.standby(c,s,nullptr));
@@ -489,7 +507,19 @@ public:
     OrchardPeerOwner owner;
     OrchardPeerOwner &peerOwner=owner;
     unsigned reportCalls=0,reported=0;
+#ifdef ORCHARD_PEER_SETUP
+    unsigned setupCalls=0,setupReport=0;
+#endif
     bool setProperty(const char *name,uint32_t bits,unsigned width) {
+#ifdef ORCHARD_PEER_SETUP
+        if (!strcmp(name,"OrchardPeerSetupHistory")) {
+            assert(!work.inGate() && !isInactive() && width==32 && !(bits&~0x7fffu));
+            assert(bits!=setupReport && (bits&setupReport)==setupReport);
+            ++setupCalls;
+            setupReport=bits;
+            return true;
+        }
+#endif
         assert(!work.inGate() && !isInactive() && width==32 && !(bits&~511u));
         assert(!strcmp(name,"OrchardPeerCreateHistory") && (bits&reported)==reported);
         assert(!reportCalls || bits!=reported);

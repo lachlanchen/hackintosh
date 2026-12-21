@@ -121,6 +121,22 @@ bool inputPeerCurrent(Context *host,const orchard_peer_registration &initial) {
     return samePeerPair(host,initial);
 }
 
+#ifdef ORCHARD_PEER_IDLE_QUERY
+// A qualified address pair is not a timing agreement. Only consult
+// release-published fields: MLAN owns the rest of the prediction.
+bool peerSyncIdle(Context *host,const orchard_peer_registration &initial) {
+    if (!samePeerPair(host,initial)) return false;
+    const auto &p=host->peerRenew;
+    const auto idle=[&] {
+        return __atomic_load_n(&p.change.phase,__ATOMIC_ACQUIRE)==OrchardChangeUnbound &&
+            !__atomic_load_n(&p.change.until_ns,__ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&p.publication.state,__ATOMIC_ACQUIRE)==OrchardReplyEmpty &&
+            __atomic_load_n(&p.prediction.target.phase,__ATOMIC_ACQUIRE)!=OrchardPredictArmed;
+    };
+    return idle() && samePeerPair(host,initial) && idle();
+}
+#endif
+
 // Only immutable registration fields and the phase-protected request
 // cross from the Apple work queue. Never follow a live MLAN pointer here.
 static bool observationTime(Context *host,const orchard_peer_registration &initial,

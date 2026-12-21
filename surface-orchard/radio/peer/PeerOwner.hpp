@@ -25,6 +25,9 @@ bool requestPeer(Context *,bool joined);
 #endif
 bool readPeer(Context *,uint64_t,bool,orchard_peer_registration &);
 bool stationPeerCurrent(Context *,const orchard_peer_registration &);
+#ifdef ORCHARD_PEER_IDLE_QUERY
+bool peerSyncIdle(Context *,const orchard_peer_registration &);
+#endif
 bool renewPeer(Context *,uint64_t,uint64_t);
 bool armPeerClock(Context *,const orchard_peer_registration &);
 #ifdef ORCHARD_PEER_TURNS
@@ -150,6 +153,9 @@ public:
         tooLate=32, differentAddress=64, denied=128, nameReturned=256
     };
     uint32_t creationHistory() const { return __atomic_load_n(&history,__ATOMIC_RELAXED); }
+#ifdef ORCHARD_PEER_SETUP
+    uint32_t setupHistory() const { return __atomic_load_n(&preferences,__ATOMIC_RELAXED); }
+#endif
     // Serialized worker, outside both command gates.
     bool publish();
     bool refresh();
@@ -198,7 +204,7 @@ private:
     bool inactivePort() const { return park.created && !generation; }
     static bool currentStandby(IO80211Controller *,const orchard_peer_standby &,orchard_peer_standby *);
 #ifdef ORCHARD_PEER_IDLE_QUERY
-    static bool idleStandby(IO80211Controller *,IO80211SkywalkInterface *);
+    static bool idleStandby(IO80211Controller *,IO80211SkywalkInterface *,uint32_t);
 #endif
     bool attachPeer(MarvellW8897Controller *,uint64_t,OrchardPeerCall *,Admission,bool);
     bool checkStandby(uint64_t);
@@ -222,6 +228,9 @@ private:
         explicit operator bool() const { return flag!=nullptr; }
     };
     uint32_t history=0;
+#ifdef ORCHARD_PEER_SETUP
+    uint32_t preferences=0;
+#endif
     void note(CreationBit bit) { __atomic_fetch_or(&history,uint32_t(bit),__ATOMIC_RELAXED); }
     static uint64_t timeNS();
     bool publishing(uint64_t now) const {

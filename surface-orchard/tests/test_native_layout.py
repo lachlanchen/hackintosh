@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import native_layout as layout
 import check_peer_build as peer
 import peer_controller as controller
+import peer_setup as setup
 
 
 class LayoutTests(unittest.TestCase):
@@ -136,7 +137,10 @@ class LayoutTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, name):
                 layout.check_class_size(kernel, name, 0x128)
         read = kernel.read
-        self.assertEqual(len({key for key, _, _ in peer.SYNC_METHODS}), 11)
+        methods = {key for key, _, _ in peer.SYNC_METHODS}
+        self.assertEqual(len(methods), 12)
+        self.assertIn("__ZN22IO80211AWDLPeerManager18getAwdlSyncEnabledEP28apple80211_awdl_sync_enabled",
+                      methods)
         for key, span, _ in peer.SYNC_METHODS:
             def altered(where, size):
                 data = read(where, size)
@@ -147,6 +151,28 @@ class LayoutTests(unittest.TestCase):
             with self.subTest(key=key), patch.object(kernel, "read", side_effect=altered):
                 with self.assertRaisesRegex(ValueError, "AWDL control layout"):
                     peer.verify_controls(kernel)
+
+    @unittest.skipUnless(os.getenv("ORCHARD_NATIVE_BINARY"), "needs local 24G720 kernel")
+    def test_idle_peer_setup_bodies_and_dispatch(self):
+        kernel = layout.Image(layout.KERNEL, 12)
+        setup.verify(kernel)
+        spans = [(key, n) for key, n, _ in setup.METHODS]
+        for num, op, key, payload, _, _, _, n, _, outer in setup.ROUTES:
+            ext, internal, _ = setup.targets(num, "AWDL_"+key, "awdl_"+payload, op)
+            spans.append((internal, 85))
+            if outer:
+                spans.append((ext, n))
+        self.assertEqual(len(set(spans)), 39)
+        read = kernel.read
+        for key, n in spans:
+            def altered(where, size):
+                data = read(where, size)
+                if where == kernel.symbols[key] and size == n:
+                    return data[:-1] + bytes([data[-1] ^ 1])
+                return data
+            with self.subTest(key=key), patch.object(kernel, "read", side_effect=altered):
+                with self.assertRaises(ValueError):
+                    setup.verify(kernel)
 
     def test_pure_slots_require_the_concrete_method_and_parameter_types(self):
         pure = {"___cxa_pure_virtual"}

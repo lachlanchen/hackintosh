@@ -495,7 +495,7 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
 def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False,
           private_station=False, independent=False, policy=False, channel_map=False, home36=False,
           wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False, defer_home=False,
-          peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False):
+          peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -512,6 +512,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not standby or controller_peer, "Standby requires the isolated controller peer")
     require(not demand or standby, "On-demand address checks require the standby port")
     require(not idle_query or demand, "Idle status requires the on-demand port")
+    require(not setup or idle_query, "Discovery setup requires verified idle status")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -544,15 +545,21 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
            "-Wno-deprecated-anon-enum-enum-conversion", "-Wno-inconsistent-missing-override",
            *[flag for path in paths for flag in ("-isystem", path)],
            "-I", source / WIFI, "-I", source / "orchard", "-I", ROOT / "radio/peer"]
+    if setup:
+        import peer_setup
+        cpp.extend(peer_setup.records(source, tmp))
     ast = clang([*cpp, "-include", "NativeApple.hpp", "-include", tmp / "IO80211AWDLProtocol.h",
                  "-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter=IO80211AWDLProtocol",
                  "-x", "c++", "/dev/null"], cxx=True)
     kernel, peer = Image(KERNEL, 12), json.loads(ast)
     verify_peer(kernel, peer)
+    if setup:
+        peer_setup.verify(kernel)
+        print("Matched twelve inactive peer setup routes on 24G720.", flush=True)
     clang([*cpp, "-I", tmp, ROOT/"tests/peer_protocol.cpp"], cxx=True)
     clang([*cpp, "-I", tmp, ROOT/"tests/peer_create.cpp"], cxx=True)
     with (tmp/"PeerUnsupported.inc").open("x") as output:
-        output.write(peer_unsupported(peer))
+        output.write(peer_unsupported(peer, setup=setup))
     def peer_symbols(flags, obj):
         result = subprocess.check_output(["/usr/bin/xcrun", "nm", flags, obj], text=True, timeout=60)
         return set(result.splitlines())
@@ -564,6 +571,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         standby_flags.append("-DORCHARD_PEER_DEMAND")
     if idle_query:
         standby_flags.append("-DORCHARD_PEER_IDLE_QUERY")
+    if setup:
+        standby_flags.append("-DORCHARD_PEER_SETUP")
     for name, obj in (("PeerVirtual", peer_object), ("PeerPort", port_object)):
         clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
                "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",

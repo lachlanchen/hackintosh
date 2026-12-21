@@ -22,17 +22,29 @@ bool OrchardPeerOwner::currentStandby(IO80211Controller *source,const orchard_pe
 }
 
 #ifdef ORCHARD_PEER_IDLE_QUERY
-bool OrchardPeerOwner::idleStandby(IO80211Controller *source,IO80211SkywalkInterface *sender) {
+bool OrchardPeerOwner::idleStandby(IO80211Controller *source,IO80211SkywalkInterface *sender,uint32_t events) {
     auto *queue=source ? source->getWorkQueue() : nullptr;
     if (!queue || !queue->inGate() || !sender || !current_thread()) return false;
     auto &o=static_cast<MarvellW8897Controller *>(source)->peerOwner;
     Guard running(o.task.worker);
-    if (!running || o.task.last!=Advance::parked || !o.task.namedByFamily || o.task.writer)
-        return false;
+    if (!running || !o.task.namedByFamily || o.task.writer) return false;
     Guard guard(o.busy);
-    return guard && o.card==source && o.peer==sender && o.stage==Stage::parked &&
-        o.cache.phase==Cache::current && o.cache.standby && o.controllerCurrent() &&
-        o.cacheMatches(0,false,true) && o.checkStandby(0) && !o.stopping();
+    if (!guard || o.pending || o.card!=source || o.peer!=sender ||
+        o.cache.phase!=Cache::current || !o.controllerCurrent()) return false;
+    const bool idle=o.task.last==Advance::parked ?
+        o.stage==Stage::parked && o.cache.standby && o.cacheMatches(0,false,true) &&
+            o.checkStandby(0) && !o.stopping() :
+        o.task.last==Advance::renewing && o.canDispatch() && !o.cache.standby &&
+        o.task.token==o.generation && o.task.controller==o.card && o.task.context==o.host &&
+        o.initial.channel && o.cacheMatches(o.initial.channel) &&
+        o.checkedChannel(o.station)==o.initial.channel &&
+        MarvellW8897MlanHost::peerSyncIdle(o.host,o.initial) && o.valid();
+#ifdef ORCHARD_PEER_SETUP
+    if (idle && events) __atomic_fetch_or(&o.preferences,events,__ATOMIC_RELAXED);
+#else
+    (void)events;
+#endif
+    return idle;
 }
 #endif
 

@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Included by the native peer and the host gate fixture.
+private:
+    OrchardPeerSetup setup{};
+    bool editingSetup=false;
+    struct SetupGuard {
+        bool &held;
+        explicit SetupGuard(bool &flag): held(flag) { held=true; }
+        ~SetupGuard() { held=false; }
+    };
+
+    template<class T>
+    static bool enabling(const T &) { return false; }
+    static bool enabling(const apple80211_awdl_sync_enabled &r) { return r.enabled==1; }
+
+    template<class T, class Apply>
+    IOReturn setPreference(int command,const T *r,Apply apply,unsigned span=sizeof(T)) {
+        if (!r) return kIOReturnBadArgument;
+        if (!queue || !queue->inGate() || editingSetup) return kIOReturnNotReady;
+        SetupGuard edit(editingSetup);
+        if (!namedIdle(command)) return kIOReturnNotReady;
+        T copy{};
+        if (span>sizeof(T)) return kIOReturnBadArgument;
+        __builtin_memcpy(&copy,r,span);
+        auto next=setup;
+        const bool valid=copy.version<=APPLE80211_VERSION && apply(next,copy);
+        const bool wantsEnable=command==117 && valid && enabling(copy);
+        uint32_t events=valid ? uint32_t(next.fields) : uint32_t(OrchardPeerSetup::refused);
+        if (valid && next.configured()) events|=OrchardPeerSetup::complete;
+        if (valid && command==117)
+            events|=wantsEnable ? OrchardPeerSetup::requested : OrchardPeerSetup::disabled;
+        if (__builtin_memcmp(r,&copy,span) || !namedIdle(command,events) ||
+            __builtin_memcmp(r,&copy,span)) return kIOReturnNotReady;
+        if (!valid) return kIOReturnBadArgument;
+        if (wantsEnable) return kIOReturnNotReady;
+        clearTemplates();
+        setup=next;
+        return kIOReturnSuccess;
+    }
+    template<class T>
+    IOReturn setPreference(int command,const T *r) {
+        return setPreference(command,r,[](auto &next,const auto &copy){ return next.set(copy); });
+    }
+    template<class T>
+    IOReturn getPreference(int command,T *r) {
+        if (!r) return kIOReturnBadArgument;
+        if (!queue || !queue->inGate() || editingSetup) return kIOReturnNotReady;
+        SetupGuard edit(editingSetup);
+        if (!namedIdle(command)) return kIOReturnNotReady;
+        T reply{};
+        reply.version=APPLE80211_VERSION;
+        if (!setup.get(reply) || !namedIdle(command,OrchardPeerSetup::readBack)) return kIOReturnNotReady;
+        *r=reply;
+        return kIOReturnSuccess;
+    }
+    IOReturn setupState(const apple80211_awdl_sync_state *p) {
+        return setPreference(134,p,[this](auto &next,const auto &copy) {
+            return next.ownRoot(copy,portAddress(1));
+        });
+    }
+    IOReturn setupSlots(const apple80211_awdl_sync_channel_sequence *p) {
+        return setPreference(129,p,[](auto &next,const auto &copy) {
+            return next.setSlots(reinterpret_cast<const uint8_t *>(&copy));
+        },OrchardActiveSequenceBytes);
+    }
+    IOReturn setupActivation(const apple80211_awdl_sync_enabled *p) {
+        return setPreference(117,p,[](auto &next,const auto &copy) {
+            if (copy.enabled>1 || copy.unk1) return false;
+            if (copy.enabled) return true;
+            next.fields&=~OrchardPeerSetup::root;
+            return true;
+        });
+    }
+
+public:
+    IOReturn setAWDL_BSSID(apple80211_awdl_bssid *p) override { return setPreference(125,p); }
+    IOReturn setAWDL_ELECTION_ID(apple80211_awdl_election_id *p) override { return setPreference(122,p); }
+    IOReturn getAWDL_ELECTION_ID(apple80211_awdl_election_id *p) override { return getPreference(122,p); }
+    IOReturn setAWDL_ELECTION_METRIC(apple80211_awdl_election_metric *p) override { return setPreference(126,p); }
+    IOReturn getAWDL_ELECTION_METRIC(apple80211_awdl_election_metric *p) override { return getPreference(126,p); }
+    IOReturn setAWDL_ELECTION_RSSI_THRESHOLDS(apple80211_awdl_election_rssi_thresholds *p) override {
+        return setPreference(135,p);
+    }
+    IOReturn getAWDL_ELECTION_RSSI_THRESHOLDS(apple80211_awdl_election_rssi_thresholds *p) override {
+        return getPreference(135,p);
+    }
+    IOReturn setAWDL_MIN_RATE(apple80211_awdl_min_rate *p) override { return setPreference(213,p); }
+    IOReturn getAWDL_MIN_RATE(apple80211_awdl_min_rate *p) override { return getPreference(213,p); }
+    IOReturn setAWDL_AF_TX_MODE(apple80211_awdl_af_tx_mode *p) override { return setPreference(208,p); }
+    IOReturn getAWDL_AF_TX_MODE(apple80211_awdl_af_tx_mode *p) override { return getPreference(208,p); }
+    IOReturn getAWDL_AF_SECONDARY_PAYLOAD_CAPABILITIES(apple80211_awdl_cap *p) override {
+        return getPreference(341,p);
+    }

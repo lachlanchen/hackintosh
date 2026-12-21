@@ -717,6 +717,24 @@ def peer_discovery(node):
     return f"On-channel discovery: {status}; {worker}; {close}.{notes} No timing or transfer proof."
 
 
+def setup_progress(before, current):
+    """Local preferences are historical. Idle setup can precede association."""
+    key = "OrchardPeerSetupHistory"
+    if key not in before and key not in current:
+        return None
+    seen = creation_history(before)
+    bits = _repeatable_uint(before, current, key, 1, 0x7fff)
+    required = ((0x3fe, 1), (4, 3), (128, 11), (512, 9), (1024, 255))
+    if (seen is None or seen & 3 != 3 or seen != creation_history(current) or bits is None or
+            any(bits & mask and bits & prior != prior for mask, prior in required)):
+        return "No stable local peer settings history."
+    stages = ("cluster", "election ID", "metric", "preferred channel", "signal thresholds",
+              "rate", "presence", "local root", "timing", "channel proposal", "local defaults complete",
+              "enable requested, waiting for timing", "disable accepted", "unsupported value", "readback")
+    summary = ", ".join(name for i, name in enumerate(stages) if bits & (1 << i))
+    return f"Idle peer setup history: {summary}. No synchronization or transfer proof."
+
+
 def explain_creation(before, current):
     history = creation_history(before)
     if history is None or history != creation_history(current):
@@ -726,6 +744,9 @@ def explain_creation(before, current):
         print("No peer capability offer recorded. Bluetooth discovery can still work without a peer link.")
         return False
     print(peer_progress(current))
+    settings = setup_progress(before, current)
+    if settings:
+        print(settings)
     if history == 1:
         print("Capability offered, but no Apple creation request recorded.")
     elif not history & 256:

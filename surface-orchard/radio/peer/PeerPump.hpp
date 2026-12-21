@@ -64,6 +64,9 @@ private:
     bool sooner=false;
 #endif
     uint32_t reported=UINT32_MAX;
+#ifdef ORCHARD_PEER_SETUP
+    uint32_t reportedSetup=0;
+#endif
 #ifdef ORCHARD_PEER_POLICY
     uint64_t policyStamp=0;
 #endif

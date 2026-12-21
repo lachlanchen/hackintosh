@@ -412,6 +412,26 @@ class StationCheck(unittest.TestCase):
             self.assertIn("changed", out.getvalue())
             self.assertNotIn("timed Apple candidate", out.getvalue())
 
+    def test_setup_state_is_local_cumulative_and_never_a_link(self):
+        def record(bits, seen=3):
+            return dict(OrchardPeerCreateHistory=seen, OrchardPeerSetupHistory=bits)
+
+        self.assertIsNone(check.setup_progress({}, {}))
+        for bits in (False, 1.0, 0, -1, None, "private", 2, 5, 129, 513, 1025, 32768):
+            report = check.setup_progress(record(bits), record(bits))
+            self.assertIn("No stable", report)
+            self.assertNotIn("private", report)
+        active = record(0x7fff)
+        for other in (record(1), record(0x7fff, 1), record(0x7fff, 259), {}):
+            self.assertIn("No stable", check.setup_progress(active, other))
+        for seen in (3, 259):
+            sample = record(0x7fff, seen)
+            with patch("sys.stdout", new=io.StringIO()) as out:
+                self.assertEqual(check.explain_creation(sample, sample), seen == 259)
+            self.assertIn("local defaults complete", out.getvalue())
+            self.assertIn("enable requested, waiting for timing", out.getvalue())
+            self.assertIn("No synchronization or transfer proof", out.getvalue())
+
     def test_firmware_flag_is_not_a_policy_or_link(self):
         def record(bit=2, **extra):
             return dict(OrchardPeerFirmwareBit15=bit, **extra)

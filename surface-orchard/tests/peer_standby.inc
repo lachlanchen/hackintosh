@@ -133,6 +133,9 @@ static void standbyTurns() {
 
 // Exercise the normalized station callback on both Wi-Fi gate paths,
 // before the station exposes a link or issues its first address probe.
+#ifdef ORCHARD_PEER_SETUP
+#include "peer_setup.inc"
+#endif
 static void standbyClaims() {
     enum { ok, foreign, stale, lost, wrongOwner, blocked, alreadyThere,
            late, withdrawn, aborted, revoked, expired, unpaired, conflict, count };
@@ -228,6 +231,13 @@ static void standbyClaims() {
         assert((idle()==kIOReturnSuccess)==granted);
         if (granted) {
             assert(c.reference.current==peer && !strcmp(s.request.bsd_name,"awdl8"));
+#ifdef ORCHARD_PEER_SETUP
+            if (mode==ok || mode==alreadyThere) {
+                inactiveSetup(*peer,6,0);
+                assert(!c.setupCalls && s.owner.setupHistory()==0x7fff);
+                assert(!h.queued && !h.cancelled && !h.accepted && !port->accepted);
+            }
+#endif
             assert(idle()==kIOReturnSuccess && !port->accepted && !h.accepted);
             assert(!(s.owner.creationHistory()&256));
 #ifdef ORCHARD_PEER_IDLE_QUERY
@@ -266,6 +276,9 @@ static void standbyClaims() {
             assert(c.reportCalls==2 && (c.reported&3)==3 && !(c.reported&256));
             fire();
             assert(c.reportCalls==2 && !port->accepted && !h.accepted);
+#ifdef ORCHARD_PEER_SETUP
+            if (mode==ok || mode==alreadyThere) assert(c.setupCalls==1 && c.setupReport==0x7fff);
+#endif
 #endif
             now+=88000000000ULL;
             if (mode==ok && home!=6) {
@@ -299,6 +312,30 @@ static void standbyClaims() {
             assert(s.owner.peerChannel(&s.station)==home);
             assert(s.station.setVIRTUAL_IF_CREATE(&s.request)==kIOReturnSuccess);
             assert(c.reference.sets==unsigned(mode==ok) && h.accepted==1 && (s.owner.creationHistory()&256));
+#ifdef ORCHARD_PEER_IDLE_QUERY
+            // The name survives association and the short registration
+            // interval. It still does not imply a timing agreement.
+            now+=1000000000ULL;
+            query(true);
+#ifdef ORCHARD_PEER_SETUP
+            assert(peer->configured());
+            inactiveSetup(*peer,home,1);
+            assert(h.accepted==1 && !h.queued && !h.cancelled);
+#endif
+            h.timingBusy=true;
+            query(false);
+            h.timingBusy=false;
+            h.paired=false;
+            query(false);
+            h.paired=true;
+            c.reference.current=nullptr;
+            query(false);
+            c.reference.current=peer;
+            c.cache.bits[18]^=1;
+            query(false);
+            c.cache.bits[18]^=1;
+            query(true);
+#endif
             c.work.gate=false;
             ++accepted;
         } else {
@@ -308,7 +345,7 @@ static void standbyClaims() {
         if (mode==conflict) c.cache.bits[18]=0;
 #ifdef ORCHARD_PEER_IDLE_QUERY
         c.work.gate=true;
-        query(false);
+        query(mode==ok || mode==alreadyThere);
         c.work.gate=false;
 #endif
         bool defer=false;
@@ -334,6 +371,9 @@ static void standbyClaims() {
         assert(!pumpLocks && !scheduled);
     }
     assert(!objects && accepted==8 && refused==48 && malformed==3584);
+#ifdef ORCHARD_PEER_SETUP
+    puts("Inactive setup: 16 local sequences, 3200 invalid schedule bytes, 1536 cluster changes and 768 foreign roots refused.");
+#endif
     printf("Standby CREATE: %u promoted, %u interrupted, %u changed requests refused.\n",
            accepted,refused,malformed);
 }

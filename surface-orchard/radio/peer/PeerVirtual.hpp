@@ -10,6 +10,9 @@
 #include "PeerBSD.hpp"
 #include "PeerGroups.h"
 #include "PeerTemplate.hpp"
+#ifdef ORCHARD_PEER_SETUP
+#include "PeerSetup.hpp"
+#endif
 #ifdef ORCHARD_PEER_STANDBY
 #include "PeerStandby.h"
 #endif
@@ -36,7 +39,7 @@ struct OrchardPeerCallbacks {
 #ifdef ORCHARD_PEER_STANDBY
     bool (*standby)(IO80211Controller *,const orchard_peer_standby &,orchard_peer_standby *)=nullptr;
 #ifdef ORCHARD_PEER_IDLE_QUERY
-    bool (*idle)(IO80211Controller *,IO80211SkywalkInterface *)=nullptr;
+    bool (*idle)(IO80211Controller *,IO80211SkywalkInterface *,uint32_t)=nullptr;
 #endif
 #endif
 };
@@ -75,9 +78,9 @@ class OrchardPeerInterface final : public OrchardPeerBase {
     }
     OrchardPeerCallbacks ops{};
 #ifdef ORCHARD_PEER_IDLE_QUERY
-    bool namedDown() {
-        return queue && queue->inGate() && card && !closed && !binding.adapter && standby.adapter &&
-            !isCommandProhibited(APPLE80211_IOC_AWDL_SYNC_ENABLED) && ops.idle && ops.idle(card,this);
+    bool namedIdle(int command=APPLE80211_IOC_AWDL_SYNC_ENABLED,uint32_t events=0) {
+        return queue && queue->inGate() && card && !closed &&
+            !isCommandProhibited(command) && ops.idle && ops.idle(card,this,events);
     }
 #endif
     OrchardPeerTemplate syncTemplate;
@@ -121,5 +124,8 @@ public:
         return syncTemplate.consume(p,[this]{ return templateAllowed(); }) ?
             kIOReturnSuccess : kIOReturnNotReady;
     }
+#ifdef ORCHARD_PEER_SETUP
+#include "PeerSetupMethods.inc"
+#endif
 #include "PeerUnsupported.inc"
 };

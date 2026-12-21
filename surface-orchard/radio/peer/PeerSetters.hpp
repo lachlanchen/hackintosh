@@ -26,21 +26,45 @@ class OrchardPeerSetters : public Family {
 public:
     using Family::Family;
     IOReturn setAWDL_SYNC_ENABLED(apple80211_awdl_sync_enabled *p) override {
+#ifdef ORCHARD_PEER_SETUP
+        auto &owner=*static_cast<Owner *>(this);
+        if (owner.namedIdle(117)) return owner.setupActivation(p);
+#endif
         return accept(OrchardSyncEnable, p);
     }
     IOReturn setAWDL_SYNC_PARAMS(apple80211_awdl_sync_params *p) override {
+#ifdef ORCHARD_PEER_SETUP
+        auto &owner=*static_cast<Owner *>(this);
+        if (owner.namedIdle(116)) return owner.setPreference(116,p);
+#endif
         return accept(OrchardSyncParams, p);
     }
     IOReturn setAWDL_SYNC_STATE(apple80211_awdl_sync_state *p) override {
+#ifdef ORCHARD_PEER_SETUP
+        auto &owner=*static_cast<Owner *>(this);
+        if (owner.namedIdle(134)) return owner.setupState(p);
+#endif
         return accept(OrchardSyncState, p);
     }
     IOReturn setAWDL_PRESENCE_MODE(apple80211_awdl_presence_mode *p) override {
+#ifdef ORCHARD_PEER_SETUP
+        auto &owner=*static_cast<Owner *>(this);
+        if (owner.namedIdle(136)) return owner.setPreference(136,p);
+#endif
         return accept(OrchardSyncPresence, p);
     }
     IOReturn setAWDL_MASTER_CHANNEL(apple80211_awdl_master_channel *p) override {
+#ifdef ORCHARD_PEER_SETUP
+        auto &owner=*static_cast<Owner *>(this);
+        if (owner.namedIdle(132)) return owner.setPreference(132,p);
+#endif
         return accept(OrchardSyncChannel, p);
     }
     IOReturn setAWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE(apple80211_awdl_sync_channel_sequence *p) override {
+#ifdef ORCHARD_PEER_SETUP
+        auto &owner=*static_cast<Owner *>(this);
+        if (owner.namedIdle(129)) return owner.setupSlots(p);
+#endif
         return accept(OrchardSyncSequence, p);
     }
 };

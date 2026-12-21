@@ -3056,10 +3056,12 @@ Add `--on-demand --idle-query` to the `--standby` build:
   request, retiring the station or changing addresses cannot renew that
   budget. Neither a renewal nor the no-offer path gets a new wait.
 - [GET 117](../radio/peer/PeerIdle.hpp) may report synchronization
-  **disabled** on the validated named DOWN port. The pinned 24G720
+  **disabled** on the validated named idle port. After association this
+  also requires the original station pair, exact capability image, owner,
+  controller reference, token and empty timing mailboxes. The pinned 24G720
   reader takes the enabled word at byte 8 of a 12-byte record. A failed
-  check leaves the caller's output untouched. This does not allow a SET
-  or activate any radio or data path.
+  check leaves the caller's output untouched. The query alone does not
+  permit a SET or activate any radio or data path.
 
 The [standby test](../tests/peer_standby.inc) failed first on the late
 request and separately on the unsupported channel. The radio fixture
@@ -3068,6 +3070,51 @@ typed request in the host harness. It also rejects 13 stale transitions before
 the first GET. The parked history exposes a checked offer (bit 0) and
 entry (bit 1) separately from qualified creation (bit 8). None of
 these bits proves peer synchronization, discovery or a file transfer.
+
+#### Configuring the named peer
+
+**2026-12-21. Experimental, 24G720 only.** Append `--peer-setup` to
+`--on-demand --idle-query`. This is not part of normal startup. On this
+build the system peer manager can configure an idle interface directly,
+including zero-initialized requests. Requiring a pending over-the-air
+timing agreement for these local preferences blocked setup. A name alone
+must not grant radio access either.
+
+- [Check the dispatch paths](../tools/peer_setup.py), not just the SDK
+  types. Twelve additional routes and the reviewed manager and driver
+  bodies are pinned. The build-only Clang overlay corrects six records
+  in a scratch directory. In particular, the native timing request
+  reads a sixth word; the old declaration ended at 20 bytes. Changed
+  headers, methods, lengths, table slots and missing declarations stop
+  the build. Nothing modifies the SDK or system frameworks.
+- [Local setup](../radio/peer/PeerSetup.hpp) round-trips the reviewed
+  cluster, election, channel, rate, window and presence preferences under
+  the Wi-Fi gate. A local root must match this port. The preferred channel
+  is not a tuning command. Only the active 204 bytes of the 400-byte
+  channel proposal are imported. Reuse the [live schedule checks](../radio/peer/PeerLocalChannels.h)
+  for those entries, and zero the rest on readback. A new cluster discards
+  old fields. A replacement channel invalidates the old proposal.
+- [Activation](../radio/peer/PeerSetupMethods.inc) is separate. A valid
+  unsynchronized enable request returns not-ready, not bad argument or
+  success. A disable on an idle peer is idempotent. No peer key, neighbor,
+  reply, template, clock, packet, or radio permission comes from preferences.
+  The non-idle transaction path still requires the original proofs.
+- Run `./orchard airdrop` on a matching boot. The optional
+  `OrchardPeerSetupHistory` is a cumulative bitset published outside
+  both gates. Bits 0..7 record local fields, 8..9 timing and channel
+  proposals, 10 all eight defaults present together, 11 an enable
+  request awaiting timing, 12 disable, 13 unsupported input and 14 a
+  readback. The checker requires two equal samples with a matching
+  offer and request. Absence is unknown. These are not live state or
+  evidence that an iPad saw, accepted or received anything.
+
+The [host test](../tests/peer_setup.inc) repeats local setup both before
+and after association on four primary channels with the original or
+already-held controller reference. It checks intact requests, reply
+boundaries and 16 valid sequences, rejects 3,200 changed schedule bytes,
+1,536 cluster mutations and 768 foreign roots, and confirms no station
+worker change or cancellation. Hardware discovery and a completed
+Apple transfer are separate tests.
 
 #### Distinguishing rejected discovery frames
 

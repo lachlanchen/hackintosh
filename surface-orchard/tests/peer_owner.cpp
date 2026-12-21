@@ -37,6 +37,7 @@ struct Context {
     orchard_peer_standby start{};
 #ifdef ORCHARD_PEER_DEMAND
     bool offered=false,joined=false,requested=false;
+    bool timingBusy=false;
 #endif
 #endif
     unsigned reviews=0,disconnectAt=0;
@@ -59,6 +60,11 @@ struct Context {
 #ifdef ORCHARD_PEER_TURNS
 void acceptedPeer(Context *host,const orchard_peer_registration &initial) {
     assert(host && !host->accepted++ && orchard_registration_same(&host->first,&initial));
+}
+#endif
+#ifdef ORCHARD_PEER_IDLE_QUERY
+bool peerSyncIdle(Context *host,const orchard_peer_registration &initial) {
+    return host->paired && orchard_registration_same(&host->first,&initial) && !host->timingBusy;
 }
 #endif
 bool inputPeerCurrent(Context *host,const orchard_peer_registration &initial) {
