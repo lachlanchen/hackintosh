@@ -147,10 +147,12 @@ def prepare_still(first, *, viewer=False, local=False):
     attend()
     helpers()
     require(camera_wiring(), "Surface camera wiring not confirmed")
-    team = camera.verify_stream_release(("11",))
+    build = camera.release_build(camera.EXT)
+    require(build in camera.PASSIVE_RELEASES, "Unsupported camera release")
+    team = camera.verify_stream_release((build,))
     if viewer:
         from surface_orchard import formats
-        require(camera.VIEWER.resolve(strict=True) == camera.VIEWER and formats("11", "sealed") == 0,
+        require(camera.VIEWER.resolve(strict=True) == camera.VIEWER and formats(build, "sealed") == 0,
                 "Expected signed viewer and all three camera formats. No indicator request.")
     require(subprocess.run(["/usr/bin/sudo", "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
             "Use sudo -v in the local terminal before this test")
@@ -161,7 +163,7 @@ def prepare_still(first, *, viewer=False, local=False):
             require(subprocess.run([*prefix, guard, "--check-console"], timeout=5).returncode == 0,
                     "Need an unlocked local console. No light requested.")
     if viewer:
-        # Selecting an input in release 11 does not request a frame. Do this
+        # Selecting an input does not request a frame. Do this
         # before either the indicator deadline or the exposure deadline starts.
         if not local:
             print("In Orchard Camera select Surface Infrared Camera. Leave it stopped, then return here.",
@@ -193,7 +195,7 @@ def prepare_still(first, *, viewer=False, local=False):
             # Authentication and the local prompts can take time. Recheck
             # the install before the final camera and 30-second lease check.
             require(camera.VIEWER.resolve(strict=True) == camera.VIEWER and
-                    camera.verify_stream_release(("11",)) == team, "Viewer changed. Do not retry.")
+                    camera.verify_stream_release((build,)) == team, "Viewer changed. Do not retry.")
             attend()
         require(snapshot() == (session, identity, after), "Unconfirmed IR transition. Do not retry.")
     if viewer:

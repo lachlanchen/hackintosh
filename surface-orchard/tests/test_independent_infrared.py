@@ -13,6 +13,9 @@ from test_independent_devices import endpoint
 
 class Passive(unittest.TestCase):
     def setUp(self):
+        release = patch.object(ir.camera, "release_build", return_value="11")
+        self.build = release.start()
+        self.addCleanup(release.stop)
         self.cam = dict(IOObjectClass="OrchardFrontVideo", CFBundleIdentifier=state.CAMERA,
                         IORegistryEntryID=83, IOPCIUseDeviceMapper=True, FrontNativeField=True,
                         FrontPackedField=True, FrontField="full", FrontSceneABI=1, RearSceneABI=1,
@@ -211,6 +214,7 @@ class Passive(unittest.TestCase):
             check.assert_called_once_with(first, viewer=True, local=True)
 
     def test_guided_still_requires_a_published_device_and_fresh_viewer(self):
+        self.build.return_value = "12"
         first = ("stable", 83, state.IDLE)
         rows = [(first[0], first[1], row) for _, a, b in ir.STEPS for row in (a, b)]
         for fault in ("no format", "stale", "unattended", "app replaced", "cancel", "busy", None):
@@ -240,7 +244,7 @@ class Passive(unittest.TestCase):
                         ir.prepare_still(first, viewer=True)
                 else:
                     self.assertEqual(ir.prepare_still(first, viewer=True), 0)
-                fmt.assert_called_once_with("11", "sealed")
+                fmt.assert_called_once_with("12", "sealed")
                 commands = [call.args[0] for call in actions.call_args_list]
                 if fault == "no format":
                     self.assertEqual(commands, [])

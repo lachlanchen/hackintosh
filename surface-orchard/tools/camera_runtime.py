@@ -17,7 +17,8 @@ PREVIEW_CAMERA_UUID = "7D4EDBDD-3434-3886-9313-F5796E8C1FEC"
 PREVIEW_MARKER = "orchard,passive-preview"
 EXT = VIEWER/"Contents/Library/SystemExtensions"/(IDENTIFIER+".systemextension")
 PACKED = "packed video and rear bars trial"
-DUAL_RELEASES = ("5", "6", "7", "8", "9", "10", "11")
+PASSIVE_RELEASES = ("11", "12")
+DUAL_RELEASES = ("5", "6", "7", "8", "9", "10", *PASSIVE_RELEASES)
 STREAM_RELEASES = ("4", *DUAL_RELEASES)
 
 

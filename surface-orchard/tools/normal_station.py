@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-from camera_runtime import verify_stream_release
+from camera_runtime import PASSIVE_RELEASES, verify_stream_release
 from check_native_startup import first_join, startup
 from check_station import connection
 from front_frame_on_mount import volumes
@@ -219,7 +219,7 @@ def run(mode, esp, binary, *, confirmed=False):
     if kit.resolve(strict=True) != kit:
         raise ValueError("Invalid recovery directory")
     before = snapshot() if mode != "verify" else None
-    verify_stream_release(("11",))
+    verify_stream_release(PASSIVE_RELEASES)
     review_media("check")
     review(with_station=True)
     old, new, front, aliases = projection()

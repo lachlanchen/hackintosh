@@ -78,7 +78,7 @@ See the [build instructions](#reproduce) and [hardware acceptance record](docs/A
 for driver development.
 
 For a Surface with the qualified Orchard camera driver already active,
-place the verified `OrchardCamera-11.zip` in Downloads, then run:
+place the verified `OrchardCamera-12.zip` in Downloads, then run:
 
 ```sh
 ./orchard install-camera
@@ -432,14 +432,16 @@ passed. The lab captured and validated a 640 x 480 sensor-generated
 IR pattern. Build 11 adds a separate, [locally authorized still](docs/CAMERA.md#one-passive-ir-still)
 for a matching test driver only. No IR scene has been verified yet.
 
-**Processing for video calls:** [Orchard Camera 11](docs/CAMERA.md#camera-processing)
+**Processing for video calls:** [Orchard Camera 12](docs/CAMERA.md#video-call-recovery)
 starts both cameras in Enhanced, with adaptive white balance, rear colour
 noise reduction and rear edge-brightness correction. **Mirror** defaults to off on the front
 and on for the rear. Use Original / Enhanced or uncheck Mirror for readable
 documents. The extension processes RAW10 before sending video to any client.
 In Zoom or Tencent Meeting choose
 **Surface Front Camera** or **Surface Rear Camera**; the viewer can stay
-closed. Run `python3 tools/surface_orchard.py --check-cameras` to read
+closed. Build 12 tolerates brief capture lock contention and clients retaining
+several frames. It has not yet been verified in a live WeChat call.
+Run `./orchard cameras` to read
 the modes and video formats without starting a capture. This app update
 doesn't add rear-camera hardware support to an older front-only boot.
 
@@ -541,7 +543,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | [Touchpad while typing](docs/DAILY-USE.md#type-cover-typing-guard) | Combined USB boot reports the 400 ms guard enabled. The automatic `work.cfg` also includes the plugin. | Physical typing, click, drag and wake tests; internal daily driver unchanged |
 | AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed. LocalSend is offered in Share for files and text | Native peer transfer, end-to-end LAN sharing and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
-| [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Notarized build 11 installed and activated, both formats verified | Build 11 live calls, front full-window rate, daily boot qualification and IR scene |
+| [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Notarized build 12 installed and activated, both formats verified | Build 12 live calls, front full-window rate, daily boot qualification and IR scene |
 | NVIDIA/CUDA | [GP106 identified](docs/NVIDIA-RESEARCH.md#cached-pci-queries) at PCIe Gen 3 x4. [Dock](docs/FUSION.md#dock-hardware-results) released 12 host pages and read the ROM twice. The [new firmware reader](docs/NVIDIA-RESEARCH.md#reviewed-expansion-banks) is offline only. Normal boot keeps the GTX off. | Verified board firmware, physical VRAM measurement, GPU command completion and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from boot_imports import nm, resolve
-from camera_runtime import verify_stream_release
+from camera_runtime import PASSIVE_RELEASES, verify_stream_release
 from front_frame_on_mount import volumes
 from fusion_state import CAMERA_KEYS, RADIO_KEYS, marks, require
 from gp106_imports import verify as verify_gpu
@@ -260,7 +260,7 @@ def run(mode, builds, paths=None):
             subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"]).strip()==b"24G720",
             "Require the private checkout on 24G720")
     files, data = manifest()
-    verify_stream_release(("11",))
+    verify_stream_release(PASSIVE_RELEASES)
     observer = Path.home()/"Library/LaunchAgents"/(LABEL+".plist")
     require(plain(observer) and plistlib.loads(observer.read_bytes())["ProgramArguments"][1:]==
             [str(ROOT/"tools/orchard_postboot.py"),"--on-login"] and

@@ -89,6 +89,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     private var witness: FirstVideoFrame? // Access only on the session queue.
     let extensionID = "art.lazying.orchard-camera-viewer.front"
     var activation: OSSystemExtensionRequest?
+    let activationOnly = CommandLine.arguments.dropFirst().elementsEqual(["--activate-extension"])
 
     @objc func enableSurfaceCameras() {
         guard activation == nil else { return }
@@ -97,6 +98,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         OSSystemExtensionManager.shared.submitRequest(req)
     }
     func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
+        if activationOnly { print("Camera extension requires approval in System Settings."); exit(77) }
         message.stringValue = "Camera extension awaiting approval in System Settings"
     }
     func request(_ request: OSSystemExtensionRequest, actionForReplacingExtension old: OSSystemExtensionProperties,
@@ -104,15 +106,27 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         new.bundleVersion.compare(old.bundleVersion, options: .numeric) == .orderedDescending ? .replace : .cancel
     }
     func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+        if activationOnly {
+            if result == .completed { print("Camera extension request completed."); exit(0) }
+            print("Camera extension request pending restart."); exit(77)
+        }
         activation = nil; refreshDevices()
         if result == .willCompleteAfterReboot { message.stringValue = "Camera extension pending restart" }
     }
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+        if activationOnly { print("Camera extension activation failed: \((error as NSError).code)"); exit(1) }
         activation = nil
         let alert = NSAlert(error: error); alert.beginSheetModal(for: window)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if activationOnly {
+            guard Bundle.main.bundlePath == "/Applications/Orchard Camera.app", getuid() != 0 else {
+                print("Run the installed camera viewer as the signed-in user."); exit(77)
+            }
+            enableSurfaceCameras()
+            return
+        }
         let menu = NSMenu(), item = NSMenuItem(), appMenu = NSMenu()
         let embedded = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/SystemExtensions")
             .appendingPathComponent(extensionID + ".systemextension")
@@ -459,5 +473,5 @@ if CommandLine.arguments.contains("--quality-status") {
     if testBarStrip() != nil { print("Front camera: measured test-pattern colours available") }
 } else {
     let app = NSApplication.shared, viewer = Viewer()
-    app.setActivationPolicy(.regular); app.delegate = viewer; app.run()
+    app.setActivationPolicy(viewer.activationOnly ? .accessory : .regular); app.delegate = viewer; app.run()
 }

@@ -6,7 +6,7 @@ import plistlib
 import subprocess
 
 from apple_preference import boolean
-from camera_runtime import verify_stream_release
+from camera_runtime import PASSIVE_RELEASES, verify_stream_release
 from check_native_startup import startup_profile
 from check_restart import BOOT_FILES
 from check_startup import (COMBO_SCRIPT, EARLY_PENDING, EARLY_USB_PENDING, LEGACY_RADIO, NORMAL_SCRIPT, RADIO,
@@ -245,7 +245,7 @@ def check(esp=None, *, usb=None, run=False, visit=False):
         "Normal radio dispatch, helper files and job": dispatch,
         "Native Wi-Fi menu for next login": lambda: menu(visit=visit),
         "Camera startup files and job": camera_job,
-        "Camera viewer and active extension 11": lambda: bool(verify_stream_release(("11",))),
+        "Matching camera viewer and active extension": lambda: bool(verify_stream_release(PASSIVE_RELEASES)),
         "Surface touch agent": touch,
     }
     if esp is not None:

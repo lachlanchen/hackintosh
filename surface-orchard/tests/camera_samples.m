@@ -51,8 +51,8 @@ int main(void) {
             assert(![source copySample:raw length:count.unsignedLongValue atTime:pts]);
         assert(![source copySample:raw length:OCFrontBytes atTime:kCMTimeInvalid]);
         assert(![source copySample:raw length:OCFrontBytes atTime:CMTimeMake(-1,1)]);
-        CMSampleBufferRef samples[3];
-        for (unsigned i=0; i<3; ++i) {
+        CMSampleBufferRef samples[OCColorSurfaceLimit];
+        for (unsigned i=0; i<OCColorSurfaceLimit; ++i) {
             samples[i]=[source copySample:raw length:OCFrontBytes atTime:pts];
             assert(samples[i] && CMSampleBufferDataIsReady(samples[i]));
         }
@@ -77,7 +77,7 @@ int main(void) {
             }
         }
         assert(CVPixelBufferUnlockBaseAddress(img,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
-        for (unsigned i=0; i<3; ++i) CFRelease(samples[i]);
+        for (unsigned i=0; i<OCColorSurfaceLimit; ++i) CFRelease(samples[i]);
         // Vary rows so that an unintended vertical flip cannot pass.
         memset(raw,0x65,OCFrontStride*36);
         checkMirror(source,raw,pts,NO);

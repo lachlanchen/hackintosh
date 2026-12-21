@@ -15,11 +15,12 @@ import camera_archive as release
 from camera_runtime import camera_report as report, camera_state
 import update_camera_app as update
 
-SHA256 = "e1bda46c978afd3636e81681926fa2451ffdcd88b77dd704a5c66dce3aca3265"
+SHA256 = "ddb4be66774f15e9dd9f684a023c4cde6ac2097eb54f20b1d88045f8faf8c6a1"
 ARCHIVED = {
     "8d2fa7552009d1a5e209dda940a149b5588a839ea2320438571afca18f6fc3ea": "8",
     "16df0cc4b2b0355c8dc18ab0ecd40571935fad11a9e5a8c29bcb25a7fc4e70f4": "9",
     "486d3f7ea572ff27a48bfd25f07a2bb02a88c5450408ad08fbfa829a91c82033": "10",
+    "e1bda46c978afd3636e81681926fa2451ffdcd88b77dd704a5c66dce3aca3265": "11",
 }
 QUARANTINE = "com.apple.quarantine"
 

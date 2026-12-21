@@ -283,7 +283,7 @@ def platform():
     require(receipt.cover.checked_workspace()==GO.profile.parent==HELPERS.parent and
             subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"]).strip()==b"24G720",
             "Require the original workspace on the recorded Surface")
-    base.verify_stream_release(("11",))
+    base.verify_stream_release(base.PASSIVE_RELEASES)
     base.check_helpers()
     receipt.clock_helper()
     observer=Path.home()/"Library/LaunchAgents"/(base.LABEL+".plist")

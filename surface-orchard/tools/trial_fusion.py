@@ -10,7 +10,7 @@ import sys
 import time
 from uuid import UUID
 
-from camera_runtime import registry, run, verify_stream_release
+from camera_runtime import PASSIVE_RELEASES, registry, run, verify_stream_release
 from check_gpu import READER, board_note, camera_clients_present, login_snapshot, recorded_dmar
 from check_restart import route_present
 from cuda_pascal import surface_endpoint, surface_ports
@@ -369,7 +369,7 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None, handoff
         require(action in ("power-on", "resume-color") and row.get("proof") is True and
                 profile_name(login) in ("proof.cfg", "step.cfg", "bridge.cfg", "dock.cfg", "one.cfg") and eligible(row, steps),
                 "Handoff requires a published One, Dock, Bridge, Step or Proof station and sealed cameras. No request")
-    verify_stream_release(("11",))
+    verify_stream_release(PASSIVE_RELEASES)
     require(camera_wiring(), "Camera sensor buses not confirmed")
     if action:
         allowed = action in manual_actions(row, steps)

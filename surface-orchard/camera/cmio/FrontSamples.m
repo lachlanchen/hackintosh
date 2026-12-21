@@ -36,7 +36,7 @@
                           (id)kCVPixelBufferHeightKey:@(_height),
                           (id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
                           (id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
-    _limits=@{(id)kCVPixelBufferPoolAllocationThresholdKey:@3};
+    _limits=@{(id)kCVPixelBufferPoolAllocationThresholdKey:@(infrared ? 3 : OCColorSurfaceLimit)};
     if (CVPixelBufferPoolCreate(NULL,NULL,(__bridge CFDictionaryRef)attrs,&_pool)!=kCVReturnSuccess)
         return nil;
     if (CMVideoFormatDescriptionCreate(NULL,kCVPixelFormatType_32BGRA,_width,_height,

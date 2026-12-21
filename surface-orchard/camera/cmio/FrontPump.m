@@ -1,4 +1,5 @@
 #import "FrontPump.h"
+#include <os/log.h>
 #include <time.h>
 #include <string.h>
 
@@ -13,7 +14,7 @@
     dispatch_queue_t _capture;
     dispatch_group_t _flight;
     IOReturn _readStatus;
-    unsigned _position;
+    unsigned _position, _busyTicks, _missingSamples;
     BOOL _reading;
     uint64_t _lastSeq, _lastNS;
     NSUInteger _users;
@@ -73,6 +74,7 @@
         IOReturn rc=[_input open];
         if (rc) return rc;
         _opened=YES; _lastSeq=0; _lastNS=clock_gettime_nsec_np(CLOCK_UPTIME_RAW); _dropped=NO;
+        _busyTicks=_missingSamples=0;
         if (_flight) { _position=OCFrontCount; [self prefetch]; }
     }
     ++_users; return kIOReturnSuccess;
@@ -126,11 +128,24 @@
     } else if (_rear) rc=[(id<OCRearFrameInput>)_input readRearPacket:_rear length:&n];
     else rc=[(id<OCFrameInput>)_input readPacket:_packet length:&n];
     uint64_t now=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    // readLive returns Busy only before taking its lock, before exposure.
+    // Skip at most two timer slots on the existing client; never reopen it,
+    // replay pixels, or extend the driver's 300 ms idle watchdog.
+    if (rc==kIOReturnBusy && (_rear || _videoRate==OCFrontLiveRate) &&
+        _busyTicks<2 && now>=_lastNS && now-_lastNS<150*NSEC_PER_MSEC) {
+        if (_rear) memset_s(_rear,sizeof(*_rear),0,sizeof(*_rear));
+        else memset_s(_packet,sizeof(*_packet),0,sizeof(*_packet));
+        ++_busyTicks;
+        _dropped=YES;
+        return kIOReturnSuccess;
+    }
     if (rc || !(_rear ? oc_rear_valid(_rear,n,now,_lastSeq,_lastNS) :
                          oc_front_valid(_packet,n,now,_lastSeq,_lastNS))) {
+        os_log_error(OS_LOG_DEFAULT,"Orchard color stream ended: read=%{public}x", (unsigned)rc);
         [self endInput]; // Never retry an uncertain sensor shutdown or deliver stale bytes.
         return rc ? rc : kIOReturnBadMessageID;
     }
+    _busyTicks=0;
     OCFrontHeader h=_rear ? _rear->header : _packet->header;
     if (_flight && _position==2) [self prefetch];
     BOOL gap=_lastSeq && h.sequence!=_lastSeq+1;
@@ -140,7 +155,13 @@
     if (_rear) memset_s(_rear,sizeof(*_rear),0,sizeof(*_rear));
     else memset_s(_packet,sizeof(*_packet),0,sizeof(*_packet));
     _lastSeq=h.sequence; _lastNS=h.hostNS;
-    if (!frame) { _dropped=YES; return kIOReturnSuccess; }
+    if (!frame) {
+        if (_missingSamples<_videoRate && ++_missingSamples==_videoRate)
+            os_log_error(OS_LOG_DEFAULT,"Orchard color stream: sustained sample allocation or conversion failure");
+        _dropped=YES;
+        return kIOReturnSuccess;
+    }
+    _missingSamples=0;
     _sink(frame,(_dropped || gap) ? CMIOExtensionStreamDiscontinuityFlagSampleDropped :
                                      CMIOExtensionStreamDiscontinuityFlagNone,h.hostNS);
     _dropped=NO; CFRelease(frame); return kIOReturnSuccess;

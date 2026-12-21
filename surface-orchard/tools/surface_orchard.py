@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 
+from camera_runtime import PASSIVE_RELEASES
 from front_camera_identity import IDENTIFIER
 from normal_camera_warmup import DUAL_RELEASES, STREAM_RELEASES
 from orchard_postboot import report, COMPUTE_REVISIONS, DUAL_VIDEO, LAB_PREVIEW, SCENE_ATTACHED, VIEWER
@@ -30,10 +31,10 @@ def active_extension(lines):
 def describe_fusion_camera(data, version, active):
     from fusion_state import camera_status
     print(camera_status(data))
-    if version == active == "11":
-        print("Viewer and active camera extension: build 11. No stream tested.")
+    if version == active and version in PASSIVE_RELEASES:
+        print(f"Viewer and active camera extension: build {version}. No stream tested.")
     else:
-        print("Matching build 11 viewer and active extension not confirmed.")
+        print("Matching build 11 or 12 viewer and active extension not confirmed.")
     if not data.get("station_video") and data.get("fusion_trial") != "auto":
         print("Use ordinary macOS for front and rear video.")
 
@@ -63,7 +64,7 @@ def check_cameras(data, version, active):
     if "fusion_trial" in data:
         describe_fusion_camera(data, version, active)
         release = color_release(data)
-        if version!=active or version!="11" or not release:
+        if version!=active or version not in PASSIVE_RELEASES or not release:
             return 77
         # Only inspect published formats and controls, never request a stream.
         status = formats(version, "sealed")
@@ -75,7 +76,7 @@ def check_cameras(data, version, active):
     scene = camera.get("scene_build")
     still = "infrared_preview" in camera
     if (data.get("macos_build") != "24G720" or data.get("legacy_camera_kext_loaded") is not False
-            or (still and (data.get("lab_trial")!=LAB_PREVIEW or version!="11" or scene!=DUAL_VIDEO))
+            or (still and (data.get("lab_trial")!=LAB_PREVIEW or version not in PASSIVE_RELEASES or scene!=DUAL_VIDEO))
             or (not still and data.get("lab_trial")==LAB_PREVIEW)
             or camera.get("front_scene") != SCENE_ATTACHED or version != active
             or version not in STREAM_RELEASES or (scene == DUAL_VIDEO and version not in DUAL_RELEASES)
@@ -291,7 +292,7 @@ def main(argv=None):
                 inputs = check() == 0
                 station = station_status(data, query("-c", "MarvellW8897Controller", 6))
                 bt = bool(powered_controller())
-                video = bool(color_release(data) and version == active == "11")
+                video = bool(color_release(data) and version == active and version in PASSIVE_RELEASES)
                 print("Bluetooth powered:", bt, "Color driver and extension present:", video)
                 guard = typing() == 0
                 return 0 if inputs and station and bt and video and guard else 77
@@ -311,7 +312,7 @@ def main(argv=None):
         if data.get("marvell_build") == "native-binding-trial":
             from check_native_startup import startup, startup_profile
             profile = startup_profile(data)
-            if not profile or version != "11" or active != version or not startup(normal=profile=="normal"):
+            if not profile or version not in PASSIVE_RELEASES or active != version or not startup(normal=profile=="normal"):
                 print("Automatic station and camera startup not confirmed. Check the boot profile.")
                 return 77
             print(f"{profile.capitalize()} station and camera jobs verified. Use check-{profile}-boot for the link.")

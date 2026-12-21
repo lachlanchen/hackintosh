@@ -2182,6 +2182,38 @@ does not use a physical-address fallback. The host suite repeats all
 five layouts on the capture ABI and rejects 24 additional faults.
 This does not change the regular dual-video driver or authorize a photo.
 
+### Video call recovery
+
+**2026-12-21, 24G720, normal boot.** A WeChat call froze on build 11.
+The CMIO stream logged activity through client disconnect. The driver
+later reported a stopped stream. Neither observation establishes that fresh
+frames reached the remote party. There was no matching camera extension
+crash. An earlier encoder crash belonged to another app.
+
+Notarized build 12 is installed and active on the original Surface. No
+kernel extension or EFI change. The viewer and extension must match.
+With the viewer closed, `./orchard cameras` reported 640 x 480 front and
+800 x 600 rear at 24 fps, Enhanced on both and only the rear mirrored.
+This enumerates formats, not sensor throughput. A live call is still needed.
+
+* [Live reads](../camera/cmio/FrontPump.m) can encounter the kernel's
+  nonblocking lock before the exposure starts. Skip at most two busy
+  timer slots within 150 ms, flag the next frame as discontinuous, and
+  stop on persistent contention. Never reopen the camera, repeat a frame,
+  retry a failed exposure or lengthen the 300 ms driver watchdog.
+* The [color pool](../camera/cmio/FrontSamples.m) grows on demand to six
+  surfaces instead of three. This is a memory bound, not six queued frames.
+  Return the latest sample after pressure clears. A sustained failure or
+  terminal read error produces a diagnostic without images or client names.
+* `bash scripts/build_camera.sh test` covers both directions, holding all
+  six surfaces for 25 more ticks, releasing them, brief and persistent lock
+  contention, invalid reads and one-shot IR. These are host fixtures.
+
+For a video-call retest, keep the viewer closed. Distinguish your local
+preview, the other person's received picture and their video on your
+screen. If only their video freezes, that alone says nothing about
+outgoing capture. Do not restart the extension during a call.
+
 ### Unused IR approval
 
 **2026-12-16, original isolated build.** The original mapped driver checks

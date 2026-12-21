@@ -15,7 +15,7 @@ typedef enum { Good, Short, TestBars, Repeat, Future, Old, WrongStride, IOError,
 @property uint64_t openedAt;
 @property PacketMode mode;
 @property unsigned videoRate;
-@property BOOL broken;
+@property BOOL broken, busy;
 @end
 @implementation SourceFixture
 - (BOOL)available { return self.present; }
@@ -25,6 +25,7 @@ typedef enum { Good, Short, TestBars, Repeat, Future, Old, WrongStride, IOError,
 }
 - (IOReturn)finish:(OCFrontHeader *)h length:(size_t *)n {
     self.reads++;
+    if (self.busy) return kIOReturnBusy;
     if (self.mode!=Repeat) self.sequence++;
     h->sequence=self.sequence;
     h->hostNS=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -327,18 +328,20 @@ static void delivery(SourceFixture<OCSceneSource> *f) {
     pump.enhanced=NO;
     assert([pump tick]==kIOReturnNotOpen && ![pump start] && ![pump start]);
     assert(f.opens==1 && f.reads==0);
-    for (int i=0;i<4;i++) assert(![pump tick]);
-    assert(delivered==3 && last==CMIOExtensionStreamDiscontinuityFlagNone);
+    assert(OCColorSurfaceLimit==6);
+    for (int i=0;i<OCColorSurfaceLimit;i++) assert(![pump tick]);
+    assert(delivered==OCColorSurfaceLimit && last==CMIOExtensionStreamDiscontinuityFlagNone);
+    for (int i=0;i<25;i++) assert(![pump tick] && delivered==OCColorSurfaceLimit);
     [held removeAllObjects];
     assert(!pump.enhanced);
     pump.enhanced=YES;
     mirrored=NO;
     pump.mirrored=mirrored;
-    assert(![pump tick] && delivered==4 && last==CMIOExtensionStreamDiscontinuityFlagSampleDropped);
+    assert(![pump tick] && delivered==OCColorSurfaceLimit+1 && last==CMIOExtensionStreamDiscontinuityFlagSampleDropped);
     f.sequence++;
-    assert(![pump tick] && delivered==5 && last==CMIOExtensionStreamDiscontinuityFlagSampleDropped);
+    assert(![pump tick] && delivered==OCColorSurfaceLimit+2 && last==CMIOExtensionStreamDiscontinuityFlagSampleDropped);
     pump.enhanced=NO;
-    assert(![pump tick] && delivered==6 && last==CMIOExtensionStreamDiscontinuityFlagNone);
+    assert(![pump tick] && delivered==OCColorSurfaceLimit+3 && last==CMIOExtensionStreamDiscontinuityFlagNone);
     [pump stop]; assert(!f.closes);
     [pump stop]; [pump stop]; assert(f.closes==1 && [pump tick]==kIOReturnNotOpen);
     [held removeAllObjects];
@@ -394,6 +397,35 @@ static void bursts(void) {
     f.videoRate=2;
     assert([p start]==kIOReturnNotReady && f.opens==3);
 }
+static void lockContention(SourceFixture *f) {
+    f.present=YES;
+    f.videoRate=[f conformsToProtocol:@protocol(OCRearFrameInput)] ? (unsigned)OCRearRate : (unsigned)OCFrontLiveRate;
+    __block unsigned count=0;
+    __block uint64_t last=0;
+    __block CMIOExtensionStreamDiscontinuityFlags flags=0;
+    OrchardFrontPump *p=[[OrchardFrontPump alloc] initWithInput:f sink:^(CMSampleBufferRef image,
+        CMIOExtensionStreamDiscontinuityFlags discontinuity,uint64_t timestamp) {
+        assert(timestamp>last && CMSampleBufferDataIsReady(image));
+        ++count; last=timestamp; flags=discontinuity;
+    }];
+    p.enhanced=NO;
+    assert(![p start] && ![p tick] && count==1 && !flags);
+    f.busy=YES;
+    assert(![p tick] && ![p tick] && count==1 && f.reads==3);
+    f.busy=NO;
+    assert(![p tick] && count==2 && flags==CMIOExtensionStreamDiscontinuityFlagSampleDropped);
+    assert(![p tick] && count==3 && !flags && f.opens==1 && !f.closes);
+    f.busy=YES;
+    assert(![p tick] && ![p tick] && [p tick]==kIOReturnBusy && count==3 && f.closes==1);
+    assert([p tick]==kIOReturnNotOpen && f.opens==1);
+    [p stop];
+    f.busy=NO;
+    assert(![p start] && ![p tick] && count==4 && !flags);
+    f.busy=YES;
+    usleep(155000);
+    assert([p tick]==kIOReturnBusy && f.closes==2 && count==4);
+    [p stop];
+}
 static void continuous(void) {
     Fixture *f=[Fixture new]; f.present=YES; f.videoRate=OCFrontLiveRate;
     __block unsigned count=0;
@@ -425,7 +457,7 @@ int main(void) {
         assert(![rear conformsToProtocol:@protocol(OCFrameInput)]);
         assert([rear readRearPacket:NULL length:NULL]==kIOReturnNotOpen);
         publication(); delivery([Fixture new]); delivery([RearFixture new]);
-        bursts(); continuous();
+        bursts(); continuous(); lockContention([Fixture new]); lockContention([RearFixture new]);
     }
     puts("Front and rear CMIO publication, switching, packet validation and streaming passed (fixtures only).");
     return 0;

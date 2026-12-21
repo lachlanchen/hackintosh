@@ -4,6 +4,10 @@
 #include "../include/OrchardFrontVideo.h"
 #include "../include/OrchardRearVideo.h"
 
+// Downstream clients can retain several IOSurfaces while encoding. This is
+// an allocation ceiling, not a queue: a delivered sample is always current.
+enum { OCColorSurfaceLimit=6 };
+
 @interface OrchardFrontSamples : NSObject
 - (instancetype)initForRear:(BOOL)rear;
 - (instancetype)initForInfrared;
