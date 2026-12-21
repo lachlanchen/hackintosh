@@ -148,9 +148,12 @@ class BootImportTests(unittest.TestCase):
         owners = gpu.COLD_WATCH_IMPORTS | additions
         self.assertEqual(322, len(owners))
         self.assertNotEqual(gpu.COLD_WATCH_OBJECT, gpu.COLD_SERVICE_OBJECT)
+        self.assertNotIn(gpu.COLD_SURFACE_OBJECT, (gpu.COLD_WATCH_OBJECT, gpu.COLD_SERVICE_OBJECT))
         with patch.object(gpu, "COLD_SERVICE_ADDITIONS", fingerprint):
             self.check_exact_providers("ColdServiceDriver.o", gpu.COLD_SERVICE_OBJECT,
                                        gpu.verify_cold_service, owners, "__ZN9IOService0", dispatch)
+            self.check_exact_providers("ColdSurfaceDriver.o", gpu.COLD_SURFACE_OBJECT,
+                                       gpu.verify_cold_surface, owners, "__ZN9IOService0", dispatch)
 
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),

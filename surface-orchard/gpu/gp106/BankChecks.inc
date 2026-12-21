@@ -14,7 +14,7 @@ bool fallsBack(const uint8_t *direct) {
 // nvgpu reads a fixed 22-byte BIOSDATA ('B') record directly, whereas
 // Nouveau and this reader use the information ('i') token. Do not count
 // a second version unless the whole direct record is distinct and local.
-#ifdef ORCHARD_EFI_PACKING
+#if defined(ORCHARD_EFI_PACKING) || defined(ORCHARD_COLD_SURFACE)
 bool sameBiosData(Reader &r,bool &present) {
 #else
 bool sameBiosData(Reader &r) {
@@ -33,13 +33,13 @@ bool sameBiosData(Reader &r) {
         if (le32(record)!=l.version || record[4]!=l.oem) return false;
         found=true;
     }
-#ifdef ORCHARD_EFI_PACKING
+#if defined(ORCHARD_EFI_PACKING) || defined(ORCHARD_COLD_SURFACE)
     present=found;
 #endif
     return true;
 }
 
-#if defined(ORCHARD_EFI_PACKING) || (defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS))
+#ifdef ORCHARD_COMPARE_PACKING
 bool samePointers(const Reader &r,uint32_t *infoProduct=nullptr) {
 #else
 bool samePointers(const Reader &r) {
@@ -53,7 +53,7 @@ bool samePointers(const Reader &r) {
         if (t[0]!='I' && t[0]!='p' && t[0]!='i') continue;
         const uint32_t off=le16(t+4);
         if (off>=limit) return false;
-#if defined(ORCHARD_EFI_PACKING) || (defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS))
+#ifdef ORCHARD_COMPARE_PACKING
         if (infoProduct && t[0]=='i') {
             if (t[1]!=2 || le16(t+2)<0x19) return false;
             *infoProduct=le16(data+off+0x17);
@@ -84,7 +84,7 @@ bool samePointers(const Reader &r) {
 }
 }
 
-#if defined(ORCHARD_EFI_PACKING) || (defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS))
+#ifdef ORCHARD_COMPARE_PACKING
 // Only called after samePointers(), a complete DEVINIT interface parse and
 // bounded placement. Neither upstream driver is linked into this reader.
 static uint32_t packingConflicts(const Reader &r) {

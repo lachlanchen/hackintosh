@@ -6,7 +6,11 @@ extern "C" uint32_t nvgpu_trace(const uint8_t *, uint32_t, uint32_t, uint32_t, u
 extern "C" uint32_t nvgpu_capacities(uint32_t);
 #endif
 constexpr uint32_t config(unsigned instructions, unsigned data) { return instructions | data << 9; }
+#ifdef ORCHARD_COLD_SURFACE
+constexpr di::Sample first{71, 1234, config(63, 89), 0, 0};
+#else
 constexpr di::Sample first{71, 1234, config(32, 12), 0, 0};
+#endif
 enum class Fault { none, io, detach, resize, backstep, inaccessible, oldHalt, oldMarker, stuck };
 struct Trace final : di::Recorder {
     di::Sample sample = first;

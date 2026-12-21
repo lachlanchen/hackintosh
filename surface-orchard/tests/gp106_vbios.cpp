@@ -441,8 +441,32 @@ int saved(bool board) {
 #endif
 
 #ifdef ORCHARD_COLD_COPY
+#ifdef ORCHARD_COLD_SURFACE
+#include "gp106_wide.inc"
+#endif
 static Buffer coldFirmware() {
-#ifdef ORCHARD_COLD_BANK
+#ifdef ORCHARD_COLD_SURFACE
+    constexpr unsigned gap=8192, bank=primary+gap, bytes=40960, bios=400;
+    auto image=directoryFixture(gap,false,0,true);
+    image.insert(image.end()-1024,bytes-primary,0);
+    word(image,bank+pcir+16,bytes/512);
+    wideImage(image,bank+app,0,4,0);
+    token(image,0,0,'i',2,25,version);
+    word(image,version+23,0);
+    image.at(bit+10)=4;
+    token(image,0,3,'B',2,22,bios);
+    std::memcpy(image.data()+bios,image.data()+version,5);
+    checksum(image,bit,12);
+    // Keep PRE_OS entirely in the primary, away from the long DEVINIT.
+    const unsigned dir=bank+directory;
+    image.at(dir+3)=2;
+    image.at(dir+12)=image.at(dir+13)=1;
+    dword(image,dir+14,preos);
+    descriptor(image,preos,17,false);
+    checksum(image,0,primary);
+    image.resize(0x90000,0xff);
+    return image;
+#elif defined(ORCHARD_COLD_BANK)
     constexpr unsigned gap=8192, bank=primary+gap;
     auto image=directoryFixture(gap,true,1,true);
     // Preserve the four short DMEM tails exercised by cold-data.
@@ -468,9 +492,26 @@ static Buffer coldFirmware() {
 #endif
 }
 #ifdef ORCHARD_COLD_BANK
+#ifdef ORCHARD_COLD_SURFACE
+const orchard::vbios::BankReference orchard::vbios::surfaceCatalog=fixturePin(coldFirmware(),0x90000,true);
+#include "gp106_surface.inc"
+#else
 const orchard::vbios::BankReference orchard::vbios::catalog=fixturePin(coldFirmware(),0x90000,true);
+#endif
 static void checkColdCatalog() {
     auto image=coldFirmware();
+#ifdef ORCHARD_COLD_SURFACE
+    const orchard::firmware::Bytes rom{image.data(),image.size()};
+    checkSurfaceStructure(image);
+    Trace t;
+    for (auto capacity:{config(62,89),config(63,88)}) {
+        t.sample.hwcfg=capacity;
+        assert(di::replay(rom,true,t.sample,t)==di::Result::badPlacement && !t.count);
+    }
+    t.sample=first;
+    assert(di::replay(rom,true,first,t)==di::Result::traceComplete && t.starts==2);
+    std::printf("Surface cold service: 63/89 generated blocks, %u operations, two short-capacity refusals.\n",t.count);
+#endif
     for (size_t off=0;off<image.size();off+=4096) {
         image.at(off+4095)^=1;
         Trace trace;

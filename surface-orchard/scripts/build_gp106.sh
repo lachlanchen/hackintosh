@@ -27,6 +27,11 @@ probe_headers() {
 }
 mode=${1:-identity}
 cold_service=false
+cold_surface=false
+if [[ $mode == cold-surface || $mode == cold-surface-tsan ]]; then
+  cold_surface=true
+  mode=${mode/cold-surface/cold-service}
+fi
 if [[ $mode == cold-service || $mode == cold-service-tsan ]]; then
   cold_service=true
   mode=${mode/cold-service/cold-watch}
@@ -308,6 +313,10 @@ case ${1:-identity} in
         units+=(ColdService)
         sources+=(gpu/gp106/ColdService.cpp)
         trace="$out/ColdServiceDriver.o"
+        if $cold_surface; then
+          opts+=(-DORCHARD_COLD_SURFACE)
+          trace="$out/ColdSurfaceDriver.o"
+        fi
       fi
     fi
     xcrun clang++ "${opts[@]}" -O1 -fsanitize="$sanitizer" -fno-sanitize-recover=all \
@@ -329,7 +338,9 @@ case ${1:-identity} in
       echo "Missing import table or unresolved cold-copy symbols" >&2
       exit 1
     fi
-    if $cold_service; then
+    if $cold_surface; then
+      python3 -B tools/gp106_imports.py cold-surface-build "$trace"
+    elif $cold_service; then
       python3 -B tools/gp106_imports.py cold-service-build "$trace"
     fi
     file "$trace"
@@ -644,7 +655,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

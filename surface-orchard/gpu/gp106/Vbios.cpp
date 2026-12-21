@@ -15,7 +15,7 @@
 #include "Vbios.hpp"
 #if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
 #include "BankReference.hpp"
-#if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
+#ifdef ORCHARD_COMPARE_PACKING
 #include "DevinitLayout.hpp"
 #endif
 #ifdef KERNEL
@@ -574,7 +574,11 @@ Result inspectBoard(Bytes file, Layout &output,const char *&reason) {
 #endif
 #elif defined(ORCHARD_COLD_BANK)
 Result inspect(Bytes file, Layout &output) {
+#ifdef ORCHARD_COLD_SURFACE
+    return reviewBank(file,surfaceCatalog,output);
+#else
     return reviewBank(file,catalog,output);
+#endif
 }
 // Keep the original reader available for checking that a reviewed
 // extension is still rejected by an ordinary transfer build.

@@ -107,6 +107,22 @@ Result reviewBank(Bytes input,const BankReference &pin,Layout &out) {
     const auto records=r.records();
     if (records!=Result::layoutOnly) return records;
     if (r.layout.version!=0x86066200 || r.layout.oem!=1) return Result::wrongDevice;
+#ifdef ORCHARD_COLD_SURFACE
+    // The primary 1C20 was mandatory in bankImages(). BIT i v2 + 0x17
+    // can explicitly be zero on this board. A missing field is different.
+    const auto &l=r.layout;
+    bool biosData=false;
+    uint32_t product=UINT32_MAX;
+    if (pin.extension!=0x1c00 || !sameBiosData(r,biosData) || !biosData ||
+        !samePointers(r,&product) || product || l.tables.bytes%4!=2 ||
+        l.scripts.bytes%4!=1) return Result::ambiguous;
+    // The historical bounds are a cross-check, not the installed
+    // capacity. The job must separately observe adequate free memory.
+    const auto init=devinit::placement::minimum(l,false);
+    const auto full=devinit::placement::minimum(l,l.preos.boot.bytes!=0);
+    if (init.imem!=63 || init.dmem!=89 || full.imem!=63 || full.dmem!=89 ||
+        packingConflicts(r)) return Result::ambiguous;
+#else
     if (!sameBiosData(r)) return Result::ambiguous;
     // A successful comparison still yields a refusal and no layout.
 #if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
@@ -126,6 +142,7 @@ Result reviewBank(Bytes input,const BankReference &pin,Layout &out) {
     }
 #endif
     if (!samePointers(r)) return Result::ambiguous;
+#endif
 #ifdef ORCHARD_COLD_BANK
     Layout ordinary{};
     if (inspectStandard(bank,ordinary)!=Result::wrongDevice) return Result::ambiguous;
@@ -133,6 +150,13 @@ Result reviewBank(Bytes input,const BankReference &pin,Layout &out) {
     out=r.layout;
     return Result::layoutOnly;
 }
+
+#if defined(ORCHARD_COLD_SURFACE) && !defined(KERNEL)
+bool surfaceFixtureAgrees(Bytes input,const BankReference &pin) {
+    Layout l{};
+    return reviewBank(input,pin,l)==Result::layoutOnly;
+}
+#endif
 
 #if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
 Result reviewBank(Bytes input,const BankReference &pin,Layout &out) {

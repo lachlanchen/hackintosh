@@ -1,6 +1,12 @@
 #pragma once
 #include "Firmware.hpp"
 
+#ifdef ORCHARD_COLD_SURFACE
+#if !defined(ORCHARD_COLD_SERVICE) || !defined(ORCHARD_COLD_BANK) || !defined(ORCHARD_DMEM_WORDS)
+#error "The Surface bank requires the separate cold service and word placement checks"
+#endif
+#endif
+
 namespace orchard {
 namespace vbios {
 // Offline metadata only. No returned pointer, firmware payload or upload
@@ -26,7 +32,9 @@ enum class Result : uint8_t {
 };
 
 Result inspect(firmware::Bytes input, Layout &output);
-#if defined(ORCHARD_EFI_PACKING) || (defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS))
+#if defined(ORCHARD_EFI_PACKING) || defined(ORCHARD_COLD_SURFACE) || \
+    (defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS))
+#define ORCHARD_COMPARE_PACKING
 // Never used as firmware authorization. One bit per observed difference.
 enum PackingConflict : uint32_t {
     tableTail=1, scriptTail=2, bootStatus=4, sourcePointers=8,

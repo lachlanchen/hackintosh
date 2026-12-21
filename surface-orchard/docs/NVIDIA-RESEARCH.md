@@ -4688,6 +4688,47 @@ the extension raised the separate `sourcePointers` concern. No case
 produced a programming layout. This does not resolve the Surface's
 physical ROM identity or change any firmware used by the machine.
 
+#### Surface cold service
+
+**2026-12-21. Development only, not in Ready or daily startup.**
+[envytools](https://github.com/envytools/envytools/blob/master/nvbios/info.c#L370-L371)
+only prints the auxiliary product word for a nonzero BR02 value. A
+present zero is not a second PCI identity. It does not vouch for a
+board image either. The ordinary bank reader still refuses this case.
+
+```sh
+bash scripts/build_gp106.sh cold-surface
+bash scripts/build_gp106.sh cold-surface-tsan
+python3 -B tools/gp106_imports.py cold-surface "$BUILD/ColdSurfaceDriver.o"
+```
+
+Use the build directory printed by the script. This target compiles the
+whole [cold service](../gpu/gp106/ColdService.cpp) with a separate
+[empty catalog](../gpu/gp106/BankCatalog.cpp). A generic pin cannot
+select it. There is no live enrollment. Only the host fixture has a pin.
+In addition to a complete reference digest, exact mirror where applicable,
+primary 10DE:1C20 and EFI checks, this path requires homogeneous 1C00
+extensions, a zero terminal, an explicit zero in BIT i v2, an independent
+B version matching 86.06.62.00.01, the observed 2/1 tails, both 63/89
+block estimates and no source or packing conflict. It still requires
+the ordinary reader to reject the image. These are conservative test
+conditions, not claims that all the fields exist in this Surface's ROM.
+
+On generated inputs, four cases passed and 72 newly digested conflicts
+failed. A change in any of 144 pages failed. At the model's memory
+limit both programs completed in 10,034 operations. Removing one block
+of either kind refused the sequence before its first operation. The
+combined service completed four host jobs through copy. Both sanitizer
+builds produced the same object. Its 322 imports resolved on 24G720.
+No service was packaged or loaded.
+
+An in-memory check of three installed Windows NVIDIA archives, including
+nested 7-Zip members and 62 SZDD expansions, found no matching primary,
+E0 or BIT marker. This does not rule out unrecognized compression or
+fragments. Separately, the installed Ubuntu GP106 engine files still
+matched the 15 expected digests. They are not the board image. No
+independently approved board image, hardware transfer or CUDA run yet.
+
 #### Transfer coverage at the Surface bounds
 
 The physical One result estimated **63 instruction and 89 data

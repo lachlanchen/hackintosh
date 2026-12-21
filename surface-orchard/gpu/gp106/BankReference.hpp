@@ -23,7 +23,14 @@ struct BankReference {
     uint16_t extension, banks;
     uint8_t digest[32];
 };
-#ifdef ORCHARD_COLD_BANK
+#ifdef ORCHARD_COLD_SURFACE
+// Never interpret a generic pin as consent for a different board layout.
+extern const BankReference surfaceCatalog;
+#ifndef KERNEL
+// The mutation suite checks layout rejection separately from stale pins.
+bool surfaceFixtureAgrees(firmware::Bytes, const BankReference &);
+#endif
+#elif defined(ORCHARD_COLD_BANK)
 extern const BankReference catalog;
 #else
 Result reviewBank(firmware::Bytes, const BankReference &, Layout &);

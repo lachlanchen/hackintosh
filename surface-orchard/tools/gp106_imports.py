@@ -84,6 +84,7 @@ COLD_BANK_OBJECT = "1a4b4076b1edff0766646befdb193affddcf28a807147ed6485ffe08a511
 COLD_OPEN_OBJECT = "c4da22557042e6403d46871d4dd075fd02f79349eddcb0c068b1b92b77b2de6b"
 COLD_WATCH_OBJECT = "5b53f5943b8f23bb7e84e86e8b80580c3308016516020f9abf3574b2efa8288e"
 COLD_SERVICE_OBJECT = "f871ffb96fe0a9765b99891195edb2c78bac22949d8bf11ba29517a00cbcd839"
+COLD_SURFACE_OBJECT = "cb312a1328a9b38d5479eed09626e559bb498e453017c7d7a40aa01bc8793faf"
 COLD_SERVICE_ADDITIONS = "92e91b03df9b1e8e5c4fc6b32bff2cb3175c89bfb54da8b105a86be210b0a326"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
@@ -245,6 +246,14 @@ def verify_cold_watch(path):
 
 
 def verify_cold_service(path, *, build=False):
+    _service(path, "callback service", "ColdServiceDriver.o", COLD_SERVICE_OBJECT, build)
+
+
+def verify_cold_surface(path, *, build=False):
+    _service(path, "Surface callback service", "ColdSurfaceDriver.o", COLD_SURFACE_OBJECT, build)
+
+
+def _service(path, label, filename, expected, build):
     owners = COLD_WATCH_IMPORTS.copy()
     counts = Counter(owners.values())
     counts.update({"com.apple.kpi.iokit": 232, "com.apple.kpi.libkern": 54})
@@ -261,8 +270,7 @@ def verify_cold_service(path, *, build=False):
             kernel = name.startswith(libkern) or name == "__ZN9IOService8DispatchE5IORPC"
             owners[name] = "com.apple.kpi.libkern" if kernel else "com.apple.kpi.iokit"
 
-    _object(path, "callback service", "ColdServiceDriver.o", COLD_SERVICE_OBJECT,
-            counts, owners, table=service_table, build=build)
+    _object(path, label, filename, expected, counts, owners, table=service_table, build=build)
 
 
 def verify_queue(path):
@@ -430,6 +438,8 @@ if __name__ == "__main__":
         verify_cold_watch(args.bundle)
     elif args.mode in ("cold-service", "cold-service-build"):
         verify_cold_service(args.bundle, build=args.mode=="cold-service-build")
+    elif args.mode in ("cold-surface", "cold-surface-build"):
+        verify_cold_surface(args.bundle, build=args.mode=="cold-surface-build")
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":
