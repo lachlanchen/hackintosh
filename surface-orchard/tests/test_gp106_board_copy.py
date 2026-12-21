@@ -1,5 +1,6 @@
 """Only a released, matching pair can become a private board.rom."""
 from hashlib import sha256
+import os
 from pathlib import Path
 import stat
 import subprocess
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 import gp106_board_copy as board
 import gp106_imports as imports
+import trial_fusion as trial
 
 BODY = b"\x55\xaa".ljust(board.LENGTH, b"\x13")
 NODE = dict(OrchardLayoutPolicy="capture-v10", OrchardBoardBudget="two-passes-v1",
@@ -31,23 +33,69 @@ class Copy(unittest.TestCase):
     def test_new_user_file_only_after_readback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            for data, rc in ((BODY[:-1], 0), (BODY, 77), (bytes(len(BODY)), 0), (BODY, 0)):
+            private = root / "private"
+            private.mkdir(mode=0o700)
+            for boot, (data, rc) in enumerate(((BODY[:-1], 0), (BODY, 77), (bytes(len(BODY)), 0), (BODY, 0)), 1):
+                login = dict(boot_session=f"{boot:032x}")
                 def helper(cmd, *, stdout, timeout):
                     self.assertEqual(cmd, [*board.ADMIN, "helper", "--capture"])
                     self.assertEqual(stdout.tell(), 0)
+                    self.assertTrue(trial.stopped(login))
                     stdout.write(data)
                     return subprocess.CompletedProcess(cmd, rc)
 
-                with (patch.object(board.subprocess, "run", side_effect=helper),
+                with (patch.object(trial, "ROOT", root), patch.object(trial, "login_snapshot", return_value=login),
+                      patch.object(board.subprocess, "run", side_effect=helper),
                       patch.object(board.ir.camera, "registry", return_value=[NODE])):
                     if rc or data != BODY:
-                        self.assertRaises(ValueError, board.collect, root, "helper")
-                        self.assertFalse(list(root.glob("*/board.rom")))
+                        self.assertRaises(ValueError, board.collect, private, "helper", login)
+                        self.assertTrue(trial.stopped(login))
+                        self.assertFalse(list(private.glob("*/board.rom")))
                     else:
-                        result = board.collect(root, "helper")
+                        result = board.collect(private, "helper", login)
+                        self.assertFalse(trial.stopped(login))
                         self.assertEqual(result.read_bytes(), BODY)
                         self.assertEqual(stat.S_IMODE(result.stat().st_mode), 0o600)
                         self.assertEqual(stat.S_IMODE(result.parent.stat().st_mode), 0o700)
+
+    def test_local_failure_never_records_a_request(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(board, "gpu_pending") as request,
+              patch.object(board.subprocess, "run") as run):
+            root = Path(tmp).resolve()
+            volume = os.statvfs(root)
+            with patch.object(board.os, "fstatvfs") as full:
+                full.return_value.f_frsize = volume.f_frsize
+                full.return_value.f_bavail = (board.LENGTH - 1) // volume.f_frsize
+                self.assertRaisesRegex(ValueError, "No request sent", board.collect, root, "helper", {})
+            root.chmod(0o755)
+            self.assertRaises(ValueError, board.collect, root, "helper", {})
+            request.assert_not_called()
+            run.assert_not_called()
+
+    def test_changed_ownership_or_contents_prevents_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            private = root / "private"
+            private.mkdir(mode=0o700)
+            def helper(cmd, *, stdout, timeout):
+                stdout.write(BODY)
+                return subprocess.CompletedProcess(cmd, 0)
+            for boot, mutate in enumerate((lambda path: path.chmod(0o644),
+                                           lambda path: path.write_bytes(BODY[:-1] + b"x"),
+                                           lambda path: os.link(path, path.with_name("duplicate"))), 1):
+                login = dict(boot_session=f"{boot:032x}")
+                def registry(*_):
+                    directory = next(private.glob("gp106-board.*/incomplete"))
+                    mutate(directory)
+                    return [NODE]
+                with (patch.object(trial, "ROOT", root), patch.object(trial, "login_snapshot", return_value=login),
+                      patch.object(board.subprocess, "run", side_effect=helper),
+                      patch.object(board.ir.camera, "registry", side_effect=registry)):
+                    self.assertRaisesRegex(ValueError, "Private result changed", board.collect, private, "helper", login)
+                    self.assertTrue(trial.stopped(login))
+                    self.assertFalse(list(private.glob("*/board.rom")))
+                    for item in private.glob("gp106-board.*/incomplete"):
+                        item.rename(item.with_name("old"))
 
     def test_helper_pin_excludes_symlinks_and_changed_builds(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(board, "HELPER", sha256(b"test").hexdigest()):

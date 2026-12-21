@@ -6,6 +6,9 @@
 #include "PeerPolicyHost.h"
 #include "PeerQueue.h"
 #include "ReceiptStamp.h"
+#ifdef ORCHARD_HOME_RECEIPTS
+#include "PeerMailbox.h"
+#endif
 
 // One sample after a confirmed GET. The 7 low bytes hold independent
 // counters. No frame, timestamp, channel or device identity is exported.
@@ -76,9 +79,60 @@ static inline unsigned orchard_map_kind(const t_u8 *raw,t_u32 bytes,unsigned bas
     return stamp.period_ns ? ORCHARD_MAP_NARROW : ORCHARD_MAP_WIDE;
 }
 
+#ifdef ORCHARD_HOME_RECEIPTS
+/* PCIe completion, never a clock witness. Keep one presence bit per
+ * descriptor kind on either side of the first timed action. Only use
+ * the immutable registration and release-published state; a concurrent
+ * transition wins. No reader can submit work or hold the RX buffer. */
+static __attribute__((noinline)) void orchard_home_receipt(mlan_adapter *a,const mlan_buffer *p)
+{
+    orchard_probe *owner=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    if (!owner) return;
+    orchard_prediction *s=&owner->prediction;
+    t_u32 history=__atomic_load_n(&s->home,__ATOMIC_ACQUIRE);
+    if (!(history&OrchardHomeOpened)) return;
+    const int after=(history&OrchardHomeTimed)!=0;
+    const t_u32 phase=after ? OrchardPredictReceived : OrchardPredictListening;
+    const orchard_peer_registration *r=&owner->result;
+    if (__atomic_load_n(&s->target.phase,__ATOMIC_ACQUIRE)!=phase ||
+        __atomic_load_n(&s->filter.phase,__ATOMIC_ACQUIRE)!=OrchardActionOpen ||
+        !owner->original || r->adapter!=(uintptr_t)a || !owner->token || r->probe!=owner->token ||
+        a->card_type!=CARD_TYPE_PCIE8897 || a->priv_num!=2 || a->enable_net_mon || a->tp_state_on ||
+        !p || !p->pbuf || p->pparent || p->status_code || p->data_offset<PCIE_INTF_HEADER_LEN ||
+        p->data_offset>p->total_pcie_buf_len || p->data_len>p->total_pcie_buf_len-p->data_offset ||
+        a->rx_buf_size!=MLAN_RX_DATA_BUF_SIZE_4K || p->data_len>a->rx_buf_size-PCIE_INTF_HEADER_LEN ||
+        p->total_pcie_buf_len!=a->rx_buf_size+DMA_ALIGNMENT+MLAN_RX_HEADER_LEN ||
+        p->orchard_association!=r->association || p->orchard_rx[0]!=r->epoch[0] ||
+        p->orchard_rx[1]!=r->epoch[1] || !orchard_home_primary(r->channel)) return;
+    const t_u8 *raw=p->pbuf+p->data_offset;
+    const unsigned kind=orchard_map_kind(raw,p->data_len,Rx_PD_SIZEOF(a),r->channel);
+    if (kind>=ORCHARD_MAP_BINS) return;
+    const t_u32 bit=1u<<((after ? 16 : 8)+kind);
+    if (history&bit) return;
+    if (kind==ORCHARD_MAP_NARROW || kind==ORCHARD_MAP_WIDE) {
+        const RxPD *rx=(const RxPD *)raw;
+        if (!(rx->flags&RXPD_FLAG_UCAST_PKT) ||
+            __builtin_memcmp(raw+wlan_le16_to_cpu(rx->rx_pkt_offset),r->local[0],6)) return;
+    }
+    t_u64 now=0;
+    if (!orchard_clock_now(a,&now) || now<r->sampled_ns || now-r->requested_ns>=100000000 ||
+        !orchard_same_association(a,r->association) ||
+        orchard_epoch(a,0)!=r->epoch[0] || orchard_epoch(a,1)!=r->epoch[1] ||
+        __atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE)!=owner ||
+        __atomic_load_n(&owner->box.cancelled,__ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&owner->original->box.cancelled,__ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&s->target.phase,__ATOMIC_ACQUIRE)!=phase ||
+        __atomic_load_n(&s->filter.phase,__ATOMIC_ACQUIRE)!=OrchardActionOpen) return;
+    __atomic_compare_exchange_n(&s->home,&history,history|bit,0,__ATOMIC_RELEASE,__ATOMIC_RELAXED);
+}
+#endif
+
 static inline __attribute__((noinline)) void orchard_map_receive(mlan_adapter *a,const mlan_buffer *p,t_u16 type)
 {
     t_u64 bins=0;
+#ifdef ORCHARD_HOME_RECEIPTS
+    if (a && type==MLAN_TYPE_DATA) orchard_home_receipt(a,p);
+#endif
     if (!a || type!=MLAN_TYPE_DATA || !orchard_map_window(a,&bins)) return;
     orchard_policy_query *q=&a->orchard_policy;
     if (a->card_type!=CARD_TYPE_PCIE8897 || a->enable_net_mon || a->tp_state_on || a->priv_num!=2 ||

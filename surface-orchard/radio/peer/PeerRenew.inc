@@ -198,11 +198,25 @@ uint32_t homeTurn(Context *host,uint64_t token,bool first,bool &pending) {
             !(phase==OrchardPredictRetired && filter==OrchardActionIdle);
     if (pending && !first) thread_call_enter(host->mainCall);
 #ifdef ORCHARD_RX_EVIDENCE
+#ifdef ORCHARD_HOME_RECEIPTS
+    return 0x11000000u|(phase<<20)|(filter<<8)|(flags&255u);
+#else
     return 0x11000000u|(phase<<20)|(filter<<8)|flags;
+#endif
 #else
     return 0x10000000u|(phase<<20)|(filter<<8)|flags;
 #endif
 }
+
+#ifdef ORCHARD_HOME_RECEIPTS
+// Same single-owner lifetime as homeTurn. Copy only class bits, never
+// packet metadata or the station clock. A late observer cannot arm RX.
+uint32_t homeReceipts(Context *host,uint64_t token) {
+    if (!host || !samePeerHost(host,token) || !samePeerPair(host,host->peerProbe.result)) return 0;
+    const auto flags=__atomic_load_n(&host->peerRenew.prediction.home,__ATOMIC_ACQUIRE);
+    return (flags&OrchardHomeOpened) && samePeerHost(host,token) ? 0x31000000u|flags : 0;
+}
+#endif
 
 #include "PeerTurn.hpp"
 

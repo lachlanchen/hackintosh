@@ -86,6 +86,9 @@ private:
 #endif
 #ifdef ORCHARD_PEER_DEVICE
     uint32_t homeStatus=0,homeTurns=0;
+#ifdef ORCHARD_HOME_RECEIPTS
+    uint32_t homeEvidence=0;
+#endif
 #endif
     Advance last=Advance::rejected;
 };

@@ -2,6 +2,7 @@
 from collections import Counter
 from datetime import datetime, timedelta
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -93,9 +94,7 @@ MISSING_AWDL = "Cannot create AWDL interface because the device is missing the c
 AWDL_FAILED = "Failed to create interface AWDL on "
 
 
-def peer_start_events(raw, boot, name, start):
-    """Attribute startup decisions only to the named station. No raw log output."""
-    added, ignored, recognized, missing, failed = [], [], [], [], []
+def _peer_rows(raw, boot, start, end):
     for line in raw.splitlines():
         try:
             row = json.loads(line)
@@ -106,9 +105,23 @@ def peer_start_events(raw, boot, name, start):
             source = row["processImagePath"], row["subsystem"]
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
-        if (not start <= time.timestamp() < start+60 or type(ticks) is not int or ticks <= 0 or
+        if (not start <= time.timestamp() < end or type(ticks) is not int or ticks <= 0 or
                 not isinstance(message, str)):
             continue
+        yield source, message, ticks, time, row.get("processID"), row.get("threadID")
+
+
+def _missing_pair(cause, failure):
+    # The reason has no port. Require one pair on the same execution
+    # thread, in order within 1 ms in both clocks on this Intel build.
+    return (cause[2:] == failure[2:] and 0 < failure[0] - cause[0] <= 1_000_000 and
+            timedelta(0) < failure[1] - cause[1] <= timedelta(milliseconds=1))
+
+
+def peer_start_events(raw, boot, name, start):
+    """Attribute startup decisions only to the named station. No raw log output."""
+    added, ignored, recognized, missing, failed = [], [], [], [], []
+    for source, message, ticks, time, pid, thread in _peer_rows(raw, boot, start, start + 60):
         if (source == ("/usr/libexec/airportd", "com.apple.WiFiManager") and
                 re.fullmatch(r"\[corewifi\] @\[[0-9]+\.[0-9]{6}\] \[iflist\] WiFi network interface added \("
                              + re.escape(name) + r"\), posted notification", message)):
@@ -117,7 +130,6 @@ def peer_start_events(raw, boot, name, start):
             continue
         if message == f"Ignoring {name} because its not a WiFi interface":
             ignored.append((ticks, time))
-        pid, thread = row.get("processID"), row.get("threadID")
         if any(type(n) is not int or n <= 0 for n in (pid, thread)):
             continue
         event = (ticks, time, pid, thread)
@@ -138,13 +150,9 @@ def peer_start_events(raw, boot, name, start):
         seen, failure = recognized[0], failed[0][0]
         if seen[2] != failure[2] or seen[0] >= failure[0] or seen[1] >= failure[1]:
             return result + " Timing not established."
-        # The reason has no port. Require one pair on the same execution
-        # thread, in order within 1 ms in both clocks on this Intel build.
         if len(missing) == 1:
             cause = missing[0]
-            if (cause[2:] == failure[2:] and seen[0] < cause[0] and seen[1] < cause[1] and
-                    0 < failure[0] - cause[0] <= 1_000_000 and
-                    timedelta(0) < failure[1] - cause[1] <= timedelta(milliseconds=1)):
+            if seen[0] < cause[0] and seen[1] < cause[1] and _missing_pair(cause, failure):
                 delay = (failure[1] - seen[1]).total_seconds()
                 return result + f" AWDL creation failed {delay*1000:.0f} ms later: missing capability."
         return result + " AWDL creation failed: operation not supported."
@@ -158,18 +166,58 @@ def peer_start_events(raw, boot, name, start):
     return "Peer service ignored the port as non-Wi-Fi. Timing not established."
 
 
-def peer_startup(session, name):
-    # Match both the boot UUID and the complete port name. This is history,
-    # not a verdict on a later Apple claim or an association.
+def _peer_session(session, name):
     if not isinstance(session, str) or not isinstance(name, str) or not re.fullmatch(r"en[0-9]{1,10}", name):
         return None
     try:
         boot = UUID(session)
+        return boot if boot.int else None
     except ValueError:
+        return None
+
+
+def peer_desktop(session, name, start, end):
+    """Post-request only. No startup recognition required and no success inferred."""
+    boot = _peer_session(session, name)
+    if (not boot or not all(type(n) in (float, int) and 0 < n < (1 << 32) and math.isfinite(n)
+                            for n in (start, end)) or not 0 < end-start <= 30):
+        return None
+    predicate = ('process == "wifip2pd" AND subsystem == "com.apple.wifip2pd" AND '
+                 f'(eventMessage == "{MISSING_AWDL}" OR eventMessage BEGINSWITH "{AWDL_FAILED}")')
+    raw = read("/usr/bin/log", "show", "--start", str(datetime.fromtimestamp(int(start))),
+               "--end", str(datetime.fromtimestamp(int(end) + 1)), "--style", "ndjson", "--info", "--debug",
+               "--predicate", predicate, timeout=8)
+    if not raw:
+        return None
+    expected = AWDL_FAILED + name + " with error <Apple80211Error Operation Not Supported>"
+    missing, failed, matched = [], [], 0
+    for source, message, ticks, stamp, pid, thread in _peer_rows(raw, boot, start, end):
+        if source != ("/usr/libexec/wifip2pd", "com.apple.wifip2pd"):
+            continue
+        if any(type(n) is not int or n <= 0 for n in (pid, thread)):
+            return None
+        event = (ticks, stamp, pid, thread)
+        if message == MISSING_AWDL:
+            missing.append(event)
+        elif message.startswith(AWDL_FAILED):
+            failed.append(event)
+            matched += message == expected
+    if not matched:
+        return None
+    if len(failed) == len(missing) == 1 and _missing_pair(missing[0], failed[0]):
+        return "Station AWDL creation failed: missing capability."
+    return f"Station AWDL unsupported events: {matched}. Cause not attributed."
+
+
+def peer_startup(session, name):
+    # Match both the boot UUID and the complete port name. This is history,
+    # not a verdict on a later Apple claim or an association.
+    boot = _peer_session(session, name)
+    if not boot:
         return None
     when = read("/usr/sbin/sysctl", "-n", "kern.boottime")
     stamp = re.match(rb"\{ sec = ([0-9]{1,10}), usec = ([0-9]{1,6}) \}", when or b"")
-    if not stamp or not boot.int:
+    if not stamp:
         return None
     start = int(stamp[1]) + int(stamp[2])/1_000_000
     begin = datetime.fromtimestamp(start)

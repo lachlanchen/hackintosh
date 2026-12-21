@@ -681,21 +681,17 @@ DISCOVERY_PHASES = (
 FILTER_STEPS = ("baseline", "installation", "readback", "recovery", "removal", "verification")
 
 
-def peer_discovery(node):
-    """No address or payload. A filter receipt never proves an AirDrop."""
+def _discovery(node):
     sample=node.get("OrchardPeerDiscovery")
-    if sample is None:
-        return "No on-channel discovery report."
-    invalid="Unconfirmed on-channel discovery report."
     if type(sample) is not int or sample>>24 not in (0x10,0x11) or claimed_history(node) is None:
-        return invalid
+        return None
     flags,action,step,phase=sample&31,(sample>>8)&255,(sample>>16)&15,(sample>>20)&15
     reasons=sample&0xe0
     if (reasons and (sample>>24!=0x11 or not flags&4)) or (reasons&128 and not flags&8):
-        return invalid
+        return None
     transfer=1<=action<=4
     if not phase or action>7 or step>=len(FILTER_STEPS) or (step and not transfer):
-        return invalid
+        return None
     status={1:"request queued",3:"action filter opened",7:"management frame received",
             15:"Apple discovery header received",31:"timed Apple candidate received"}.get(flags)
     # These fields are sampled with separate loads. A transition is not
@@ -703,7 +699,18 @@ def peer_discovery(node):
     if (not status or (action==5 and not flags&2) or
             (phase in (2,14) and not flags&2) or
             (phase in (3,4,5,6,7,9,13,15) and flags!=31)):
-        return invalid
+        return None
+    return status, action, step, phase, transfer, reasons
+
+
+def peer_discovery(node):
+    """No address or payload. A filter receipt never proves an AirDrop."""
+    if node.get("OrchardPeerDiscovery") is None:
+        return "No on-channel discovery report."
+    fields = _discovery(node)
+    if not fields:
+        return "Unconfirmed on-channel discovery report."
+    status, action, step, phase, transfer, reasons = fields
     close={6:"filter removed",7:"filter state uncertain"}.get(action,"removal not confirmed")
     worker=DISCOVERY_PHASES[phase]
     if transfer:
@@ -715,6 +722,44 @@ def peer_discovery(node):
                 (128,"unusable RX timestamp"))
         notes=" Rejections across this window: "+", ".join(note for bit,note in labels if reasons&bit)+"."
     return f"On-channel discovery: {status}; {worker}; {close}.{notes} No timing or transfer proof."
+
+
+def discovery_closed(before, current, *, required=False):
+    """On Run a claim needs positive filter cleanup. Older stations can lack the property."""
+    key = "OrchardPeerDiscovery"
+    if key not in before and key not in current:
+        return not required
+    if (_repeatable_uint(before, current, key, 0, 0xffffffff) is None or
+            claimed_history(before) != claimed_history(current)):
+        return False
+    fields = _discovery(current)
+    # Released is published separately from the worker's next phase.
+    # Ignore torn or intermediate words, even when a name has been returned.
+    return bool(fields and fields[1] == 6 and fields[3] in (4, 5, 6, 7, 8, 9))
+
+
+def home_receipts(before, current):
+    """Observation order at the receiver, not the order in the air."""
+    key = "OrchardPeerHomeReceipts"
+    if key not in before and key not in current:
+        return None
+    word = _repeatable_uint(before, current, key, 0x31000000, 0x31ffffff)
+    stage = _repeatable_uint(before, current, "OrchardPeerDiscovery", 0x11000000, 0x11ffffff)
+    unknown = "No stable station receipt classes during discovery."
+    if (word is None or stage is None or word & 0x808000 or not stage & 2 or (word ^ stage) & 255
+            or not _discovery(current) or claimed_history(before) != claimed_history(current)):
+        return unknown
+    first, last = (word >> 8) & 127, (word >> 16) & 127
+    labels = ("plain", "base pair", "partial", "invalid", "32-bit", "64-bit", "other")
+
+    def names(bits):
+        return ", ".join(name for i, name in enumerate(labels) if bits & (1 << i)) or "none recorded"
+
+    if not stage & 16:
+        return unknown if last else f"Station RX classes during discovery: {names(first)}. No timed candidate."
+    overlap = names(first & last & 0x30)
+    return (f"Station RX classes before timed candidate: {names(first)}; after: {names(last)}. "
+            f"Timestamp widths on both sides: {overlap}. Not a calibrated clock or a transfer.")
 
 
 def setup_progress(before, current):
@@ -778,6 +823,9 @@ def explain_creation(before, current):
         print("On-channel discovery changed or was not confirmed.")
     else:
         print(peer_discovery(current))
+        classes = home_receipts(before, current)
+        if classes:
+            print(classes)
     return True
 
 
@@ -825,6 +873,10 @@ def explain_survey(nodes, original):
                 claimed = explain_creation(nodes[0], current[0])
         if (claimed and pair and pair[1]=="OrchardPeerPort" and
                 peer_identity(nodes)==pair and linked_port(nodes)==linked_port(current)==original):
+            if not discovery_closed(nodes[0], current[0],
+                                    required=before.get("auto_late") is True or after.get("auto_late") is True):
+                print("Discovery filter release not confirmed. Stop; do not repeat the peer request.")
+                return None
             return boot
         print("No stable paired Marvell BSD and Skywalk peer on the active station.")
         if boot:
@@ -905,8 +957,9 @@ def observe(*, station_only=False, expected_link=None, review_service=False, req
         if identity(current) != original:
             print("Port changed while preparing the check.")
             return 77
-        if not station_only and not unchanged_peer(current,peer,boot,claim):
-            print("Peer interface changed while preparing the check.")
+        if not station_only and (not unchanged_peer(current,peer,boot,claim) or
+                                 (boot and not discovery_closed(nodes[0], current[0]))):
+            print("Peer interface or discovery state changed while preparing the check.")
             return 77
         flag = "--review-service" if review_service else "--link" if expected_link is not None else "--station-only"
         if require_home:
@@ -938,6 +991,9 @@ def observe(*, station_only=False, expected_link=None, review_service=False, req
             return 0
         if not peer or not bt or not unchanged_peer(current,peer,boot,claim) or powered_controller() != bt:
             print("Stable Marvell peer and powered Bluetooth not confirmed.")
+            return 77
+        if boot and not discovery_closed(nodes[0], current[0]):
+            print("Discovery filter release changed. Stop; do not repeat the peer request.")
             return 77
         if medium != (WIFI_TYPE, WIFI_TYPE, 3) or bsd_medium(name) != medium:
             print("Stable IEEE 802.11 media not confirmed on the Marvell port.")

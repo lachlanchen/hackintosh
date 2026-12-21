@@ -3160,6 +3160,24 @@ A missing claim is **not** a reason to reset the service or run a
 second startup. The launch preflight passed on plain macOS; the
 post-offer path is covered by fixtures, not yet by this hardware.
 
+Before an Apple request there may be only an offer, with no discovery
+filter. After a claim, Run also needs matching reports of a verified
+filter release and a consistent worker phase. A port with an open,
+uncertain, missing or changing report is not a pass. The separate
+`./orchard airdrop` command checks that release again around the local
+CoreWLAN check. A retired observation is not synchronization. Never
+repeat the request to force a different result.
+
+If the worker returned successfully but the Finder checks failed, the
+helper releases the device lock and checks whether the same station
+and boot are still present. It then looks for local `wifip2pd` failures
+only during the desktop checks. A missing-capability reason must be
+the only one, followed by one matching port failure on the same process
+and thread within 1 ms on both clocks. Other matching failures are
+counted without attributing a cause. Silence is inconclusive. The
+first minute after boot is a separate historical check, not evidence
+of a new desktop request.
+
 **Plain boot, December 21:** the station was active on 36, but its
 BSD auto medium was still Ethernet. The peer service ignored the port
 as non-Wi-Fi 505 ms after Wi-Fi added it. This differs from Ready's
@@ -3251,6 +3269,31 @@ and recovery with a valid packet without retaining earlier frame data.
 The [report tests](../tests/test_check_airdrop.py) check all 256 low
 bytes for both versions, an unknown version and incomplete claims.
 These are host tests, not a physical iPad observation.
+
+#### Station timestamps during discovery
+
+An optional **build-only** diagnostic adds `--home-receipts` to the
+`--late --rx-evidence` station build. It is not in Run or normal macOS.
+The [receiver](../radio/peer/PeerMapReceipts.h) records descriptor classes
+on ordinary station completions during the existing 100 ms discovery
+window, only while the filter is open and the association and both RX
+epochs match. It neither opens another filter nor starts a clock query.
+
+`./orchard airdrop` requires two stable reports, matching progress bits
+and an Apple claim. Each side of the first timed action can show plain
+data, nonzero base fields, partial or invalid metadata, 32-bit or 64-bit
+timestamps, or other descriptors. Only locally addressed unicast data
+can contribute the two timestamp classes. No packet, address, count
+or time value leaves the driver. Before and after mean processing order,
+not arrival order over the air. Equal widths on both sides do not prove
+a common clock, an uncertainty bound, synchronization or permission to
+transmit. An empty set does not establish a hardware limitation.
+
+Two builds on 24G720, with thread and address/undefined behavior host
+checks respectively, produced identical diagnostic drivers. Four generated
+station completions and 30 refusals exercised the new path. Rebuilding
+without this flag reproduced the verified Run executable on the Kingston
+byte for byte. No live station timestamps were measured.
 
 ### Home channel 36
 

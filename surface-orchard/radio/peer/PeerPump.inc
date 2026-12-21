@@ -237,6 +237,14 @@ void OrchardPeerPump::turn() {
                     homeStatus=status;
                     (void)controller->setProperty("OrchardPeerDiscovery",status,32);
                 }
+#ifdef ORCHARD_HOME_RECEIPTS
+                if (status) {
+                    const auto evidence=MarvellW8897MlanHost::homeReceipts(context,token);
+                    if (evidence && evidence!=homeEvidence &&
+                        controller->setProperty("OrchardPeerHomeReceipts",evidence,32))
+                        homeEvidence=evidence;
+                }
+#endif
                 if (!listening || ++homeTurns==20) {
                     homeTurns=20;
                     listening=false;

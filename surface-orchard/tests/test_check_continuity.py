@@ -76,6 +76,39 @@ class Continuity(unittest.TestCase):
                        dict(bootUUID=str(c.UUID(int=8))), dict(subsystem="other")):
             self.assertNotIn("missing capability", check(seen, dict(reason, **change), failed))
 
+    def test_post_request_window_does_not_require_a_second_interface_addition(self):
+        boot, start = str(c.UUID(int=9)), 1577836828
+        cause = dict(bootUUID=boot, timestamp="2020-01-01 08:00:28.002000+0800",
+                     machTimestamp=111000000, processImagePath="/usr/libexec/wifip2pd",
+                     subsystem="com.apple.wifip2pd", processID=95, threadID=1, eventMessage=c.MISSING_AWDL)
+        msg = c.AWDL_FAILED+"en5 with error <Apple80211Error Operation Not Supported>"
+        fail = dict(cause, timestamp="2020-01-01 08:00:28.002001+0800",
+                    machTimestamp=111001000, eventMessage=msg)
+        other = dict(fail, eventMessage=msg.replace("en5 ", "en50 "))
+        with patch.object(c, "read") as read:
+            for before, after in ((start, start), (start, start-1), (start, start+31),
+                                  (float("nan"), start), (True, 2), (1<<9000, start)):
+                self.assertIsNone(c.peer_desktop(boot, "en5", before, after))
+            self.assertIsNone(c.peer_desktop(boot, 'en5"', start, start+1))
+            self.assertIsNone(c.peer_desktop("wrong", "en5", start, start+1))
+            read.assert_not_called()
+
+            def check(*rows, begin=start, end=start+1):
+                read.return_value = b"bad\n" + b"\n".join(json.dumps(row).encode() for row in rows)
+                return c.peer_desktop(boot, "en5", begin, end)
+
+            self.assertIn("missing capability", check(fail, cause))
+            self.assertEqual(read.call_args.kwargs, {"timeout":8})
+            self.assertIsNone(check(cause, fail, end=start+0.002001))
+            self.assertIsNone(check(cause, fail, begin=start+0.002002))
+            for rows in ((fail,), (cause, cause, fail), (fail, other, cause), (cause, fail, fail),
+                         (dict(cause, processID=91), fail), (dict(cause, threadID=3), fail),
+                         (dict(cause, machTimestamp=110000999), fail), (dict(cause, bootUUID=str(c.UUID(int=8))), fail)):
+                self.assertIn("not attributed", check(*rows))
+            for row in (other, dict(fail, eventMessage=msg+" private"), dict(fail, processID=True),
+                        dict(fail, processImagePath="/tmp/wifip2pd"), dict(fail, bootUUID=str(c.UUID(int=4)))):
+                self.assertIsNone(check(cause, row))
+
     def test_peer_query_validates_port_and_boot(self):
         boot = str(c.UUID(int=1))
         with patch.object(c, "read", side_effect=[b"{ sec = 1577836800, usec = 1 }", None]) as read:

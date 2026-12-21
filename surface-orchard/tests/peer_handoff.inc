@@ -231,7 +231,12 @@ extern "C" void peer_handoff_home(t_u64 stamp,bool start,bool finished) {
     bool pending=true;
     assert(!Host::homeTurn(&host,token+1,start,pending) && !pending);
     const auto receipt=Host::homeTurn(&host,token,start,pending);
-    assert(receipt && (receipt&255)==host.peerRenew.prediction.home && pending!=finished);
+    assert(receipt && (receipt&255)==(host.peerRenew.prediction.home&255) && pending!=finished);
+#ifdef ORCHARD_HOME_RECEIPTS
+    const auto flags=host.peerRenew.prediction.home;
+    assert(!Host::homeReceipts(&host,token+1));
+    assert(Host::homeReceipts(&host,token)==((flags&OrchardHomeOpened) ? (0x31000000u|flags) : 0u));
+#endif
 #ifdef ORCHARD_RX_EVIDENCE
     assert((receipt>>24)==0x11);
 #else

@@ -3659,6 +3659,14 @@ in nvdriver. That driver's [verified cold boards](https://github.com/nvdriver/nv
 do not include 10de:1c20. Neither the reference nor this check
 validates a physical Surface ROM.
 
+That distinction still matters in the [upstream cold-start device
+list](https://github.com/nvdriver/nvdriver/blob/master/src/nvidia/src/gpu/vbios_devinit.rs#L43-L63)
+reviewed December 21. Selecting the GP106 family is not the same as
+verifying the Surface's mobile `10de:1c20`. The [upstream test
+matrix](https://github.com/nvdriver/nvdriver/blob/master/README.md)
+also distinguishes getting a management report on a desktop `1c02`
+from creating a working CUDA context. Neither is a result on this Mac.
+
 ```sh
 python3 -B tools/check_gp106_vbios.py --nvgpu "$NVGPU" --port --dmem-words
 bash scripts/build_gp106.sh cold-data
@@ -4532,8 +4540,16 @@ The user helper asks for a single property, not an enumeration.
 [IOKitLib](https://github.com/apple-oss-distributions/IOKitUser/blob/main/IOKitLib.c#L2364-L2432)
 uses the binary property request on this path. The matching
 [XNU source](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IOUserClient.cpp#L3721-L3817)
-supports an out-of-line result larger than the initial buffer. This
-checks the API path, not a physical 576 KiB transfer on this Surface.
+supports an out-of-line result larger than the initial buffer. Its
+[compatibility wrapper](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IOUserClient.cpp#L3408-L3417)
+dispatches to the named property getter. The window is not supposed to
+appear in a dump of all properties.
+
+The [transport test](../tests/gp106_report.m) on this Mac round-tripped
+a generated 576 KiB data object through both binary and XML IOKit
+serialization. Changing only the last input byte made both comparisons
+fail. This covers the user-space codecs, not kernel copyout, the USB
+firmware cache or a physical board read.
 
 **24G720, original GP106 A1, opt-in Kingston only.** The goal is a
 private source for comparing the firmware ranges in the [One board
@@ -4573,8 +4589,13 @@ provenance. The operating system still has no GTX compute service.
    getter cannot trigger a read. The helper checks the digest and writes
    only to an empty, private regular file opened by the signed-in user;
    [host readback](../tools/gp106_board_copy.py) checks the digest and
-   release again before publishing a local `board.rom`. An interrupted
-   attempt is not a retry opportunity.
+   release again before publishing a local `board.rom`. Before recording
+   a pending test, the host verifies the empty output, open mode, single
+   link, owner, permissions and available space. It keeps the descriptor
+   open while verifying file identity, full length, private permissions
+   and content before and after publication. An interrupted request is
+   not a retry opportunity. A full-volume preflight failure is different:
+   the helper has not submitted a hardware request.
 
 On the original checkout **before** the first [Peer boot](FUSION.md#peer),
 after publishing the new entry:

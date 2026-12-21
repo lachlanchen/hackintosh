@@ -502,7 +502,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           private_station=False, independent=False, policy=False, channel_map=False, home36=False,
           wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False, defer_home=False,
           peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False,
-          peer_start=False, late=False):
+          peer_start=False, late=False, home_receipts=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -523,6 +523,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not peer_start or setup, "Deferred controller check requires peer setup")
     require(not late or (peer_start and defer_home),
             "Attended startup requires the post-start controller check and join event history")
+    require(not home_receipts or (late and rx_evidence), "Receipt classes need the attended evidence build")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -591,6 +592,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         standby_flags.append("-DORCHARD_PEER_START")
     if late:
         standby_flags.append("-DORCHARD_PEER_LATE")
+    if home_receipts:
+        standby_flags.append("-DORCHARD_HOME_RECEIPTS")
     for name, obj in (("PeerVirtual", peer_object), ("PeerPort", port_object)):
         clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
                "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",

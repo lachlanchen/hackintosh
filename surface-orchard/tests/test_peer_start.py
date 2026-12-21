@@ -100,6 +100,8 @@ class Desktop(unittest.TestCase):
         air = request.air
         initial = air.peer_boot(self.live, [self.card]), air.linked_port([self.card]), self.session
         def sample(port=18, history=0x103, **changes):
+            if history == 0x103:
+                changes.setdefault("OrchardPeerDiscovery", 0x11800603)
             children = self.card["IORegistryEntryChildren"] + [
                 {"IOObjectClass":"OrchardPeerPort", "IORegistryEntryID":port,
                  "BSD Name":"awdl0", "HiddenInterface":True},
@@ -130,6 +132,20 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(request.postflight(initial, finder_bt=21), 0)
                 launch.assert_called_once_with(["/usr/bin/open", str(request.FINDER)], check=True, timeout=5)
                 launch.reset_mock()
+                for word in (None, 0x11800703, 0x11200503, 0x11100603):
+                    pending = sample(OrchardPeerDiscovery=word)
+                    if word is None:
+                        pending[0].pop("OrchardPeerDiscovery")
+                    registry.side_effect = [pending] * 21
+                    self.assertEqual(request.postflight(initial, finder_bt=21), 77)
+                    launch.assert_not_called()
+                    registry.side_effect = [offered, offered, offered] + [pending] * 19
+                    self.assertEqual(request.postflight(initial, finder_bt=21), 77)
+                    launch.assert_called_once()
+                    launch.reset_mock()
+                registry.side_effect = [sample(), sample(), sample(OrchardPeerDiscovery=0x11800703)]
+                self.assertRaises(ValueError, request.postflight, initial, finder_bt=21)
+                launch.assert_not_called()
                 registry.side_effect = [offered, offered, offered, sample(port=16)]
                 self.assertEqual(request.postflight(initial, finder_bt=21), 77)
                 launch.assert_called_once()
@@ -215,6 +231,19 @@ class Desktop(unittest.TestCase):
                     self.assertEqual(request.run(root, start=True, finder=True), 77)
                     result.assert_called_with(("boot", "link", "camera"), finder_bt=30)
                     home.assert_called_with()
+                    result.return_value = 77
+                    home.side_effect = None
+                    initial = request.air.peer_boot(self.live, [self.card]), request.air.linked_port([self.card]), self.session
+                    current.return_value = initial
+                    with (patch.object(ir.camera, "registry", return_value=[self.card]) as nodes,
+                          patch.object(request.air, "report", return_value=self.live),
+                          patch.object(request, "peer_desktop", return_value=None) as events,
+                          patch.object(request.time, "time", side_effect=[3,11,22,31])):
+                        self.assertEqual(request.run(root, start=True, finder=True), 77)
+                        events.assert_called_once_with("current", "en5", 3, 11)
+                        nodes.return_value = []
+                        self.assertEqual(request.run(root, start=True, finder=True), 77)
+                        events.assert_called_once()
 
     def test_helper_file_must_be_unique_and_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:

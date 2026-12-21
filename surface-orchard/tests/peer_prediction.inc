@@ -159,6 +159,7 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
                            t_u64 device,unsigned nanos,int narrow,unsigned fault)
 {
     const unsigned before=ingress.released;
+    const unsigned delivered=ingress.received;
     adapter.callbacks.moal_map_memory=rx_map;
     adapter.callbacks.moal_write_reg=rx_write;
     adapter.priv[1]->ops.process_rx_packet=wlan_ops_sta_process_rx_packet;
@@ -242,7 +243,7 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
     t_u8 n=1;
     assert(mlan_rx_process(&adapter,&n)==MLAN_STATUS_SUCCESS && n==1);
     assert(!ingress.detached && ingress.spare==p && ingress.released==before+1);
-    assert(!ingress.received && !ingress.sampled && !adapter.rx_pkts_queued);
+    assert(ingress.received==delivered && !ingress.sampled && !adapter.rx_pkts_queued);
     for (unsigned i=0;i<Storage;++i) assert(p->pbuf[i]==0xdd);
 }
 
@@ -730,6 +731,86 @@ static void predict_cross(const orchard_peer_binding *link,unsigned window,t_u64
 
 extern void peer_handoff_home(t_u64,_Bool,_Bool);
 
+#ifdef ORCHARD_HOME_RECEIPTS
+/* Pass adapter-addressed data through the same PCIe completion as the
+ * management test. No additional station policy or clock query. */
+static void home_receipt_ring(orchard_probe *p,int after)
+{
+    orchard_prediction *s=&p->prediction;
+    const t_u32 original=s->home,phase=s->target.phase,filter=s->filter.phase;
+    assert(!!(original&OrchardHomeTimed)==after && !adapter.orchard_policy.receipts);
+    const unsigned base=Rx_PD_SIZEOF((&adapter)),offset=base+sizeof(rxpd_extra_info);
+    assert(phase==(after ? OrchardPredictReceived : OrchardPredictListening));
+    ingress.normal=1;
+    for (unsigned n=0;n<2;++n) {
+        const unsigned received=ingress.received,released=ingress.released;
+        mlan_buffer *slot=card.rx_buf_list[ingress.progressed%RingSize];
+        t_u8 *hdr=rx_device_bytes(slot);
+        __builtin_memset(hdr,0,RxBytes);
+        store16(hdr,PCIE_INTF_HEADER_LEN+offset+70);
+        store16(hdr+2,MLAN_TYPE_DATA);
+        t_u8 *raw=hdr+PCIE_INTF_HEADER_LEN;
+        RxPD *pd=(RxPD *)raw;
+        pd->rx_pkt_length=70;
+        pd->rx_pkt_offset=offset;
+        pd->rx_info=(p->result.channel<<5)|BAND_5GHZ;
+        pd->flags=RXPD_FLAG_UCAST_PKT|RXPD_FLAG_EXTRA_HEADER|RXPD_FLAG_RADIOTAP_HEADER_EXTRA;
+        t_u8 *stamp=raw+base+__builtin_offsetof(rxpd_extra_info,timestamp);
+        stamp[0]=200; stamp[8]=1; stamp[10]=2; stamp[11]=3-n;
+        t_u8 *frame=raw+offset;
+        __builtin_memcpy(frame,p->result.local[0],6);
+        frame[6]=2; frame[11]=7; frame[12]=0x86; frame[13]=0xdd;
+        frame[14]=0x60; frame[19]=16; frame[20]=59; frame[21]=255;
+        if (!n) {
+            mlan_buffer probe={0};
+            probe.pbuf=hdr;
+            probe.data_offset=PCIE_INTF_HEADER_LEN;
+            probe.data_len=offset+70;
+            probe.total_pcie_buf_len=Storage;
+            probe.orchard_association=p->link;
+            __builtin_memcpy(probe.orchard_rx,p->generation,sizeof(probe.orchard_rx));
+            for (unsigned i=0;i<15;++i) {
+                mlan_buffer bad=probe;
+                const t_u64 saved=now;
+                switch (i) {
+                case 0: ++bad.orchard_rx[0]; break;
+                case 1: ++bad.orchard_rx[1]; break;
+                case 2: ++bad.orchard_association; break;
+                case 3: bad.status_code=1; break;
+                case 4: bad.data_offset=Storage; break;
+                case 5: bad.total_pcie_buf_len=1; break;
+                case 6: bad.pbuf=NULL; break;
+                case 7: frame[0]^=2; break;
+                case 8: pd->bss_type=MLAN_BSS_TYPE_WIFIDIRECT; break;
+                case 9: pd->flags^=RXPD_FLAG_UCAST_PKT; break;
+                case 10: s->target.phase=OrchardPredictRetired; break;
+                case 11: s->filter.phase=OrchardActionReleased; break;
+                case 12: now=p->result.requested_ns+100000000; break;
+                case 13: now=p->result.sampled_ns-1; break;
+                case 14: p->box.cancelled=1; break;
+                }
+                orchard_map_receive(&adapter,&bad,MLAN_TYPE_DATA);
+                if (i==7) frame[0]^=2;
+                if (i==9) pd->flags^=RXPD_FLAG_UCAST_PKT;
+                pd->bss_type=MLAN_BSS_TYPE_STA;
+                now=saved; s->target.phase=phase; s->filter.phase=filter; p->box.cancelled=0;
+                assert(s->home==original);
+            }
+        }
+        assert(queue_buffer(slot)==slot);
+        const t_u32 kinds=(1u<<ORCHARD_MAP_NARROW)|(n<<ORCHARD_MAP_WIDE);
+        assert(s->home==(original|(kinds<<(after ? 16 : 8))));
+        t_u8 count=1;
+        assert(mlan_rx_process(&adapter,&count)==MLAN_STATUS_SUCCESS && count==1);
+        assert(ingress.received==received+1 && ingress.released==released+1 &&
+               !adapter.rx_pkts_queued && ingress.spare==slot && !ingress.detached);
+        assert(s->target.phase==phase && s->filter.phase==filter &&
+               !adapter.orchard_policy.receipts && !s->count && !s->confirmed_ns && !p->publication.state);
+    }
+    ingress.normal=0;
+}
+#endif
+
 /* No sender supplied by the controller. A claimed interface can wait
  * for one valid sync, not use a reply as a clock or an egress grant. */
 static void home_listen(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
@@ -766,9 +847,16 @@ static void home_listen(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
                 assert(s->home==(high|(bad==HomeBadTime ? 15u : 7u)));
 #endif
             }
+#ifdef ORCHARD_HOME_RECEIPTS
+            home_receipt_ring(p,0);
+#endif
             predict_packet(&candidate,fields,tsf*1000,1,0,0);
             assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns &&
-                   orchard_aw_same_peer(&s->peer,&candidate) && s->home==HomeReceipt);
+                   orchard_aw_same_peer(&s->peer,&candidate) && (s->home&255)==HomeReceipt);
+#ifdef ORCHARD_HOME_RECEIPTS
+            home_receipt_ring(p,1);
+            assert(s->home==(0x303000u|HomeReceipt));
+#endif
         }
         now=p->result.requested_ns+100000000;
         peer_handoff_home(now,0,0);
@@ -1192,7 +1280,12 @@ static void prediction_cases(t_u8 fields[77])
     watch_round=0;
     const unsigned before_home=ingress.progressed;
     home_listen(&first,&second,fields);
+#ifdef ORCHARD_HOME_RECEIPTS
+    assert(ingress.progressed==before_home+HomeLast+1+4 && ingress.received==4);
+    puts("Home receipt classes: four station completions, 30 refusals. No timing grant.");
+#else
     assert(ingress.progressed==before_home+HomeLast+1);
+#endif
     adapter.region_channel[0]=(region_chan_t){0};
     for (unsigned i=0;i<RingSize;++i) {
         const mlan_buffer *p=card.rx_buf_list[i];

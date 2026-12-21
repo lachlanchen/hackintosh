@@ -68,26 +68,48 @@ def validate_copy(body, node):
             "Incomplete board read or changed PCI state. Do not retry.")
 
 
-def collect(parent, helper):
+def output_ready(out, pending):
+    # Match request_capture.m before recording any request. A local file
+    # failure must not consume the one opportunity on this boot.
+    fd = out.fileno()
+    info = os.fstat(fd)
+    flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+    volume = os.fstatvfs(fd)
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() != 0 and
+            info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600 and
+            info.st_size == out.tell() == 0 and (flags & os.O_ACCMODE) == os.O_WRONLY and
+            not flags & os.O_APPEND and os.path.samestat(info, pending.lstat()) and
+            volume.f_frsize > 0 and volume.f_bavail * volume.f_frsize >= LENGTH,
+            "Need an empty private output and space for the whole image. No request sent.")
+    return info
+
+
+def collect(parent, helper, login):
+    from check_gp106_vbios import _unchanged, read_saved
+
     directory = private_folder(parent, "board")
     pending, path = directory / "incomplete", directory / "board.rom"
     with os.fdopen(os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "wb") as out:
-        original = os.fstat(out.fileno())
-        require(subprocess.run([*ADMIN, helper, "--capture"], stdout=out, timeout=30).returncode == 0,
-                "No verified board result. Do not retry on this boot.")
-        out.flush()
-        os.fsync(out.fileno())
-    with os.fdopen(os.open(pending, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
-        info = os.fstat(src.fileno())
-        require(os.path.samestat(original, info) and info.st_nlink == 1 and info.st_size == LENGTH and
-                info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600, "Output changed")
-        body = src.read(LENGTH + 1)
-    node, = ir.camera.registry("-c", "OrchardGP106Qualification", 1)
-    validate_copy(body, node)
-    require(os.path.samestat(info, pending.lstat()), "Private result changed")
-    os.link(pending, path, follow_symlinks=False)
-    pending.unlink()
-    require(os.path.samestat(info, path.lstat()) and path.read_bytes() == body, "Board readback changed")
+        original = output_ready(out, pending)
+        with gpu_pending(login, label="Surface ROM"):
+            require(subprocess.run([*ADMIN, helper, "--capture"], stdout=out, timeout=30).returncode == 0,
+                    "No verified board result. Do not retry on this boot.")
+            out.flush()
+            os.fsync(out.fileno())
+            info = os.fstat(out.fileno())
+            require(os.path.samestat(original, info) and info.st_nlink == 1 and info.st_size == LENGTH and
+                    info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600 and
+                    _unchanged(info, pending.lstat()), "Output changed")
+            body = read_saved(pending)
+            node, = ir.camera.registry("-c", "OrchardGP106Qualification", 1)
+            validate_copy(body, node)
+            require(_unchanged(info, pending.lstat()), "Private result changed")
+            os.link(pending, path, follow_symlinks=False)
+            pending.unlink()
+            published = path.lstat()
+            require(os.path.samestat(info, published) and published.st_nlink == 1 and
+                    published.st_mode == info.st_mode and published.st_uid == info.st_uid and
+                    read_saved(path) == body and _unchanged(published, path.lstat()), "Board readback changed")
     return path
 
 
@@ -113,8 +135,7 @@ def attended(root, mounts, pair):
         require(answer == "BOARD" and time.monotonic()-start < 60 and check_live() == (login, profile) and
                 lease.base.mounted_identity(mounts) == pair and reader(root) == helper and
                 time.monotonic()-start < 75, "Confirmation or live state changed. No request.")
-        with gpu_pending(login, label="Surface ROM"):
-            path = collect(root / "private", helper)
+        path = collect(root / "private", helper, login)
         print("Verified two passes, release and private readback:", path.relative_to(root))
         print("Untrusted diagnostic data. No flashing, NVRAM writes or GPU execution.")
         print("Review offline without another hardware request: ./orchard gpu-review", path.relative_to(root))

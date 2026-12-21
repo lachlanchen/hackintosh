@@ -41,6 +41,9 @@ void acceptedPeer(Context *,const orchard_peer_registration &);
 unsigned takePeerSignal(Context *,uint64_t);
 #endif
 uint32_t homeTurn(Context *,uint64_t,bool,bool &);
+#ifdef ORCHARD_HOME_RECEIPTS
+uint32_t homeReceipts(Context *,uint64_t);
+#endif
 bool queueObservation(Context *,const orchard_peer_registration &,const orchard_observation &,bool,
                       const orchard_local_schedule *);
 bool queueConfirmation(Context *,const orchard_peer_registration &,const orchard_confirmation &);

@@ -6,6 +6,7 @@ import subprocess
 import time
 
 import check_airdrop as air
+from check_continuity import peer_desktop
 import fusion_state as state
 import independent_devices as auto
 import independent_infrared as ir
@@ -107,6 +108,7 @@ def postflight(original, *, finder_bt=None):
         if time.monotonic() >= deadline:
             break
         if (previous and evidence and previous[1] == evidence and
+                air.discovery_closed(previous[0], node, required=claim is not None) and
                 evidence[2:] == (air.INFRA_ROLE, air.AWDL_ROLE, (air.WIFI_TYPE, air.WIFI_TYPE, 3))):
             if finder_bt is not None and not opened:
                 # Apple's first check can precede the offer. Request the real
@@ -116,8 +118,9 @@ def postflight(original, *, finder_bt=None):
                         "Camera or Bluetooth changed. Do not retry.")
                 # Camera inspection can take longer than a link transition.
                 latest = ir.camera.registry("-c", "MarvellW8897Controller", 6)
-                require(current_pair(latest) == pair and time.monotonic() < deadline,
-                        "Station, peer or timing changed. Do not retry.")
+                require(current_pair(latest) == pair and air.discovery_closed(node, latest[0]) and
+                        time.monotonic() < deadline,
+                        "Station, peer, filter or timing changed. Do not retry.")
                 subprocess.run(["/usr/bin/open", str(FINDER)], check=True, timeout=5)
                 opened = pair
                 previous = None
@@ -125,7 +128,7 @@ def postflight(original, *, finder_bt=None):
                 continue
             if claim is not None and air.explain_creation(previous[0], node):
                 print("Apple requested the paired port. Local Wi-Fi and AWDL roles observed twice.")
-                print("No transfer proof. Check ./orchard airdrop and complete a recipient test.")
+                print("Filter release confirmed. This does not verify timing, a peer link or file delivery.")
                 return 0
         if turn == 20:
             break
@@ -133,7 +136,7 @@ def postflight(original, *, finder_bt=None):
         time.sleep(0.5)
     if previous:
         air.explain_creation(previous[0], node)
-    print("No stable Apple claim and matching Wi-Fi roles. Do not repeat the startup request.")
+    print("Apple claim, matching Wi-Fi roles or filter release not confirmed. Do not repeat the startup request.")
     return 77
 
 
@@ -163,5 +166,16 @@ def run(usb=None, *, start=False, finder=False):
         result = subprocess.run([*ADMIN, helper, "--start-once"], timeout=80).returncode
         if result or not finder:
             return result or postflight(original)
+        start = time.time()
         result = postflight(original, finder_bt=bt)
-        return result or air.observe()
+        if not result:
+            return air.observe()
+        end = time.time()
+    # Nothing above this point should wait for log storage. Do not hold
+    # the shared hardware lock while formatting historical observations.
+    station, link, _ = original
+    nodes = ir.camera.registry("-c", "MarvellW8897Controller", 6)
+    if air.linked_port(nodes) == link and air.peer_boot(air.report() or {}, nodes) == station:
+        note = peer_desktop(station[0], link[0], start, end)
+        print("Peer service after request:", note or "Unavailable or no matching failure. Decision unknown.")
+    return result

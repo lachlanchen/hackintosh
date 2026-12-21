@@ -3,6 +3,30 @@
 
 #ifdef ORCHARD_ENGINE_PATHS
 #import <IOKit/IOCFUnserialize.h>
+#ifdef ORCHARD_BOARD_CAPTURE
+#import <IOKit/IOCFSerialize.h>
+
+// The diagnostic property is much larger than the user's inline buffer.
+// Exercise both IOKit encodings with the entire fixed-size window.
+static void captureTransport(void) {
+    const NSUInteger count=0x90000;
+    NSMutableData *window=[NSMutableData dataWithLength:count];
+    uint8_t *p=window.mutableBytes;
+    for (NSUInteger i=0;i<count;++i) p[i]=(uint8_t)(i^(i>>8)^(i>>16));
+    p[0]=0x55; p[1]=0xaa;
+    for (int binary=0;binary<2;++binary) {
+        NSData *encoded=CFBridgingRelease(IOCFSerialize((__bridge CFDataRef)window,
+                                          binary ? kIOCFSerializeToBinary : 0));
+        assert(encoded.length>count);
+        id decoded=CFBridgingRelease(IOCFUnserializeWithSize(encoded.bytes,encoded.length,NULL,0,NULL));
+        assert([decoded isKindOfClass:NSData.class] && [window isEqualToData:decoded]);
+        p[count-1]^=1;
+        assert(![window isEqualToData:decoded]);
+        p[count-1]^=1;
+    }
+    puts("GP106 capture: IOKit decoded both full generated windows, including the final byte.");
+}
+#endif
 
 // Exercise the installed IOKit number decoder, not just NSNumber literals.
 static NSNumber *wireNumber(uint32_t value,unsigned bits,bool binary) {
@@ -30,6 +54,7 @@ static void transport(NSMutableDictionary *d,NSString *key,uint32_t value,Qualif
 static void boardReports(NSDictionary *prior) {
     NSMutableDictionary *d=prior.mutableCopy;
 #ifdef ORCHARD_BOARD_CAPTURE
+    captureTransport();
     d[@"OrchardLayoutPolicy"]=@"capture-v10";
     d[@"OrchardBoardBudget"]=@"two-passes-v1";
     d[@"OrchardBoardState"]=@"surface-image-and-released";

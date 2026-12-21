@@ -372,6 +372,7 @@ class StationCheck(unittest.TestCase):
         for last,card,bt,rc in ((state,full,9,0),(state,replaced,9,77),(state,full,None,77),
                  (state,dict(full, OrchardPeerCreateHistory=3),9,77),
                  (state,dict(full, OrchardPeerCreateHistory=263),9,77),
+                 (state,dict(full, OrchardPeerDiscovery=0x11800703),9,77),
                  (dict(state,fusion_receipt=True),full,9,77),
                  (dict(state,boot_session="changed"),full,9,77),(dict(state,fusion_peer=False),full,9,77),
                  (state,dict(full,OrchardPeerFirmwareBit15=True),9,77),
@@ -571,6 +572,49 @@ class StationCheck(unittest.TestCase):
             self.assertIn("Unconfirmed",report(value))
         for bits in (None,True,1,3,258,512):
             self.assertIn("Unconfirmed",report(0x1080061f,bits))
+
+    def test_only_confirmed_release_survives_a_claim(self):
+        def record(phase, action, flags=31):
+            return dict(OrchardPeerCreateHistory=259,
+                        OrchardPeerDiscovery=0x11000000 | phase<<20 | action<<8 | flags)
+        self.assertTrue(check.discovery_closed({}, {}))
+        self.assertFalse(check.discovery_closed({}, {}, required=True))
+        for phase in range(16):
+            for action in range(8):
+                node = record(phase, action)
+                self.assertEqual(check.discovery_closed(node, node, required=True),
+                                 action == 6 and 4 <= phase <= 9)
+        released = record(8, 6)
+        for other in ({}, record(4, 6), record(8, 6, 3), record(8, 7),
+                      released | dict(OrchardPeerCreateHistory=3),
+                      released | dict(OrchardPeerDiscovery=True)):
+            self.assertFalse(check.discovery_closed(other, released))
+            self.assertFalse(check.discovery_closed(released, other))
+
+    def test_home_receipts_require_one_claim_and_synchronized_histories(self):
+        def sample(first, last, flags=31):
+            return dict(OrchardPeerCreateHistory=259, OrchardPeerDiscovery=0x11800600 | flags,
+                        OrchardPeerHomeReceipts=0x31000000 | last<<16 | first<<8 | flags)
+        self.assertIsNone(check.home_receipts({}, {}))
+        for first in range(128):
+            for last in range(128):
+                node = sample(first, last)
+                report = check.home_receipts(node, node)
+                common = report.split("both sides: ")[1].split(".")[0]
+                self.assertEqual("32-bit" in common, bool(first & last & 16))
+                self.assertEqual("64-bit" in common, bool(first & last & 32))
+                self.assertIn("Not a calibrated clock", report)
+        quiet = sample(1, 0, 3)
+        self.assertIn("plain. No timed", check.home_receipts(quiet, quiet))
+        original = sample(16, 16)
+        self.assertNotIn("stable", check.home_receipts(original, original))
+        for other in (sample(128,0), sample(0,128), sample(4,1,3), sample(4,0,1), sample(16,16,5),
+                      dict(original, OrchardPeerDiscovery=0x1180060f),
+                      dict(original, OrchardPeerDiscovery=0x1080061f), dict(original, OrchardPeerCreateHistory=1),
+                      dict(original, OrchardPeerHomeReceipts=True), dict(original, OrchardPeerHomeReceipts=0x3210101f)):
+            self.assertIn("No stable", check.home_receipts(original, other))
+            self.assertIn("No stable", check.home_receipts(other, other))
+        self.assertIn("No stable", check.home_receipts(sample(1, 0), original))
 
     def test_discovery_reasons_require_version_and_corresponding_progress(self):
         for version in (0x10,0x11,0x12):
