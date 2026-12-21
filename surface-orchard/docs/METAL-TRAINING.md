@@ -1,5 +1,12 @@
 # Local regression training on macOS
 
+**December 21, 2026, 24G720, plain internal macOS.** The rebuilt test
+checked 4,096 values on the Intel Metal device. The 512-row regression
+completed 200 MPSGraph updates in 0.55 s, with loss going from 4.739
+to 1.23e-11. The separate six-row example below also passed. The
+GTX preflight did not find a GP106 endpoint on this boot. None of these
+numbers are NVIDIA or CUDA results.
+
 From the project directory, build and fit the [example dataset](../gpu/examples/linear.json):
 
 ```sh

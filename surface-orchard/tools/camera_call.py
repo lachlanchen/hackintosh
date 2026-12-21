@@ -12,7 +12,9 @@ import camera_runtime as camera
 SUFFIX = f"/{camera.IDENTIFIER}.systemextension/Contents/MacOS/OrchardFrontExtension"
 # Unified logging can name an export path rather than the installed copy.
 BUILDS = {UUID("055E301F-75BB-389F-B827-C1ED28FDA3A3"): 11,
-          UUID("442A6021-6D24-3913-A2A9-2D06791FEBFE"): 12}
+          UUID("442A6021-6D24-3913-A2A9-2D06791FEBFE"): 12,
+          UUID("438B95FA-4BE6-33F0-B566-987F4CC8A447"): 13}
+INSTRUMENTED = (12, 13)
 POOL = "Orchard color stream: sustained sample allocation or conversion failure"
 STATUS = {"idle", "streaming", "stream stopped", "stream idle timeout", "stream shutdown unconfirmed",
           "stream stopped for power transition", "station mapping changed", "watchdog unavailable"}
@@ -36,10 +38,10 @@ def recent(raw, boot, start, end):
         if (not start <= when < end or not isinstance(path, str) or not path.endswith(SUFFIX) or
                 not isinstance(message, str)):
             continue
-        if build == 12 and message == POOL:
-            counts["pool"] += 1
-        elif build == 12 and re.fullmatch(r"Orchard color stream ended: read=[0-9a-fA-F]{1,8}", message):
-            counts["read"] += 1
+        if build in INSTRUMENTED and message == POOL:
+            counts[build,"pool"] += 1
+        elif build in INSTRUMENTED and re.fullmatch(r"Orchard color stream ended: read=[0-9a-fA-F]{1,8}", message):
+            counts[build,"read"] += 1
         elif row.get("subsystem") == "com.apple.cmio" and ACTIVITY.match(message):
             counts[build] += 1
     return counts
@@ -72,16 +74,19 @@ def report(minutes):
     except (OSError, ValueError, subprocess.SubprocessError):
         print("Camera log unavailable. No call or frame assessment.")
         return 77
-    print(f"Last {minutes} min, this boot: Camera 12 activity records {found[12]}, "
-          f"terminal read errors {found['read']}, sustained sample failures {found['pool']}.")
+    print(f"Last {minutes} min, this boot:")
+    for build in INSTRUMENTED:
+        print(f"Camera {build} activity records {found[build]}, terminal read errors {found[build,'read']}, "
+              f"sustained sample failures {found[build,'pool']}.")
     if found[11]:
         print(f"Camera 11 activity records {found[11]}. That release lacks the new error reports.")
     print("Registry status can outlast a call. Activity is not frame delivery. No camera opened.")
-    if found["pool"] or found["read"] or any(status not in NORMAL for status in states):
+    if (any(found[b,"pool"] or found[b,"read"] for b in INSTRUMENTED) or
+            any(status not in NORMAL for status in states)):
         print("Local camera issue indicated. Do not restart the extension during a call.")
         return 77
-    if not found[12]:
-        print("No Camera 12 stream activity retained. Result unknown.")
+    if not any(found[b] for b in INSTRUMENTED):
+        print("No instrumented stream activity retained. Result unknown.")
         return 77
     print("No local failure identified in these records. App, connection and remote picture not tested.")
     return 0

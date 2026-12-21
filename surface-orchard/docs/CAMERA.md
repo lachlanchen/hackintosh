@@ -8,7 +8,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | `OrchardCamera.kext` builds, links against 24G720 | done |
 | Legacy auxiliary kext | attached on the recovery boot, absent on the measured front-scene boot |
 | Front sensor identity probe | passed on physical CAMF on 24G720: OV5693 chip ID 0x5690, shutdown readback succeeded |
-| Orchard Camera viewer | build 11 installed; front and rear video formats verified on Auto |
+| Orchard Camera viewer | [build 13](#video-call-recovery) installed and active; front and rear formats verified on plain boot |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
@@ -2190,7 +2190,9 @@ later reported a stopped stream. Neither observation establishes that fresh
 frames reached the remote party. There was no matching camera extension
 crash. An earlier encoder crash belonged to another app.
 
-Notarized build 12 is installed and active on the original Surface. No
+The notarized viewer and extension were upgraded first to build 12 and
+then to build 13 on the original Surface. Both activated without restart.
+The private build 12 rollback archive restored and verified before the swap. No
 kernel extension or EFI change. The viewer and extension must match.
 With the viewer closed, `./orchard cameras` reported 640 x 480 front and
 800 x 600 rear at 24 fps, Enhanced on both and only the rear mirrored.
@@ -2209,6 +2211,32 @@ This enumerates formats, not sensor throughput. A live call is still needed.
   six surfaces for 25 more ticks, releasing them, brief and persistent lock
   contention, invalid reads and one-shot IR. These are host fixtures.
 
+**Build 13.** The Intel path reconstructs green and filters rear chroma
+for four same-color Bayer sites at a time. It only loads the populated
+sites, uses the same reflected borders and arithmetic order, and leaves
+incomplete groups to the scalar loop. There is no change to camera
+exposure, optics, sensor format, white-balance policy or privacy controls.
+Output and balance state matched byte for byte over 3,232 generated
+cases including the scalar path, prior build, -O2, -O3, -Os and a
+separate address/undefined-behavior sanitizer run.
+
+Run `bash scripts/build_camera.sh call-timing` for a camera-free
+[host timing test](../tests/camera_call_timing.m). It uses the release
+optimization level, synthetic RAW10 fields and actual Core Video surfaces.
+The client retains the four previous samples while requesting a fresh one.
+On this Surface, three runs per build in balanced order, 120 scheduled
+slots per side per run, gave these median per-run results:
+
+| Enhanced, milliseconds | 12 median | 13 median | 12 p95 | 13 p95 |
+|---|---:|---:|---:|---:|
+| Front | 6.07 | 4.08 | 7.24 | 5.03 |
+| Rear | 16.42 | 13.31 | 19.06 | 16.69 |
+
+Neither version missed a 41.67 ms slot in those runs. This measures
+conversion and sample creation only, excluding the receiver, hardware
+read, client encoder, display and network. A live WeChat call on build
+13 is unverified. Do not use these samples as a physical frame rate.
+
 For a video-call retest, keep the viewer closed. Distinguish your local
 preview, the other person's received picture and their video on your
 screen. If only their video freezes, that alone says nothing about
@@ -2218,8 +2246,10 @@ Run `./orchard camera-call` soon after a freeze. This checks the current
 driver state and three minutes of local video events on this boot.
 `--minutes N` accepts 1 to 60. It neither connects to a camera nor reads
 any chat history. No images, client names or raw messages are printed.
-Build 11's activity counts are separate from build 12, even if macOS
-identifies a build by its export location. A timeout can persist in the
+Records are separated by executable ID for builds 11, 12 and 13, even
+if macOS identifies a build by its export location. Replaying the
+earlier call window counted 113 activity records from build 11 alone.
+A timeout can persist in the
 registry after a stream closes. A recorded error does not, by itself,
 identify which app was using the camera. Code 77 means a problem or
 missing evidence. Zero means build 12 activity with no recognized local

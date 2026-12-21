@@ -34,7 +34,7 @@ def describe_fusion_camera(data, version, active):
     if version == active and version in PASSIVE_RELEASES:
         print(f"Viewer and active camera extension: build {version}. No stream tested.")
     else:
-        print("Matching build 11 or 12 viewer and active extension not confirmed.")
+        print("Matching viewer and active extension not confirmed. Expected build:", " or ".join(PASSIVE_RELEASES))
     if not data.get("station_video") and data.get("fusion_trial") != "auto":
         print("Use ordinary macOS for front and rear video.")
 

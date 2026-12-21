@@ -177,6 +177,31 @@ static float estimate(float a, float b, float curvature)
     return (a+b) * .5f + clamp(curvature * .25f, -limit, limit);
 }
 
+#ifdef OC_FOUR_PIXELS
+// One Bayer phase at a time. Only the alternating chroma sites (including
+// their reflected border) are initialized, so never fetch the gaps.
+static inline __m128 sites4(const float *p)
+{
+    return (__m128){p[0],p[2],p[4],p[6]};
+}
+
+static inline void put_sites4(float *p, __m128 v)
+{
+    p[0]=v[0]; p[2]=v[1]; p[4]=v[2]; p[6]=v[3];
+}
+
+static inline __m128 magnitude4(__m128 v)
+{
+    return _mm_andnot_ps(_mm_set1_ps(-0.f),v);
+}
+
+static inline __m128 estimate4(__m128 a, __m128 b, __m128 curvature, __m128 difference)
+{
+    __m128 limit = difference*.5f + 4.f;
+    return (a+b)*.5f + _mm_min_ps(_mm_max_ps(curvature*.25f,-limit),limit);
+}
+#endif
+
 static void reconstruct(Lines *rows, unsigned w, int h, int y, unsigned blue)
 {
     const float *u2 = rows->mosaic[reflect(y-2,h) % 5] + 2;
@@ -188,7 +213,26 @@ static void reconstruct(Lines *rows, unsigned w, int h, int y, unsigned blue)
     const int first = (y ^ (blue >> 1) ^ blue) & 1;
     // Blend two Hamilton-Adams style estimates. Steep changes downweight
     // interpolation across the edge. A noise floor avoids hard direction flips.
-    for (int x = first; x < (int)w; x += 2) {
+    int x = first;
+#ifdef OC_FOUR_PIXELS
+    for (; x+6 < (int)w; x+=8) {
+        __m128 site = sites4(m+x);
+        __m128 left = sites4(m+x-1), right = sites4(m+x+1);
+        __m128 up = sites4(u+x), down = sites4(d+x);
+        __m128 cx = 2.f*site - sites4(m+x-2) - sites4(m+x+2);
+        __m128 cy = 2.f*site - sites4(u2+x) - sites4(d2+x);
+        __m128 ex = magnitude4(left-right), ey = magnitude4(up-down);
+        __m128 gx = estimate4(left,right,cx,ex), gy = estimate4(up,down,cy,ey);
+        __m128 dx = 12.f + ex + magnitude4(cx), dy = 12.f + ey + magnitude4(cy);
+        __m128 wx = dy*dy / (dx*dx + dy*dy);
+        __m128 value = gy + wx*(gx-gy);
+        __m128 a = first ? left : value, b = first ? value : right;
+        _mm_storeu_ps(g+x-first,_mm_unpacklo_ps(a,b));
+        _mm_storeu_ps(g+x-first+4,_mm_unpackhi_ps(a,b));
+        put_sites4(delta+x,site-value);
+    }
+#endif
+    for (; x < (int)w; x += 2) {
         float cx = 2*m[x] - m[x-2] - m[x+2], cy = 2*m[x] - u2[x] - d2[x];
         float gx = estimate(m[x-1], m[x+1], cx), gy = estimate(u[x], d[x], cy);
         float dx = 12 + fabsf(m[x-1]-m[x+1]) + fabsf(cx);
@@ -217,7 +261,27 @@ static void filter_chroma(Lines *rows, int w, int h, int y, unsigned blue)
     }
     const float *m = chroma[1], *g = green[1];
     float *restrict dst = rows->filtered[y % 3] + 1;
-    for (ptrdiff_t x = first; x < w; x += 2) {
+    ptrdiff_t x = first;
+#ifdef OC_FOUR_PIXELS
+    for (; x+6 < w; x+=8) {
+        __m128 color = sites4(m+x), luma = sites4(g+x);
+        __m128 sum = _mm_setzero_ps(), total = _mm_set1_ps(1.25f);
+        __m128 inverse = 1.f / (2304.f + .8f*_mm_max_ps(_mm_setzero_ps(),luma));
+        // Keep neighbor order identical to the scalar path, including
+        // the two sequential multiplications by the green difference.
+        for (int i=0; i<3; ++i) {
+            for (int dx=-2; dx<=2; dx+=2) {
+                if (!dx && i==1) continue;
+                __m128 dc = sites4(chroma[i]+x+dx)-color, dg = sites4(green[i]+x+dx)-luma;
+                __m128 t = _mm_max_ps(_mm_setzero_ps(),1.f - (dc*dc + .18f*dg*dg)*inverse);
+                sum += t*t*dc;
+                total += t*t;
+            }
+        }
+        put_sites4(dst+x,color + sum/total);
+    }
+#endif
+    for (; x < w; x += 2) {
         float sum = 0, total = 1.25f;
         const float inverse = 1 / (2304 + .8f*fmaxf(0, g[x]));
         for (int i = 0; i < 3; ++i) {

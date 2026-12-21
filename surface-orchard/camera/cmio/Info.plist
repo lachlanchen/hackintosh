@@ -7,7 +7,7 @@
   <key>CFBundlePackageType</key><string>SYSX</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>
-  <key>CFBundleVersion</key><string>12</string>
+  <key>CFBundleVersion</key><string>13</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSSystemExtensionUsageDescription</key><string>Provide Surface front and rear video to authorized apps and a separately approved infrared still to Orchard Camera.</string>
   <key>CMIOExtension</key><dict>

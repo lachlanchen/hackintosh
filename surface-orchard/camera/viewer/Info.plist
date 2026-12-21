@@ -7,7 +7,7 @@
 <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
 <key>CFBundleIconFile</key><string>OrchardCamera.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>12</string>
+  <key>CFBundleVersion</key><string>13</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSCameraUsageDescription</key><string>Show a local preview of the selected camera, including a separately authorized infrared still.</string>

@@ -270,6 +270,13 @@ compile_stream() {
 }
 
 case $what in
+  call-timing)
+    xcrun clang -target x86_64-apple-macos15.0 -isysroot "$sdk" -fobjc-arc -O3 -Wall -Wextra -Werror \
+      -Icamera/core -Icamera/cmio tests/camera_call_timing.m camera/cmio/FrontSamples.m \
+      camera/core/{oc_isp,oc_enhance}.c -framework Foundation -framework CoreVideo \
+      -framework CoreMedia -o "$out/test-call-timing"
+    "$out/test-call-timing"
+    ;;
   ir-pattern|ir-trial|ir-preview)
     pattern=$(mktemp -d "$out/ir-pattern.XXXXXXXX")
     python3 tools/ov7251_profile.py "${ORCHARD_OV7251_SOURCE:?provide pinned OV7251 source}" --pattern-build "$pattern"
@@ -441,5 +448,5 @@ case $what in
   kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|ir-guard) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|mapped-board|mapped-lease|mapped-pmu|mapped-audit|mapped-gpio|mapped-independent|mapped-passive|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|mapped-board|mapped-lease|mapped-pmu|mapped-audit|mapped-gpio|mapped-independent|mapped-passive|normal-field|tools|viewer|cmio|call-timing|test|all]" >&2; exit 2 ;;
 esac
