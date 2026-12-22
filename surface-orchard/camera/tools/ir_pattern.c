@@ -62,7 +62,7 @@ static int test(io_service_t s,io_iterator_t it,int request) {
     if (geteuid()!=0 || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return 77;
 #ifdef ORCHARD_IR_LOCAL
     if (!irConfirm(CFSTR("Orchard Camera: one passive infrared still"),
-            CFSTR("The test pattern passed. Confirm only if the white indicator went out and both lights are off. Click Still in Orchard Camera within 30 seconds. No emitter or saved photo."),
+            CFSTR("Test pattern passed. Continue only if both lights are off and Surface Infrared Camera is selected. After Allow, click Still once immediately in Orchard Camera. Do not wait for a countdown. Approval lasts at most 30 seconds. No emitter or saved photo."),
             CFSTR("Allow one still")) ||
         !IOIteratorIsValid(it) || !checked(s,CFSTR("tested"))) return 77;
 #else

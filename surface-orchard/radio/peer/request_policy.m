@@ -85,6 +85,9 @@ static bool ready(io_service_t card,io_service_t pump) {
         number(card,CFSTR("IOLinkStatus"),3) && number(card,CFSTR("OrchardStationRoleResult"),1) &&
 #ifdef ORCHARD_PEER_LATE
         number(card,CFSTR("OrchardPeerFirmwareBit15"),2) &&
+#ifdef ORCHARD_PEER_RELAY
+        !property(card,CFSTR("OrchardPeerBindHistory")) &&
+#endif
         !property(card,CFSTR("OrchardPeerCreateHistory")) &&
         !property(card,CFSTR("OrchardPeerStartHistory")) &&
         !property(card,CFSTR("OrchardPeerSetupHistory"));
@@ -114,6 +117,10 @@ static int submitRecorded(io_service_t card,io_service_t pump,uid_t uid,off_t *c
     if (!peerProgress(STDOUT_FILENO,uid,cursor,"accepted\n")) return 77;
     fprintf(stderr,"Peer request accepted. This is not a transfer.\n");
     const char *const events[]={"prepared\n","attached\n","published\n","paired\n"};
+#ifdef ORCHARD_PEER_RELAY
+    const char *const transitions[]={"registered\n","addressed\n","bound\n"};
+    unsigned observed=0;
+#endif
     const uint64_t start=clock_gettime_nsec_np(CLOCK_MONOTONIC);
     unsigned last=0;
     for (unsigned i=0;i<120 && start;++i) {
@@ -126,6 +133,23 @@ static int submitRecorded(io_service_t card,io_service_t pump,uid_t uid,off_t *c
             const unsigned step=[value unsignedIntValue];
             if (![value isEqual:@(step)] || step<8 || step>11 || step<last) break;
             // Do not interpolate intermediate events missed between polls.
+#ifdef ORCHARD_PEER_RELAY
+            if (step>=10) {
+                id bind=property(card,CFSTR("OrchardPeerBindHistory"));
+                if (bind) {
+                    if (![bind isKindOfClass:NSNumber.class] ||
+                        CFGetTypeID((__bridge CFTypeRef)bind)!=CFNumberGetTypeID() ||
+                        CFNumberIsFloatType((__bridge CFNumberRef)bind)) break;
+                    const unsigned n=[bind unsignedIntValue];
+                    if (![bind isEqual:@(n)] || n<1 || n>3 || n<observed) break;
+                    if (step==10 && last<10 && !peerProgress(STDOUT_FILENO,uid,cursor,events[2])) return 77;
+                    if (n>observed && !peerProgress(STDOUT_FILENO,uid,cursor,transitions[n-1])) return 77;
+                    if (step==10) last=10;
+                    observed=n;
+                } else if (observed) break;
+                if (step==11 && observed!=3) break;
+            }
+#endif
             if (step>last && !peerProgress(STDOUT_FILENO,uid,cursor,events[step-8])) return 77;
             if (step==11) return 0;
             last=step;

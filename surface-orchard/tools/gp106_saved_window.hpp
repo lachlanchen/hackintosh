@@ -45,6 +45,10 @@ inline int report(firmware::Bytes b,bool window,bool review) {
         std::puts("Not a full bank or board window. No bank count or placement estimate.");
         return 77;
     }
+#ifdef ORCHARD_HOST_PREOS
+    if (g.nested) std::puts("PCI: nested NVIDIA records, then separate terminal EFI. No EFI gap.");
+    if (g.opaquePreos) std::puts("PRE_OS: no v1 interface. DEVINIT comparison only, not executable.");
+#endif
     std::printf("E0 count: %u.\n",g.banks);
 #ifdef ORCHARD_EFI_PACKING
     using Check=CacheGeometry::Check;
@@ -68,6 +72,9 @@ inline int report(firmware::Bytes b,bool window,bool review) {
     std::puts(same ? "Matches the One estimate only." : "Estimate differs from One.");
 #ifdef ORCHARD_EFI_PACKING
     if (review) {
+#ifdef ORCHARD_HOST_PREOS
+        if (g.opaquePreos) return 77;
+#endif
         const bool bounds=same && (!g.combined || g.combined==g.init);
         if (!bounds || g.check!=Check::measured || !g.biosData || g.conflicts) {
             std::puts("Structure, paired version, placement or source checks incomplete. Keep the private capture.");

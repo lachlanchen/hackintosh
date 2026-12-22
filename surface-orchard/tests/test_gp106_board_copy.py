@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from contextlib import nullcontext
 
 import gp106_board_copy as board
 import gp106_imports as imports
@@ -19,6 +20,42 @@ NODE = dict(OrchardLayoutPolicy="capture-v10", OrchardBoardBudget="two-passes-v1
 
 
 class Copy(unittest.TestCase):
+    def test_power_report_alone_does_not_request_authorization_or_hardware(self):
+        with (patch.object(board, "reader", return_value="helper") as find,
+              patch.object(board, "check_live") as live,
+              patch.object(board.subprocess, "run", return_value=subprocess.CompletedProcess([], 77)) as run):
+            self.assertEqual(board.power_status(), 77)
+            find.assert_called_once_with(board.lease.base.ROOT, power=True)
+            run.assert_called_once_with(["helper", "--result"], timeout=10)
+            live.assert_not_called()
+
+    def test_power_status_checks_recovery_graphics_and_post_release(self):
+        initial = ({"boot_session": "matching"}, "relay.cfg")
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(board, "HELPERS", Path(tmp)),
+              patch.object(board, "check_live", return_value=initial),
+              patch.object(board, "reader", return_value="helper"),
+              patch("peer_start.verified_media", return_value=(("usb", "backup"), "pair")) as media,
+              patch.object(board.lease.base, "mounted_identity", return_value="changed") as identity,
+              patch.object(board.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
+              patch("builtins.input", return_value="STATUS") as answer,
+              patch.object(board.graphics_health, "trial_check", side_effect=ValueError("graphics")) as graphics,
+              patch.object(board, "gpu_pending", return_value=nullcontext()) as pending):
+            (Path(tmp)/"request-trial").touch()
+            self.assertRaisesRegex(ValueError, "graphics", board.power_status, "usb")
+            media.assert_called_once_with("usb", profile="relay.cfg", live=True)
+            graphics.side_effect = None
+            self.assertRaisesRegex(ValueError, "changed", board.power_status, "usb")
+            identity.return_value = "pair"
+            answer.return_value = "BOARD"
+            self.assertRaisesRegex(ValueError, "Not confirmed", board.power_status, "usb")
+            pending.assert_not_called()
+            self.assertFalse(any("--observe-power" in c.args[0] for c in run.call_args_list))
+            answer.return_value = "STATUS"
+            self.assertEqual(board.power_status("usb"), 0)
+            pending.assert_called_once_with(initial[0], label="GTX power status")
+            self.assertEqual(run.call_args_list[-2].args[0], [*board.ADMIN, "helper", "--observe-power"])
+            self.assertEqual(run.call_args.args[0], ["helper", "--result"])
+
     def test_graphics_warning_blocks_board_before_private_capture(self):
         login = ({"boot_session": "matching"}, "peer.cfg")
         with (tempfile.TemporaryDirectory() as tmp, patch.object(board, "HELPERS", Path(tmp)),
@@ -124,6 +161,18 @@ class Copy(unittest.TestCase):
             source = exe.rename(root / "actual")
             exe.symlink_to(source)
             self.assertRaises(ValueError, board.reader, root)
+
+    def test_power_imports_allow_only_removing_the_board_boolean(self):
+        unchanged = dict.fromkeys((f"symbol{i}" for i in range(325)), "provider")
+        audited = unchanged | {"_kOSBooleanFalse": "provider"}
+        expected = sha256("\n".join(sorted(audited)).encode("ascii")).hexdigest()
+        with patch.object(imports, "AUDIT_IMPORTS", expected):
+            imports.verify_power_imports(unchanged)
+            incomplete = unchanged.copy()
+            incomplete.pop("symbol101")
+            for bad in (audited, incomplete, incomplete | {"_kOSBooleanFalse": "provider"},
+                        incomplete | {"extra": "provider"}):
+                self.assertRaises(ValueError, imports.verify_power_imports, bad)
 
     def test_profile_requires_exact_import_delta(self):
         extra = {"__ZN6OSData9withBytesEPKvj":"com.apple.kpi.libkern","_proc_selfpid":"com.apple.kpi.bsd"}

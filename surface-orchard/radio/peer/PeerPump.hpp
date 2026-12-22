@@ -74,6 +74,9 @@ private:
 #ifdef ORCHARD_PEER_START
     uint32_t reportedStart=0;
 #endif
+#ifdef ORCHARD_PEER_RELAY
+    uint32_t reportedBind=0;
+#endif
 #ifdef ORCHARD_PEER_SETUP
     uint32_t reportedSetup=0;
 #endif

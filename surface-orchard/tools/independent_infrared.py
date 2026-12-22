@@ -20,10 +20,12 @@ LIGHT = (state.WHITE, "idle", "locked", "locked")
 STANDBY = (state.WHITE, state.STANDBY, PATTERN_ARMED, "locked")
 TESTED = (state.WHITE, state.STANDBY, state.BARS, "tested")
 DONE = (*TESTED[:3], state.EXPOSED)
+CONSUMED = (*TESTED[:3], "consumed")
+CANCELLED = (*TESTED[:3], "expired")
 STEPS = (("ir-pulse", state.IDLE, LIGHT), ("ir-standby", LIGHT, STANDBY),
          ("ir-pattern", STANDBY, TESTED), ("ir-still", TESTED, state.ARMED))
 LOCAL = {"ir-guard": "11a72f0e817e17f1b41d1605a0016aca7ec20b880b21215c794f007435dfcda6",
-         "ir-still": "0e3b1faafb0b84c1756a27872e85632c98a18a20805284a2f2e4adda09fe9ed9"}
+         "ir-still": "6003a7b1554cc5da10b60a1813f2ce134c57bf2695120ba8dd09fdfa714e1cde"}
 
 
 class ExpiredStill(ValueError):
@@ -36,8 +38,14 @@ def phase(nodes, now):
             "No independent passive camera with valid mapping")
     cam, = nodes[0]["IORegistryEntryChildren"]
     status = state.check_camera(cam, passive=True)
-    require(status in (state.IDLE, LIGHT, STANDBY, TESTED, state.ARMED, DONE) and
+    require(status in (state.IDLE, LIGHT, STANDBY, TESTED, state.ARMED, DONE, CANCELLED) and
             (value == "rgb-ready" or status == state.IDLE), "Interrupted or expired IR check. Do not retry.")
+    if status == CANCELLED:
+        # readLive cancels the ticket under the camera lock before color starts.
+        # An elapsed deadline, a power event or a failed open isn't that handoff.
+        require("InfraredPreviewDeadlineUS" not in cam and
+                "stream stopped" in (cam["FrontCaptureStatus"], cam["RearCaptureStatus"]),
+                "IR cancellation without a clean color shutdown. Do not retry.")
     if status == state.ARMED:
         remaining = cam["InfraredPreviewDeadlineUS"] - now
         if remaining <= 0:
@@ -115,30 +123,54 @@ def preview_state(identity):
 
 def view_once(session, identity):
     value, remaining = preview_state(identity)
-    if value != state.ARMED or not remaining:
+    if value not in (CONSUMED, DONE) and (value != state.ARMED or not remaining):
         print("No active IR approval. Do not retry.")
         return 77
-    # The existing viewer rechecks authorization on click, not on activation.
-    print(f"Click Still once now, even if the old label says locked ({remaining / 1e6:.1f}s remaining). "
-          "Verify the indicator goes off.", flush=True)
     end = time.monotonic() + remaining / 1e6 + 4
-    subprocess.run(["/usr/bin/open", str(camera.VIEWER)], check=True, timeout=5)
+    if value == state.ARMED:
+        # The signed viewer rechecks authorization on click, never on activation.
+        print(f"Click Still once now ({remaining / 1e6:.1f}s remaining). Verify the indicator goes off.", flush=True)
+        subprocess.run(["/usr/bin/open", str(camera.VIEWER)], check=True, timeout=5)
+    taken = value in (CONSUMED, DONE)
+    stopped_once = value == DONE
     while time.monotonic() < end:
-        value, remaining = preview_state(identity)
         if value == DONE:
+            taken = stopped_once = True
             if not camera_clients_present():
                 require(snapshot() == (session, identity, DONE), "Unconfirmed IR release. Do not retry.")
                 print("Driver reports passive exposure stopped and camera client closed. "
                       "Check the still in the viewer; no image was read here.")
                 return 0
-        elif value == state.ARMED:
-            if not remaining:
-                break
-        elif value != (*TESTED[:3], "consumed"):
+        elif value == CONSUMED and not stopped_once:
+            taken = True
+        elif value != state.ARMED or taken or not remaining:
             break
         time.sleep(0.5)
+        value, remaining = preview_state(identity)
     print("No confirmed IR completion and release. Check the indicator. Do not retry.")
     return 77
+
+
+def viewer_seal():
+    from camera_archive import FILES
+    from update_camera_app import inventory
+    app = camera.VIEWER
+    require(app.resolve(strict=True) == app, "Unexpected viewer path")
+    before = app.lstat()
+    files = inventory(app)
+    require(files.keys() == FILES and os.path.samestat(before, app.lstat()), "Camera app changed")
+    return before.st_dev, before.st_ino, files
+
+
+def handoff(session, identity, seal, build, team):
+    # The helper already sampled the armed ticket. Repeating stapler, spctl
+    # and kmutil here can cost much of its 30 s (or shorter) lifetime.
+    attend()
+    camera.require_active_release(team, build)
+    require(camera.run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip() == session and
+            not stopped({"boot_session": session}) and viewer_seal() == seal,
+            "Boot or signed viewer changed. Do not retry.")
+    return view_once(session, identity)
 
 
 def prepare_still(first, *, viewer=False, local=False):
@@ -150,10 +182,11 @@ def prepare_still(first, *, viewer=False, local=False):
     require(camera_wiring(), "Surface camera wiring not confirmed")
     build = camera.release_build(camera.EXT)
     require(build in camera.PASSIVE_RELEASES, "Unsupported camera release")
+    seal = viewer_seal() if viewer else None
     team = camera.verify_stream_release((build,))
     if viewer:
         from surface_orchard import formats
-        require(camera.VIEWER.resolve(strict=True) == camera.VIEWER and formats(build, "sealed") == 0,
+        require(viewer_seal() == seal and formats(build, "sealed") == 0,
                 "Expected signed viewer and all three camera formats. No indicator request.")
     require(subprocess.run(["/usr/bin/sudo", "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
             "Use sudo -v in the local terminal before this test")
@@ -183,6 +216,8 @@ def prepare_still(first, *, viewer=False, local=False):
     for action, before, after in STEPS:
         attend()
         helpers()
+        if viewer and after == state.ARMED:
+            require(viewer_seal() == seal, "Viewer changed before approval. No request.")
         require(snapshot() == (session, identity, before), "Camera or boot changed. No further request.")
         if local:
             require(actions == local_tools(), "IR dialog helpers changed. Do not retry.")
@@ -194,14 +229,8 @@ def prepare_still(first, *, viewer=False, local=False):
         else:
             subprocess.run([*ADMIN, *actions[action]], check=True, timeout=60)
         if viewer and after == state.ARMED:
-            # Authentication and the local prompts can take time. Recheck
-            # the install before the final camera and 30-second lease check.
-            require(camera.VIEWER.resolve(strict=True) == camera.VIEWER and
-                    camera.verify_stream_release((build,)) == team, "Viewer changed. Do not retry.")
-            attend()
+            return handoff(session, identity, seal, build, team)
         require(snapshot() == (session, identity, after), "Unconfirmed IR transition. Do not retry.")
-    if viewer:
-        return view_once(session, identity)
     print("On Surface Infrared Camera, click Still once now. Verify the light goes off.", flush=True)
     return 0
 
@@ -220,6 +249,9 @@ def run(*, prepare=False, viewer=False, local=False):
         print("Passive IR not available on this driver. No camera access requested.")
         return 77
     if not prepare:
+        if current[2] == CANCELLED:
+            print("Independent passive IR: request cancelled, color stopped. No IR image confirmed. Do not retry.")
+            return 77
         label = {state.IDLE: "idle", LIGHT: "indicator cycled", STANDBY: "standby",
                  TESTED: "bars verified", state.ARMED: "armed", DONE: "exposure stopped"}
         print("Independent passive IR:", label[current[2]], "No sensor request or image check.")

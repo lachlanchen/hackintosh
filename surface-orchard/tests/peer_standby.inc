@@ -96,7 +96,18 @@ static void standbyTurns() {
         auto *port=s.client();
         assert(port && !port->accepted && !port->peer->binding.adapter);
         if (which==fast) assert(p->arm(&c,&h,21));
+#ifdef ORCHARD_PEER_RELAY
+        fire();
+        assert(!c.bindReport && !port->published() && !s.owner.stopping());
+        port->open=port->base=true;
+        for (unsigned i=1;i<=3;++i) {
+            fire();
+            assert(c.bindReport==i && c.startReport==10 && !port->accepted);
+            assert(port->published()==(i==3) && !s.owner.stopping());
+        }
+#else
         port->open=port->base=port->peer->bsd=true;
+#endif
         fire();
         if (which==delayed || which==noJoin) {
             now+=88000000000ULL;

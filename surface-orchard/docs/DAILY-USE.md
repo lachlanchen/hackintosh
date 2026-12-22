@@ -136,6 +136,19 @@ events instead of assigning a failure to the wrong adapter. On Ready
 the local advertising, scanning and user-activity listeners were present.
 No cross-device paste was confirmed.
 
+**Plain boot, December 22.** After the Steady stall, a new observation
+found the Marvell link up, Apple Wi-Fi power on, Bluetooth stable and
+the advertising, scanning and activity listeners active. The AirDrop
+listener was present, but no matching AWDL pair or Apple claim. The
+BSD medium was still Ethernet on this daily driver. The check did not
+read a clipboard, select a device or send a file. A separate
+`./orchard wifi-link --https --sustain` run returned HTTP 200 on all
+six samples over two minutes through the same Marvell join on 36.
+The default interface was unchanged at every check. Camera 13 advertised
+front 640 x 480 and rear 800 x 600, both at 24 fps, Enhanced on both
+and mirror on the rear only. No camera was opened. Touch was running.
+The plain Type Cover reported 400 ms but no guard marker.
+
 **Plain boot, December 21.** A Mac-first AirDrop check found the built-in
 Bluetooth controller powered, the Marvell station active in CoreWLAN
 and the AppKit action available. The BSD medium still reported Ethernet.

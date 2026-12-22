@@ -9,6 +9,13 @@
 #include <fcntl.h>
 #include <errno.h>
 
+#ifdef ORCHARD_PMU_STATUS
+static bool outputReady(uid_t owner) {
+    struct stat st;
+    return owner && !stat("/dev/console",&st) && owner==st.st_uid &&
+        isatty(STDOUT_FILENO) && tcgetpgrp(STDOUT_FILENO)==getpgrp();
+}
+#else
 static const size_t bytes=0x90000;
 
 static bool outputReady(uid_t owner) {
@@ -19,6 +26,7 @@ static bool outputReady(uid_t owner) {
         (st.st_mode&07777)==0600 && !st.st_size && lseek(fd,0,SEEK_CUR)==0;
 }
 
+#endif
 typedef struct { uid_t owner; uint64_t video; } CaptureSession;
 
 static bool attended(CaptureSession session) {
@@ -43,8 +51,12 @@ static bool attended(CaptureSession session) {
 }
 
 static bool present(io_service_t service,QualificationReport stage) {
+#ifdef ORCHARD_PMU_STATUS
+    return service &&
+#else
     return service && [property(service,CFSTR("OrchardLayoutPolicy")) isEqual:@"capture-v10"] &&
         [property(service,CFSTR("OrchardBoardBudget")) isEqual:@"two-passes-v1"] &&
+#endif
         snapshot(service)==stage && recordedTable() && allowedBoot() && fallbackReady() &&
         snapshot(service)==stage;
 }
@@ -56,9 +68,31 @@ static bool advance(CaptureSession session,io_service_t s,QualificationReport st
         present(s,next) && attended(session);
 }
 
+#ifdef ORCHARD_PMU_STATUS
+static bool powerResult(io_service_t s) {
+    if (!s || snapshot(s)!=PowerObserved) return false;
+    id value=property(s,CFSTR("OrchardPmuStatus"));
+    if (![value isKindOfClass:NSNumber.class]) return false;
+    unsigned word=[value unsignedIntValue], reason=orchard_power_reason(word);
+    static const char *const names[]={"","reset","IMEM scrub","DMEM scrub","both memories scrubbing",
+        "core busy","external busy","core and external busy","unknown idle bits","halt interrupt flag",
+        "alias flag","other control flags","quiet capacity sample"};
+    if (!reason || reason>=sizeof(names)/sizeof(*names) || !exactNumber(value,word) ||
+        snapshot(s)!=PowerObserved) return false;
+    fprintf(stderr,"GP106 power controller: %s.\n",names[reason]);
+    if (reason==OrchardQuiet) fprintf(stderr,"IMEM %u, DMEM %u (256-byte blocks).\n",
+                                      word&511,(word>>9)&511);
+    return true;
+}
+#endif
+
 static bool collect(io_service_t s) {
     struct stat st;
+#ifdef ORCHARD_PMU_STATUS
+    if (stat("/dev/console",&st) || !outputReady(st.st_uid)) return false;
+#else
     if (fstat(STDOUT_FILENO,&st) || !outputReady(st.st_uid)) return false;
+#endif
     CaptureSession session={st.st_uid,0};
     io_service_t video=uniqueService("OrchardFrontVideo");
     if (!video) return false;
@@ -70,6 +104,11 @@ static bool collect(io_service_t s) {
     if (!advance(session,s,WaitingForMemory,CFSTR("QualifyTrainingMemory"),WaitingForSize)) return false;
     fprintf(stderr,"Host pages released.\n");
     if (!advance(session,s,WaitingForSize,CFSTR("InspectGP106Inventory"),InitNeeded)) return false;
+#ifdef ORCHARD_PMU_STATUS
+    fprintf(stderr,"Cold marker confirmed. Checking power-controller status once.\n");
+    if (!advance(session,s,InitNeeded,CFSTR("ObserveGP106Power"),PowerObserved)) return false;
+    return powerResult(s) && present(s,PowerObserved) && outputReady(session.owner) && attended(session);
+#else
     fprintf(stderr,"Cold marker confirmed. Reading the fixed window twice.\n");
     if (!advance(session,s,InitNeeded,CFSTR("CaptureSurfaceGP106ROM"),BoardCopied)) return false;
     NSData *image=property(s,CFSTR("OrchardGP106BoardCopy"));
@@ -89,19 +128,38 @@ static bool collect(io_service_t s) {
         sent+=(size_t)n;
     }
     return !fsync(STDOUT_FILENO) && present(s,BoardCopied) && attended(session);
+#endif
 }
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
+#ifdef ORCHARD_PMU_STATUS
+        const bool request=argc==2 && !strcmp(argv[1],"--observe-power");
+        if (argc==2 && !strcmp(argv[1],"--result")) {
+            io_service_t service=uniqueService("OrchardGP106Qualification");
+            bool ok=powerResult(service);
+            if (service) IOObjectRelease(service);
+            fprintf(stderr,"%s\n",ok ? "Cached status only. No new GPU request." :
+                    "No released power result in this boot. No GPU request.");
+            return ok ? 0 : 77;
+        }
+#else
         const bool request=argc==2 && !strcmp(argv[1],"--capture");
+#endif
         if (!request && argc!=1) return 2;
         io_service_t service=uniqueService("OrchardGP106Qualification");
         bool ok=present(service,WaitingForIdentity);
         if (request && ok) ok=collect(service);
         if (service) IOObjectRelease(service);
+#ifdef ORCHARD_PMU_STATUS
+        fprintf(stderr,"%s\n",request ?
+            (ok ? "PCI released. No firmware read or GPU execution." : "Status stopped. Do not retry.") :
+            (ok ? "Power observer ready. No request." : "No eligible power observer. No request."));
+#else
         fprintf(stderr,"%s\n",request ?
             (ok ? "PCI released. Board data only, no GPU execution." : "Capture stopped. Do not retry.") :
             (ok ? "Board reader ready. No request." : "No eligible board reader. No request."));
+#endif
         return ok ? 0 : 77;
     }
 }

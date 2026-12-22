@@ -97,7 +97,7 @@ def check(folder, files):
 
 def libraries(folder, *, board=False, paths=False, roles=False,drain=False,lease=False,pmu=False,
               audit=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False,one=False,
-              independent=False, policy=False, share=False, capture=False):
+              independent=False, policy=False, share=False, capture=False, power_state=False):
     require(not roles or paths,"Role survey requires the combined engine build")
     require(not drain or roles,"Power window requires the role survey")
     require(not lease or drain,"Retained mapper requires the power-aware reader")
@@ -113,6 +113,8 @@ def libraries(folder, *, board=False, paths=False, roles=False,drain=False,lease
     require(not policy or independent,"Manual policy read requires independent startup")
     require(not share or policy,"Early peer requires the reviewed policy profile")
     require(not capture or (share and independent and one),"Capture requires independent startup")
+    require(not power_state or (share and independent and one and not capture),
+            "Status requires independent startup without a ROM reader")
     require(not step or proof,"Step requires startup review")
     require(not proof or span,"Proof requires physical station BARs")
     require(not span or mirror,"Span requires full-window checks")
@@ -122,7 +124,7 @@ def libraries(folder, *, board=False, paths=False, roles=False,drain=False,lease
                pmu=pmu and not audit,audit=audit and not pace,pace=pace and not owner,
                owner=owner and not mirror,mirror=mirror and not span,span=span and not proof,proof=proof and not step,
                step=step and not bridge,bridge=bridge and not dock,dock=dock and not one,
-               one=one and not capture,capture=capture)
+               one=one and not (capture or power_state),capture=capture,power_state=power_state)
     radio = verify_radio(folder/RADIO, mapped=True, clock=True, fusion=True, roles=roles, peer=one,
                          independent=independent)
     symbols = nm(folder/APP/"Contents/MacOS/OrchardFrontVideo","-uj")

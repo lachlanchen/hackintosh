@@ -9,6 +9,9 @@
 #ifdef ORCHARD_PMU_WINDOW
 #include "PmuReport.h"
 #endif
+#ifdef ORCHARD_PMU_STATUS
+#include "PmuStatus.h"
+#endif
 
 typedef enum {
     Stop, WaitingForIdentity, WaitingForMemory, Released, WaitingForSize,
@@ -17,6 +20,9 @@ typedef enum {
     , BoardBlocked, BoardChecked
 #ifdef ORCHARD_BOARD_CAPTURE
     , BoardCopied
+#endif
+#ifdef ORCHARD_PMU_STATUS
+    , PowerObserved
 #endif
 #ifdef ORCHARD_BOARD_AUDIT
     , UnusedRetired
@@ -144,6 +150,21 @@ static QualificationReport report(NSDictionary *d) {
 #endif
     id state=d[@"OrchardBoardState"], version=d[@"OrchardBoardVersion"];
     id images=d[@"OrchardBoardImages"], preos=d[@"OrchardBoardPreOS"];
+#ifdef ORCHARD_PMU_STATUS
+    if (![d[@"OrchardLayoutPolicy"] isEqual:@"state-v11"] ||
+        ![d[@"OrchardBoardBudget"] isEqual:@"one-status-v1"] || version || images || preos ||
+        d[@"OrchardInitBlocks"] || d[@"OrchardCombinedBlocks"] || d[@"OrchardPmuResult"] ||
+        d[@"OrchardPmuGeometry"] || d[@"OrchardBoardFingerprint"] || d[@"OrchardGP106BoardCopy"] ||
+        d[@"OrchardLayoutRefusal"] || d[@"OrchardTrailerPower"]) return Stop;
+    id status=d[@"OrchardPmuStatus"];
+    if (status || [state isEqual:@"power-observed-and-released"]) {
+        if (prior!=InitNeeded || ![state isEqual:@"power-observed-and-released"] ||
+            ![status isKindOfClass:NSNumber.class]) return Stop;
+        uint32_t word=[status unsignedIntValue];
+        return exactNumber(status,word) && orchard_power_reason(word) ? PowerObserved : Stop;
+    }
+    if (prior==InitNeeded) return [state isEqual:@"waiting-for-local-request"] ? InitNeeded : Stop;
+#else
 #ifdef ORCHARD_BOOT_LIMITS
     id init=d[@"OrchardInitBlocks"], both=d[@"OrchardCombinedBlocks"];
 #ifdef ORCHARD_PMU_WINDOW
@@ -189,6 +210,7 @@ static QualificationReport report(NSDictionary *d) {
             [state isEqual:@"unrecognized-and-released"]) return BoardBlocked;
         return Stop;
     }
+#endif
     NSString *expected=prior==Released || prior==UnknownEngines ? @"not-applicable" : @"awaiting-inventory";
 #ifdef ORCHARD_BOARD_AUDIT
     if (prior==WaitingForIdentity && [state isEqual:expected] &&

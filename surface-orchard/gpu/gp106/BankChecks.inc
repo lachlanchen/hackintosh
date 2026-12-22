@@ -63,18 +63,28 @@ bool samePointers(const Reader &r) {
         if (t[0]=='i' && t[1]==2 && le16(t+2)>=0x19 && le16(data+off+0x17)!=0x1c20)
             return false;
     }
-    if (l.directory.offset>=limit && data[l.directory.offset-bias]==1) return false;
+    // The nested Surface chain has no address correction: the unadjusted
+    // lookup is exactly the successful one. No such case in the loader.
+#if defined(ORCHARD_EFI_CACHE_SURVEY) && defined(ORCHARD_HOST_PREOS)
+    const bool direct=r.nested && bias==0;
+#else
+    constexpr bool direct=false;
+#endif
+    if (!direct && l.directory.offset>=limit && data[l.directory.offset-bias]==1) return false;
     const Application *apps[]={&l.devinit,&l.preos};
     for (const auto *a:apps) {
         if (!a->boot.bytes) continue;
         const auto desc=a->boot.offset-48;
-        if (desc>=limit && !fallsBack(data+desc-bias)) return false;
+        if (!direct && desc>=limit && !fallsBack(data+desc-bias)) return false;
     }
     // The optional PRE_OS app table must not redirect the DEVINIT data
     // destinations that the primary app already supplied.
     const auto &a=l.preos;
     if (a.data.bytes) {
         const auto *hdr=data+a.data.offset+a.args;
+        // nvgpu ignores a non-v1 interface header. Compare DEVINIT only
+        // in that case, and report the missing PRE_OS evidence separately.
+        if (direct && hdr[0]!=1) return true;
         if (hdr[0]!=1 || hdr[1]!=4 || hdr[2]!=8 || 4u+8u*hdr[3]>a.data.bytes-a.args)
             return false;
         for (unsigned i=0;i<hdr[3];++i)

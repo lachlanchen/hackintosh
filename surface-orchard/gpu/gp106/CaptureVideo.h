@@ -2,7 +2,7 @@
 #pragma once
 #import <Foundation/Foundation.h>
 
-// Allow only the two terminal IR states accepted by the attended reader.
+// Accept only the terminal IR states supported by the attended reader.
 // A closed colour stream alone does not rule out a pending passive exposure.
 static inline bool captureVideoQuiet(NSDictionary *p,uint64_t expected,uint64_t observed) {
     if (!expected || expected!=observed || ![p isKindOfClass:NSDictionary.class] ||
@@ -21,5 +21,11 @@ static inline bool captureVideoQuiet(NSDictionary *p,uint64_t expected,uint64_t 
            (ready && [p[@"InfraredLightStatus"] isEqual:@"white indicator GPIO cycled"] &&
             [p[@"InfraredIDStatus"] isEqual:@"OV7251 standby; SC_REG5 zero"] &&
             [p[@"InfraredPatternStatus"] isEqual:@"OV7251 vertical bars verified"] &&
-            [p[@"InfraredPreviewStatus"] isEqual:@"passive exposure stopped"]);
+            ([p[@"InfraredPreviewStatus"] isEqual:@"passive exposure stopped"]
+#ifdef ORCHARD_PMU_STATUS
+             || ([p[@"InfraredPreviewStatus"] isEqual:@"expired"] &&
+                 ([p[@"FrontCaptureStatus"] isEqual:@"stream stopped"] ||
+                  [p[@"RearCaptureStatus"] isEqual:@"stream stopped"]))
+#endif
+            ));
 }

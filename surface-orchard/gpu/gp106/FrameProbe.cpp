@@ -56,11 +56,13 @@ struct Source {
     View identity() { return map(pages[0],0); }
 #ifdef ORCHARD_BOARD_WINDOW
     View control() { return map(pages[2],0x88000); }
+#ifndef ORCHARD_PMU_STATUS
     View board(uint32_t offset) {
         if ((offset & 4095) || offset >= sizeof(BoardScratch)) return {};
         return map(pages[3],0x300000+offset);
     }
     bool unmapBoard() { return drop(pages[3]); }
+#endif
 #ifdef ORCHARD_PMU_WINDOW
     View power() { return map(pages[3],pmu::page); }
 #endif
@@ -185,7 +187,11 @@ bool vacant(Source &source,uint32_t base,View id,View top,View fifo,
 #if defined(ORCHARD_INVENTORY_ONLY) || defined(ORCHARD_COLD_COPY)
 #include "InventoryProbe.inc"
 #ifdef ORCHARD_BOARD_WINDOW
+#ifdef ORCHARD_PMU_STATUS
+#include "PowerWindow.inc"
+#else
 #include "BoardWindow.inc"
+#endif
 #endif
 #endif
 #ifndef ORCHARD_INVENTORY_ONLY

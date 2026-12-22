@@ -31,6 +31,7 @@ INACTIVE_TREE = "0a9f93d1dc89bb3e1948b6c0831eda2a0f8a25360e983d6fea2b9b2cca836fa
 MENU = "a8a0dece78fb820be75eabb017eea0f57b27720cc192af1ccb32aa1a828b3dfc"
 VISIT_MENU = "6ba89e2c7ce98ad8ac69de2a7e2c0fedf1949c39d77b771403255058cd5cdbdd"
 STEADY_MENU = "68dfb488cb8af53d7fef8796d9e6dc9f32db0ff3ccebe4d4b575b67fda4b4e78"
+RELAY_MENU = "e8229e53dfbbd17b175e5f7207e7b4caa89bcda042fd085ce9183fe2c2cdfdfa"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
@@ -93,8 +94,9 @@ def dispatch():
     return True
 
 
-def menu(*, visit=False, steady=False):
-    pins = (STEADY_MENU,) if steady else (VISIT_MENU, STEADY_MENU) if visit else (MENU, VISIT_MENU, STEADY_MENU)
+def menu(*, visit=False, steady=False, relay=False):
+    revisions = (MENU, VISIT_MENU, STEADY_MENU, RELAY_MENU)
+    pins = revisions[3 if relay else 2 if steady else 1 if visit else 0:]
     return agent("wifi-menu", "Menu", "OrchardWiFi") and sha256(existing()[1]).hexdigest() in pins
 
 
@@ -136,7 +138,8 @@ def check_usb(usb, *, recommend=True, live=None):
     direct = direct_entries(usb)
     if live is not None:
         selected = [row for row in direct if row[0].slug + ".cfg" == live]
-        if live not in ("run.cfg", "visit.cfg", "steady.cfg") or len(selected) != 1 or recommend:
+        from independent_devices import DESKTOP
+        if live not in DESKTOP or len(selected) != 1 or recommend:
             raise ValueError("Need one matching desktop entry for a live check")
     has_cache_check = os.path.lexists(usb / "gpu")
 
@@ -189,15 +192,15 @@ def check_usb(usb, *, recommend=True, live=None):
         if not recommend:
             return
         # Audit archived payloads without directing the user back to stalled boots.
-        stalled = {"peer", "run", "visit"}
+        stalled = {"peer", "run", "visit", "steady"}
         preferred = next((t for t, _, _ in reversed(direct) if t.slug not in stalled), None)
         if direct[-1][0].slug == "peer":
             print("Peer: macOS progress-bar stall reported. Do not retry that profile.")
-        if direct[-1][0].slug in ("run", "visit"):
-            print("Run and Visit: desktop stalls reported. Do not retry peer startup on either profile.")
-        if preferred and preferred.slug == "steady":
-            print("Steady files matched. Check the installed helpers and recovery pair before boot:")
-            print('  ./orchard check-defaults --usb "$KINGSTON" --steady')
+        if direct[-1][0].slug in ("run", "visit", "steady"):
+            print("Run, Visit and Steady: desktop stalls reported. Do not retry peer startup.")
+        if preferred and preferred.slug == "relay":
+            print("Relay files matched. Check the installed helpers and recovery pair before boot:")
+            print('  ./orchard check-defaults --usb "$KINGSTON" --relay')
         elif preferred:
             print(f"Kingston GRUB defaults to Ubuntu. Use configfile /{preferred.slug}.cfg with no second hotkey.")
         else:
@@ -220,26 +223,31 @@ def run_inputs(usb, profile="run.cfg"):
     peer.check_launcher()
     print(f"  OK: {profile} files, recovery pair, desktop peer helper and signed AirDrop launcher.")
     ir.helpers()
-    if profile in ("visit.cfg", "steady.cfg"):
+    if profile in ("visit.cfg", "steady.cfg", "relay.cfg"):
         ir.local_tools()
         print("  OK: local indicator and consent dialogs. No Terminal answers needed for IR.")
     print("  OK: passive infrared helpers. No light or camera request.")
-    capture.check_archive(usb)
-    data = capture.verified_slot(usb, pair[0][0])
-    state, body = ("blank", b"") if data == capture.ARMED else capture.decode(data)
-    if len(body) == board.LENGTH:
-        print("  NOTE: complete USB copy present. Use gpu-rom --save instead of a live GTX read.")
+    if profile == "relay.cfg":
+        board.reader(root, power=True)
+        print("  OK: GTX status-only helper, no cache slot, ROM request or automatic GPU action.")
     else:
-        board.reader(root)
-        print(f"  OK: GTX capture helper; USB cache: {state}. No board request.")
+        capture.check_archive(usb)
+        data = capture.verified_slot(usb, pair[0][0])
+        state, body = ("blank", b"") if data == capture.ARMED else capture.decode(data)
+        if len(body) == board.LENGTH:
+            print("  NOTE: complete USB copy present. Use gpu-rom --save instead of a live GTX read.")
+        else:
+            board.reader(root)
+            print(f"  OK: GTX capture helper; USB cache: {state}. No board request.")
     if peer.lease.base.mounted_identity(mounts) != pair:
         raise ValueError("Recovery volumes changed during desktop preflight")
 
 
-def check(esp=None, *, usb=None, run=False, visit=False, steady=False):
-    if sum((run, visit, steady)) > 1 or ((run or visit or steady) and usb is None):
+def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=False):
+    desktop = sum((run, visit, steady, relay))
+    if desktop > 1 or (desktop and usb is None):
         raise ValueError("Verify one desktop profile with its Kingston mount")
-    name = "Steady" if steady else "Visit" if visit else "Run"
+    name = "Relay" if relay else "Steady" if steady else "Visit" if visit else "Run"
     if not os.getuid() or not os.geteuid():
         raise ValueError("Check the login jobs as the desktop user, without sudo")
     data = report()
@@ -259,7 +267,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False):
     checks = {
         "Recorded macOS 24G720": lambda: data.get("macos_build") == "24G720",
         "Normal radio dispatch, helper files and job": dispatch,
-        "Native Wi-Fi menu for next login": lambda: menu(visit=visit, steady=steady),
+        "Native Wi-Fi menu for next login": lambda: menu(visit=visit, steady=steady, relay=relay),
         "Camera startup files and job": camera_job,
         "Matching camera viewer and active extension": lambda: bool(verify_stream_release(PASSIVE_RELEASES)),
         "Surface touch agent": touch,
@@ -298,10 +306,8 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False):
     if usb is not None:
         from check_restart import route_present
         try:
-            if steady:
-                run_inputs(usb, "steady.cfg")
-            elif visit:
-                run_inputs(usb, "visit.cfg")
+            if relay or steady or visit:
+                run_inputs(usb, name.lower() + ".cfg")
             elif run:
                 run_inputs(usb)
             else:
@@ -310,7 +316,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False):
                 print("  CHECK: USB automatic startup needs AC and independent en1 as the primary route.")
                 passed = False
         except (OSError, ValueError, KeyError, plistlib.InvalidFileException, subprocess.SubprocessError) as exc:
-            print(f"  CHECK: {name} preflight:" if run or visit or steady else "  CHECK: Kingston defaults:", exc)
+            print(f"  CHECK: {name} preflight:" if desktop else "  CHECK: Kingston defaults:", exc)
             passed = False
     if esp is None:
         print("EFI not checked. --efi accepts the existing read-only internal mount.")
@@ -326,10 +332,10 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False):
             print("For normal macOS, power on directly on AC and sign in within three minutes.")
         if esp is not None and usb is not None:
             print("Plain boot: disconnect Kingston while powered off. No CFG command or separate adapter required.")
-    if run or visit or steady:
+    if desktop:
         if passed:
-            if steady:
-                print("Steady inputs verified: configfile /steady.cfg with no second hotkey. Recheck devices after login.")
+            if relay:
+                print("Relay inputs verified: configfile /relay.cfg with no second hotkey. Recheck devices after login.")
             else:
                 print(f"{name} archived inputs verified. Desktop stalls reported. Do not retry peer startup.")
         else:

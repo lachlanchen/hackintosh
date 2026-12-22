@@ -175,6 +175,25 @@ class Automatic(unittest.TestCase):
         self.loaded += f"{state.WIFI} (1.0.0) {auto.VISIT_UUID}\n"
         self.assertNotIn("auto_steady", self.observation())
 
+    def test_relay_uses_the_new_station_without_a_gpu_or_live_request(self):
+        self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.RELAY_UUID)
+        data = self.observation()
+        self.assertTrue(state.station_matches(data, [self.card]))
+        self.assertFalse(data["auto_gtx_loaded"])
+        self.assertNotIn("fusion_next", data)
+        full = dict(data, auto_passive=True)
+        self.assertEqual(state.automatic_profile(full), "relay.cfg")
+        for key in ("auto_relay", "auto_late", "auto_passive"):
+            self.assertEqual(state.automatic_profile(full | {key: 1}), "private channel observer")
+        for key in ("auto_steady", "auto_visit"):
+            self.assertEqual(state.automatic_profile(full | {key: True}), "private channel observer")
+        self.loaded += f"{state.GPU} (0.1.0) {auto.CAPTURE_UUID}\n"
+        self.assertFalse(self.observation()["auto_gtx_loaded"])
+        self.loaded = self.loaded.replace(auto.CAPTURE_UUID, auto.POWER_UUID)
+        self.assertTrue(self.observation()["auto_gtx_loaded"])
+        self.loaded += f"{state.WIFI} (1.0.0) {auto.STEADY_UUID}\n"
+        self.assertNotIn("auto_relay", self.observation())
+
     def test_peer_station_is_independent_and_cannot_grant_manual_requests(self):
         self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.PEER_UUID)
         data = self.observation()

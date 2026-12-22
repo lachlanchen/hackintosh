@@ -75,7 +75,10 @@ def main(argv=None):
     slot = rom.add_mutually_exclusive_group()
     slot.add_argument("--provision", action="store_true", help="create one blank data slot on the verified Kingston")
     slot.add_argument("--save", action="store_true", help="copy a complete USB result into private/ without flashing")
-    slot.add_argument("--board", action="store_true", help="attended Steady: two live GTX reads if USB copy is incomplete")
+    slot.add_argument("--board", action="store_true", help="archived capture profile only, not used by Relay")
+    status = commands.add_parser("gpu-state", allow_abbrev=False, help="read a cached Relay power-controller result")
+    status.add_argument("--observe", action="store_true", help="attended one-time GTX status read, no ROM or execution")
+    status.add_argument("--usb", type=Path, metavar="MOUNT", help="verified Kingston for --observe")
     peer = commands.add_parser("peer-start", allow_abbrev=False,
                                help="check the desktop peer worker without starting it")
     peer.add_argument("--usb", type=Path, metavar="MOUNT", help="verified Kingston for --start")
@@ -90,7 +93,7 @@ def main(argv=None):
     defaults.add_argument("--usb", type=Path, metavar="MOUNT",
                           help="also check Kingston boot files, menus and automatic profiles")
     profile = defaults.add_mutually_exclusive_group()
-    for trial in ("run", "visit", "steady"):
+    for trial in ("run", "visit", "steady", "relay"):
         profile.add_argument("--" + trial, action="store_true",
                              help=f"with --usb, verify {trial.title()} media and local peer, GTX and passive IR tools")
     defaults.add_argument("--efi", type=Path, metavar="MOUNT",
@@ -304,6 +307,11 @@ def main(argv=None):
     if args.action == "gpu-review":
         from check_gp106_vbios import review_window
         return review_window(args.image)
+    if args.action == "gpu-state":
+        if args.observe != (args.usb is not None):
+            p.error("Use gpu-state alone or --observe --usb MOUNT together")
+        from gp106_board_copy import power_status
+        return power_status(args.usb)
     if args.action == "gpu-rom":
         from gp106_capture import run
         return run(args.usb, provision=args.provision, save=args.save, board=args.board)
@@ -314,8 +322,10 @@ def main(argv=None):
         return run(args.usb, start=args.start, finder=args.finder)
     if args.action == "check-defaults":
         from check_defaults import check
-        if (args.run or args.visit or args.steady) and args.usb is None:
+        if (args.run or args.visit or args.steady or args.relay) and args.usb is None:
             p.error("Desktop profile checks need --usb MOUNT")
+        if args.relay:
+            return check(args.efi, usb=args.usb, relay=True)
         if args.steady:
             return check(args.efi, usb=args.usb, steady=True)
         if args.visit:

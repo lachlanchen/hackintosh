@@ -53,10 +53,20 @@ struct CapacitySession : Session {
 #endif
 #ifdef ORCHARD_INVENTORY_ONLY
 #ifdef ORCHARD_BOARD_WINDOW
+#ifndef ORCHARD_PMU_STATUS
     orchard::pascal::frame::BoardScratch *scratch=nullptr;
+#endif
 #ifdef ORCHARD_BOARD_AUDIT
     orchard::pascal::frame::BoardAudit audit{};
 #endif
+#ifdef ORCHARD_PMU_STATUS
+    bool readPower(orchard::pascal::frame::Lease lease,orchard::pascal::pmu::Status &out) {
+        orchard::pascal::frame::BoardWindow probe;
+        const bool ok=probe.take({*pci,*client,*mapper,binding,generation},lease,out);
+        audit=probe.audit;
+        return ok;
+    }
+#else
     bool readBoard(orchard::pascal::frame::Lease lease,orchard::pascal::frame::BoardEvidence &out) {
         orchard::pascal::frame::BoardWindow probe;
 #ifdef ORCHARD_BOARD_CAPTURE
@@ -70,6 +80,7 @@ struct CapacitySession : Session {
         return scratch && probe.take({*pci,*client,*mapper,binding,generation},lease,*scratch,out);
 #endif
     }
+#endif
 #endif
     bool read(orchard::pascal::frame::Lease lease,orchard::pascal::frame::Survey &out) {
         orchard::pascal::frame::InventoryProbe probe;

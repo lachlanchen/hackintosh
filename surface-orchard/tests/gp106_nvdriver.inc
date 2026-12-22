@@ -183,7 +183,65 @@ static void compareSources() {
                 matches,aliases);
 }
 
+static void compareNestedTransfer() {
+    const auto b=nested::record();
+    uint32_t nv[25]{},ref[34]{};
+    nvgpu_directory(b.data(),unsigned(b.size()),nv);
+    vbios_reference(b.data(),unsigned(b.size()),ref);
+    Packed dma{};
+    assert(nvdriver_pack(b.data(),b.size(),&dma)==1);
+    assert(nv[0]==ref[14] && nv[0]==dma.codeSource && nv[4]==ref[18] && nv[4]==dma.dataSource);
+    assert(nv[4]==nested::data && nv[5]==1296 && nv[18]==1296 && nv[19]==2816);
+    assert(nv[20]==132*512 && !std::memcmp(nv+21,ref+7,4*sizeof(uint32_t)));
+    assert(nv[21]==dma.tableSource && nv[22]==1458 && dma.tableSpan==1520);
+    assert(nv[23]==dma.scriptSource && nv[24]==19925 && dma.scriptSpan==19925);
+    assert(dma.codeSize==imemEnd && dma.dataSize==dmemEnd);
+
+    // A second, synthetic single-image envelope supplies the identical
+    // sections to Orchard's normal replay. The nested image stays refused.
+    Trace local;
+    local.sample.hwcfg=config(63,89);
+    assert(di::replay({b.data(),b.size()},false,local.sample,local)==di::Result::invalidImage);
+    assert(!local.count);
+    auto single=b;
+    single.resize(nested::efi);
+    dword(single,npde,0);
+    single[pcir+21]=128;
+    checksum(single,0,unsigned(single.size()));
+    assert(di::replay({single.data(),single.size()},false,local.sample,local)==di::Result::traceComplete);
+    const Writes own(local.words.data(),local.words.size(),imemEnd,dmemEnd);
+    assert(own.dataEnd==22744 && own.codeEnd==imemEnd);
+
+    // The GP106 reference casts its input to u32*. Give it aligned
+    // sources with explicit known tails, never an unaligned pointer.
+    for (bool adjacent:{false,true}) {
+        auto copy=b;
+        constexpr unsigned a=0x60000, s=0x61000;
+        std::memcpy(copy.data()+a,b.data()+nv[21],nv[22]+(adjacent ? 2 : 0));
+        std::memcpy(copy.data()+s,b.data()+nv[23],nv[24]+(adjacent ? 3 : 0));
+        std::vector<uint32_t> words(local.words.size());
+        assert(nvgpu_trace(copy.data(),nested::bank+app,0,a,s,nv[22],nv[24],0,words.data(),words.size())==words.size());
+        assert((words==local.words)==!adjacent);
+        const Writes direct(words.data(),words.size(),imemEnd,dmemEnd);
+        assert(own.code==direct.code && own.dataWritten==direct.dataWritten);
+        unsigned differences=0;
+        for (unsigned i=0;i<dmemEnd;++i) {
+            const bool gap=i>=2756 && i<2816;
+            const bool tail=(i>=2754 && i<2756) || (i>=22741 && i<22744);
+            assert(bool(own.dataWritten[i])==(!gap && i<22744));
+            if (own.data[i]!=direct.data[i]) {
+                assert(adjacent && tail);
+                ++differences;
+            }
+            if (own.dataWritten[i] && !tail) assert(own.data[i]==dma.data[i]);
+        }
+        assert(differences==(adjacent ? 5u : 0u));
+    }
+    std::puts("Nested GP106: sources agree; direct writes skip 60 internal bytes; five tail bytes depend on padding.");
+}
+
 static void comparePacks() {
+    compareNestedTransfer();
     compareSources();
     compareSurfaceSpans();
     unsigned total=0,same=0;

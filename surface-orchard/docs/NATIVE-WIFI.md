@@ -3101,11 +3101,29 @@ separate evidence. A joined infrastructure network is not that evidence.
 
 #### Desktop peer startup
 
-**[Steady](FUSION.md#steady), 24G720.** Do not repeat Run or Visit
-after the [desktop stalls](references/STALLS.md#visit-desktop). The
-current helper can still inspect either predecessor. It will issue a live
-request only on Steady with its exact loaded driver, verified media and a
-fresh controller. This is not the automatic Wi-Fi or Bluetooth startup.
+**[Relay](FUSION.md#relay), 24G720.** The attended helper can inspect
+Run, Visit or Steady but refuses to issue another live peer request on
+any of them. The [Steady record](references/STALLS.md#steady-desktop)
+ended at `published`, without a verified peer. This narrows the range;
+it does not establish a deadlock or show which thread stalled.
+
+The [network stack](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkStack.cpp#L713-L768)
+can assign a name before data-link attachment is complete.
+[Interface attachment](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkInterface.cpp#L2074-L2158)
+can inherit the controller address. The old callback tried to inspect
+the child on the Wi-Fi queue and synchronously detach on failure.
+Under `ORCHARD_PEER_RELAY` the [callback](../radio/peer/PeerPort.inc)
+returns after the base attach. No new gate wait, child address change or
+synchronous rollback in the network registration callback.
+
+The [worker](../radio/peer/PeerLifecycle.inc) then waits for registered
+and not disabled, with the original publication deadline. One turn
+pins the index and unit of the DOWN multicast child. Another checks
+the current main address against the station and only replaces a known
+inherited address on the child. It reads the result back. The next turn
+checks the station again before asking Skywalk to prepare the interface.
+The station address itself is never changed. Failures do not authorize
+a second request. The normal AC startup is independent of this worker.
 
 Under `ORCHARD_PEER_STEADY`, the standby path in
 [PeerLifecycle](../radio/peer/PeerLifecycle.inc) prepares the port under
@@ -3127,8 +3145,17 @@ write-only descriptor. Only fixed event names are flushed. In particular:
 * `accepted` is an acknowledgement, not proof the station worker ran.
 * `prepared`, `attached` and `published` describe local stages 8, 9 and 10.
   A poll can miss a short stage. Missing lines are never filled in.
-* `paired` is stage 11. Check the separate Apple claim, discovery filter,
-  station role and actual file receipt. No sequence grants another request.
+* Relay adds `registered`, `addressed` and `bound` from a separate
+  `OrchardPeerBindHistory` counter. This does not renumber the old stages.
+* `paired` is stage 11. A live Relay request needs `bound` immediately
+  before `paired`, even if earlier steps passed between polls. A lone
+  `paired` line from an older profile is not a Relay result.
+
+The [attended check](../tools/peer_start.py) rechecks the binding, claim
+and filter after inspecting the camera, before opening Finder. The
+[standalone check](../tools/check_airdrop.py) also requires a stable
+binding. Verify the station role and actual file receipt separately.
+No sequence grants another request.
 
 The terminal can show the last observed step without sharing logs. Any
 partial write, inconsistent ordering or unconfirmed release is inconclusive.

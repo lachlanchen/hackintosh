@@ -253,18 +253,16 @@ def profile_name(data):
 
 
 def automatic_profile(data):
-    if "auto_late" in data or "auto_visit" in data or "auto_steady" in data:
+    variants = [name for name in ("visit", "steady", "relay") if "auto_" + name in data]
+    if "auto_late" in data or variants:
         keys = ("auto_peer", "auto_ready", "auto_share", "auto_wireless", "auto_home36",
                 "auto_map", "auto_policy", "auto_passive", "auto_late")
-        if "auto_steady" in data:
-            if "auto_visit" in data:
-                return "private channel observer"
-            keys += ("auto_steady",)
-            return "steady.cfg" if all(data.get(key) is True for key in keys) else "private channel observer"
-        if "auto_visit" in data:
-            keys += ("auto_visit",)
-            return "visit.cfg" if all(data.get(key) is True for key in keys) else "private channel observer"
-        return "run.cfg" if all(data.get(key) is True for key in keys) else "private channel observer"
+        if len(variants) > 1 or not all(data.get(key) is True for key in keys):
+            return "private channel observer"
+        if not variants:
+            return "run.cfg"
+        name, = variants
+        return name + ".cfg" if data["auto_" + name] is True else "private channel observer"
     if "auto_share" in data or "auto_ready" in data or "auto_peer" in data:
         keys = ("auto_share", "auto_wireless", "auto_home36", "auto_map", "auto_policy", "auto_passive")
         if not all(data.get(k) is True for k in keys):

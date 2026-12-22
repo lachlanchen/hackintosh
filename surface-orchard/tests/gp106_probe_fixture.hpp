@@ -275,6 +275,20 @@ public:
         }
 #endif
 #ifdef ORCHARD_BOARD_WINDOW
+#ifdef ORCHARD_PMU_STATUS
+        if (!inventory) {
+            constexpr unsigned permitted[]={0,0x22000,0x88000,0x10a000};
+            assert(calls<4 && off==permitted[calls] && !rom && !scratch);
+            assert(mode==(kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly|kIOMapInhibitCache));
+            auto &page=pages[calls++];
+            if (calls==fail) return nullptr;
+            assert(!page.acquired);
+            page.physical=base+off;
+            page.acquired=true;
+            page.fail=calls==failedDrop;
+            return &page;
+        }
+#endif
         if (rom) {
             assert(mode==(kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly|kIOMapInhibitCache));
             constexpr unsigned guards[]={0,0x22000,0x88000};

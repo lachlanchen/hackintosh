@@ -21,6 +21,9 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
     if (!shutdown && stopping()) return Advance::rejected;
 
     enum class Step { reject, wait, publish, renew, detach, drain, done
+#ifdef ORCHARD_PEER_RELAY
+        , bind
+#endif
 #ifdef ORCHARD_PEER_STANDBY
         , parked
 #endif
@@ -64,7 +67,16 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
 #endif
             } else if (currentStage==Stage::waiting && !t.start) {
                 if (!o.valid() || o.port->isInactive() || !o.publishing(timeNS())) return kIOReturnNotReady;
+#ifdef ORCHARD_PEER_RELAY
+                if (!o.port->published()) {
+                    if ((o.inactivePort() && (o.task.last!=Advance::waiting || o.task.token)) ||
+                        !o.network || !o.offered || !o.peer || o.peer->isInactive() ||
+                        o.peer->getBSDInterface()) return kIOReturnNotReady;
+                    t.next=Step::bind;
+                }
+#else
                 if (!o.port->published()) t.next=Step::wait;
+#endif
 #ifdef ORCHARD_PEER_STANDBY
             } else if (currentStage==Stage::parked && !t.start) {
                 if (o.cache.phase!=Cache::current || !o.cache.standby || !o.cacheMatches(0,false,true) ||
@@ -112,6 +124,16 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
     if (!shutdown && stopping()) return Advance::draining;
     switch (turn.next) {
     case Step::wait: return Advance::waiting;
+#ifdef ORCHARD_PEER_RELAY
+    case Step::bind: {
+        // The worker pin protects the port across all three turns. Neither
+        // network attachment nor a BSD callback waits on this worker.
+        auto step=bindHistory();
+        if (!port->bindRegistered(step)) break;
+        __atomic_store_n(&bindStep,step,__ATOMIC_RELEASE);
+        return Advance::waiting;
+    }
+#endif
 #ifdef ORCHARD_PEER_STANDBY
     case Step::parked: return Advance::parked;
 #endif

@@ -76,6 +76,20 @@ class OrchardPeerInterface final : public OrchardPeerBase {
 #endif
         return binding.local[slot];
     }
+#ifdef ORCHARD_PEER_RELAY
+    bool stationAddress(uint8_t (&out)[6]) const {
+        if (!queue || !queue->inGate() || !card || closed || isInactive()) return false;
+        if (standby.adapter && !binding.adapter) {
+            orchard_peer_standby live{};
+            if (!ops.standby || !ops.standby(card,standby,&live)) return false;
+            memcpy(out,live.local[0],6);
+            return true;
+        }
+        if (!current()) return false;
+        memcpy(out,binding.local[0],6);
+        return true;
+    }
+#endif
     OrchardPeerCallbacks ops{};
 #ifdef ORCHARD_PEER_IDLE_QUERY
     bool namedIdle(int command=APPLE80211_IOC_AWDL_SYNC_ENABLED,uint32_t events=0) {

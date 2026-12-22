@@ -2,7 +2,7 @@ import AVFoundation
 import CoreGraphics
 
 enum InfraredStatus: Equatable {
-    case locked, ready(seconds: UInt64), expired, used
+    case locked, waiting, ready(seconds: UInt64), expired, used, stopped
 
     init(status: String?, pattern: String?, deadline: Any?, now: UInt64) {
         switch status {
@@ -15,8 +15,11 @@ enum InfraredStatus: Equatable {
             let remaining = limit - now
             guard remaining <= 30_000_000 else { self = .locked; return }
             self = .ready(seconds: (remaining + 999_999) / 1_000_000)
+        case "tested" where pattern == "OV7251 vertical bars verified" && deadline == nil:
+            self = .waiting
         case "expired": self = .expired
-        case "consumed", "passive exposure stopped": self = .used
+        case "consumed": self = .used
+        case "passive exposure stopped": self = .stopped
         default: self = .locked
         }
     }
@@ -26,12 +29,23 @@ enum InfraredStatus: Equatable {
         return false
     }
 
+    // UI polling has its own limit, unrelated to the driver's one-use ticket.
+    func refreshDelay(after checks: Int) -> TimeInterval? {
+        switch self {
+        case .locked, .waiting: return checks < 120 ? 1 : nil
+        case .ready: return 0.5
+        case .expired, .used, .stopped: return nil
+        }
+    }
+
     var label: String {
         switch self {
         case .locked: return "Infrared preview locked"
+        case .waiting: return "Awaiting approval for one infrared still"
         case .ready(let seconds): return "One infrared still available (\(seconds) s)"
         case .expired: return "Infrared preview expired"
-        case .used: return "Infrared preview complete"
+        case .used: return "Infrared request used"
+        case .stopped: return "Infrared exposure stopped"
         }
     }
 }

@@ -3,7 +3,7 @@
 
 #ifdef ORCHARD_ENGINE_PATHS
 #import <IOKit/IOCFUnserialize.h>
-#ifdef ORCHARD_BOARD_CAPTURE
+#if defined(ORCHARD_BOARD_CAPTURE) || defined(ORCHARD_PMU_STATUS)
 #import <IOKit/IOCFSerialize.h>
 #import "../gpu/gp106/CaptureVideo.h"
 
@@ -36,12 +36,24 @@ static void captureIdle(void) {
     p[@"InfraredPatternStatus"]=@"OV7251 vertical bars verified";
     p[@"InfraredPreviewStatus"]=@"armed";
     assert(!captureVideoQuiet(p,47,47));
+#ifdef ORCHARD_PMU_STATUS
+    p[@"InfraredPreviewStatus"]=@"expired";
+    assert(captureVideoQuiet(p,47,47));
+    p[@"FrontCaptureStatus"]=@"idle";
+    assert(!captureVideoQuiet(p,47,47));
+    p[@"FrontCaptureStatus"]=@"stream stopped";
+    p[@"InfraredPreviewDeadlineUS"]=@1;
+    assert(!captureVideoQuiet(p,47,47));
+    [p removeObjectForKey:@"InfraredPreviewDeadlineUS"];
+#endif
     p[@"InfraredPreviewStatus"]=@"passive exposure stopped";
     assert(captureVideoQuiet(p,47,47));
     p[@"OrchardCameraMapState"]=@"rgb-on-demand";
     assert(!captureVideoQuiet(p,47,47));
 }
 
+#endif
+#ifdef ORCHARD_BOARD_CAPTURE
 // The diagnostic property is much larger than the user's inline buffer.
 // Exercise both IOKit encodings with the entire fixed-size window.
 static void captureTransport(void) {
@@ -89,6 +101,32 @@ static void transport(NSMutableDictionary *d,NSString *key,uint32_t value,Qualif
 #ifdef ORCHARD_BOARD_WINDOW
 static void boardReports(NSDictionary *prior) {
     NSMutableDictionary *d=prior.mutableCopy;
+#ifdef ORCHARD_PMU_STATUS
+    captureIdle();
+    d[@"OrchardPmuStatus"]=@0x60040000;
+    assert(report(d)==Stop);
+    d[@"OrchardBoardState"]=@"power-observed-and-released";
+    for (int binary=0;binary<2;++binary) for (unsigned i=1;i<=OrchardQuiet;++i) {
+        const unsigned word=0x60000000|(i<<18)|(i==OrchardQuiet ? 513 : 0);
+        d[@"OrchardPmuStatus"]=wireNumber(word,32,binary);
+        assert(report(d)==PowerObserved);
+    }
+    for (NSString *key in d.allKeys) {
+        NSMutableDictionary *changed=d.mutableCopy;
+        [changed removeObjectForKey:key];
+        assert(report(changed)==Stop);
+    }
+    for (NSString *key in @[@"OrchardGP106BoardCopy",@"OrchardBoardFault",@"OrchardPmuResult",
+                             @"OrchardPmuGeometry",@"OrchardBoardVersion",@"OrchardBoardFingerprint"]) {
+        d[key]=@0;
+        assert(report(d)==Stop);
+        [d removeObjectForKey:key];
+    }
+    for (id bad in @[@NO,@0,@0x60040001,@"0x60040000",@0x160040000ULL,@(0x60040000*1.0)]) {
+        d[@"OrchardPmuStatus"]=bad;
+        assert(report(d)==Stop);
+    }
+#else
 #ifdef ORCHARD_BOARD_CAPTURE
     captureIdle();
     captureTransport();
@@ -227,6 +265,7 @@ static void boardReports(NSDictionary *prior) {
     assert(report(d)==BoardChecked);
     d[@"OrchardCapacityState"]=@"unknown-table-and-released";
     assert(report(d)==Stop);
+#endif
 }
 #endif
 
@@ -257,6 +296,10 @@ int main(void) {
 #ifdef ORCHARD_BOARD_AUDIT
         assert(report(d)==Stop);
         d[@"OrchardAperturePolicy"]=@"board-audit-v1";
+#ifdef ORCHARD_PMU_STATUS
+        d[@"OrchardLayoutPolicy"]=@"state-v11";
+        d[@"OrchardBoardBudget"]=@"one-status-v1";
+#endif
 #endif
 #endif
 #endif

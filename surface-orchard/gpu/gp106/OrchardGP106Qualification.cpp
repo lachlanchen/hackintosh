@@ -246,7 +246,10 @@ bool OrchardGP106Qualification::start(IOService *provider) {
 #ifdef ORCHARD_CAPACITY_ONLY
 #ifdef ORCHARD_BOARD_WINDOW
 #ifdef ORCHARD_BOARD_AUDIT
-#ifdef ORCHARD_ROM_PASSES
+#ifdef ORCHARD_PMU_STATUS
+        !setProperty("OrchardBoardBudget","one-status-v1") ||
+        !setProperty("OrchardLayoutPolicy","state-v11") ||
+#elif defined(ORCHARD_ROM_PASSES)
         !setProperty("OrchardBoardBudget","two-passes-v1") ||
 #ifdef ORCHARD_BOARD_CAPTURE
         !setProperty("OrchardLayoutPolicy","capture-v10") ||
@@ -488,6 +491,8 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
 #ifdef ORCHARD_BOARD_CAPTURE
     OSData *captured=nullptr;
     const bool inspectBoard=dict->getObject("CaptureSurfaceGP106ROM")==kOSBooleanTrue;
+#elif defined(ORCHARD_PMU_STATUS)
+    const bool inspectBoard=dict->getObject("ObserveGP106Power")==kOSBooleanTrue;
 #else
     const bool inspectBoard=dict->getObject("AuditGP106BoardLayout")==kOSBooleanTrue;
 #endif

@@ -18,9 +18,10 @@ class RequestRecord(unittest.TestCase):
         src = Path(__file__).resolve().with_name("peer_request_record.c")
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp)/"record"
-            subprocess.run(["/usr/bin/xcrun", "clang", "-Wall", "-Wextra", "-Werror", src, "-o", binary],
-                           cwd=tmp, check=True, timeout=40)
-            subprocess.run([binary], cwd=tmp, check=True, timeout=5)
+            for flags in ([], ["-DORCHARD_PEER_RELAY"]):
+                subprocess.run(["/usr/bin/xcrun", "clang", "-Wall", "-Wextra", "-Werror", *flags, src, "-o", binary],
+                               cwd=tmp, check=True, timeout=40)
+                subprocess.run([binary], cwd=tmp, check=True, timeout=5)
 
     def test_record_evidence_is_ordered_and_bounded(self):
         base = b"prompt\nconfirmed\nsubmitting\n"
@@ -30,6 +31,16 @@ class RequestRecord(unittest.TestCase):
         pending = base+b"accepted\n"
         for steps in (b"paired\n", b"attached\npaired\n", b"prepared\nattached\npublished\npaired\n"):
             self.assertEqual(request.read_progress(pending+steps), "paired")
+            self.assertRaisesRegex(ValueError, "binding", request.read_progress, pending+steps, relay=True)
+        expanded = pending+b"published\nregistered\naddressed\nbound\n"
+        self.assertEqual(request.read_progress(expanded), "bound")
+        self.assertEqual(request.read_progress(expanded+b"paired\n"), "paired")
+        self.assertEqual(request.read_progress(pending+b"bound\npaired\n", relay=True), "paired")
+        self.assertEqual(request.read_progress(expanded+b"paired\n", relay=True), "paired")
+        self.assertEqual(request.read_progress(expanded+b"unconfirmed\n", relay=True), "unconfirmed")
+        self.assertRaisesRegex(ValueError, "binding", request.read_progress, pending+b"addressed\npaired\n", relay=True)
+        for bad in (expanded+b"registered\n", pending+b"bound\nbound\n", pending+b"registered\npublished\n"):
+            self.assertRaises(ValueError, request.read_progress, bad)
         self.assertEqual(request.read_progress(pending+b"prepared\nunconfirmed\n"), "unconfirmed")
         for bad in (b"", b"paired\n", base+b"paired\n", base+b"declined\naccepted\n", pending+b"paired",
                     pending+b"paired\nunconfirmed\n", pending+b"prepared\nprepared\n",
@@ -46,13 +57,15 @@ class RequestRecord(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(request.subprocess, "run", side_effect=record) as invoke:
             parent = Path(tmp).resolve()
-            for step,rc,expected in ((b"paired\n",0,0),(b"paired\n",77,77),(b"prepared\n",0,77)):
+            for step,rc,expected in ((b"bound\npaired\n",0,0),(b"bound\npaired\n",77,77),(b"prepared\n",0,77)):
                 self.assertEqual(request.recorded_start(parent,"helper"), expected)
-            self.assertEqual(invoke.call_count, 3)
-            self.assertEqual(len(list(parent.glob("station-*/progress"))), 3)
+            step,rc = b"paired\n",0
+            self.assertRaisesRegex(ValueError, "binding", request.recorded_start, parent, "helper")
+            self.assertEqual(invoke.call_count, 4)
+            self.assertEqual(len(list(parent.glob("station-*/progress"))), 4)
             parent.chmod(0o755)
             self.assertRaises(ValueError, request.recorded_start, parent, "helper")
-            self.assertEqual(invoke.call_count, 3)
+            self.assertEqual(invoke.call_count, 4)
 
 
 class Desktop(unittest.TestCase):
@@ -93,7 +106,7 @@ class Desktop(unittest.TestCase):
                 self.assertRaises(ValueError, request.current)
             drivers.return_value = self.radio
             for key in ("IOLinkStatus", "OrchardPeerStartHistory", "OrchardPeerCreateHistory",
-                        "OrchardPeerSetupHistory", "OrchardPeerPolicyHistory",
+                        "OrchardPeerSetupHistory", "OrchardPeerPolicyHistory", "OrchardPeerBindHistory",
                         "OrchardPeerFirmwareBit15", "IORegistryEntryID"):
                 with self.subTest(key=key):
                     registry.return_value = [self.card | {key: 0}]
@@ -143,6 +156,51 @@ class Desktop(unittest.TestCase):
             self.assertRaises(ValueError, request.current)
             self.assertRaises(ValueError, board.check_live)
 
+    def test_relay_status_is_independent_and_never_selects_rom_capture(self):
+        login = dict(self.live, auto_relay=True, auto_gtx_loaded=True, auto_camera=4)
+        radio = self.radio.replace(auto.RUN_UUID.encode(), auto.RELAY_UUID.encode())
+        gpu = self.gpu.replace(auto.CAPTURE_UUID.encode(), auto.POWER_UUID.encode())
+        with (patch.object(request.air, "report", return_value=login),
+              patch.object(board, "login_snapshot", return_value=login), patch.object(ir, "attend"),
+              patch.object(ir, "snapshot", return_value=self.session) as status,
+              patch.object(ir.camera, "run", return_value=radio+gpu) as drivers,
+              patch.object(ir.camera, "registry", return_value=[self.card])):
+            self.assertEqual(request.current()[3], "relay.cfg")
+            self.assertEqual(board.check_live(power=True), (login, "relay.cfg"))
+            self.assertRaises(ValueError, board.check_live)
+            status.return_value = ("current", 4, ir.CANCELLED)
+            self.assertEqual(board.check_live(power=True), (login, "relay.cfg"))
+            for row in (("old", 4, ir.CANCELLED), ("current", 5, ir.DONE), ("current", 4, state.ARMED)):
+                status.return_value = row
+                self.assertRaises(ValueError, board.check_live, power=True)
+            status.return_value = self.session
+            for stale in (radio, radio+self.gpu, self.radio+gpu, radio+gpu+gpu, radio+self.radio+gpu):
+                drivers.return_value = stale
+                self.assertRaises(ValueError, board.check_live, power=True)
+                self.assertRaises(ValueError, board.check_live)
+            drivers.return_value = radio
+            self.assertEqual(request.current()[3], "relay.cfg")
+
+    def test_cancelled_ir_only_releases_matching_steady_peer_not_gtx(self):
+        live = dict(self.live, auto_steady=True, auto_gtx_loaded=True, auto_camera=4)
+        radio = self.radio.replace(auto.RUN_UUID.encode(), auto.STEADY_UUID.encode())
+        closed = ("current", 4, ir.CANCELLED)
+        with (patch.object(request.air, "report", return_value=live),
+              patch.object(board, "login_snapshot", return_value=live), patch.object(ir, "attend"),
+              patch.object(ir, "snapshot", return_value=closed) as status,
+              patch.object(ir.camera, "run", return_value=radio+self.gpu) as drivers,
+              patch.object(ir.camera, "registry", return_value=[self.card])):
+            self.assertEqual(request.current()[2], closed)
+            self.assertRaises(ValueError, board.check_live)
+            for row in (("old", 4, ir.CANCELLED), ("current", 9, ir.CANCELLED),
+                        ("current", 4, state.ARMED), ("current", 4, ir.TESTED)):
+                status.return_value = row
+                self.assertRaises(ValueError, request.current)
+            status.return_value = closed
+            del live["auto_steady"]
+            drivers.return_value = self.radio
+            self.assertRaises(ValueError, request.current)
+
     def test_board_never_mixes_peer_and_run(self):
         login = self.live | {"auto_gtx_loaded": True, "auto_camera": 4}
         with (patch.object(board, "login_snapshot", return_value=login), patch.object(ir, "attend"),
@@ -185,6 +243,22 @@ class Desktop(unittest.TestCase):
             self.assertRaises(ValueError, request.run, finder=True)
             run.assert_called_once_with(["helper"], timeout=12)
 
+    def test_desktop_binding_is_specific_to_the_running_profile(self):
+        check = request.air.binding_complete
+        relay = dict(self.live, auto_relay=True)
+        legacy = dict(OrchardPeerStartHistory=11)
+        bound = dict(legacy, OrchardPeerBindHistory=3)
+        self.assertTrue(check(relay, bound))
+        self.assertTrue(check(self.live, legacy))
+        self.assertFalse(check(relay, legacy))
+        self.assertFalse(check(self.live, bound))
+        self.assertFalse(check(dict(relay, auto_visit=True), bound))
+        self.assertFalse(check(dict(relay, fusion_trial="manual"), bound))
+        self.assertFalse(check({}, bound))
+        for key, sample in (("OrchardPeerStartHistory", 11), ("OrchardPeerBindHistory", 3)):
+            for bad in (None, "3", sample - 1, sample + 1, float(sample), True):
+                self.assertFalse(check(relay, bound | {key: bad}))
+
     def test_postflight_needs_matching_claim_pair_roles_and_link(self):
         air = request.air
         initial = air.peer_boot(self.live, [self.card]), air.linked_port([self.card]), self.session, "run.cfg"
@@ -221,6 +295,20 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(request.postflight(initial, finder_bt=21), 0)
                 launch.assert_called_once_with(["/usr/bin/open", str(request.FINDER)], check=True, timeout=5)
                 launch.reset_mock()
+                relay = (*initial[:3], "relay.cfg")
+                live.return_value = dict(self.live, auto_relay=True)
+                offer = sample(history=1, OrchardPeerBindHistory=3)
+                claimed = sample(OrchardPeerBindHistory=3)
+                for lost in (offered, sample(history=1, OrchardPeerBindHistory=2),
+                             sample(history=3, OrchardPeerBindHistory=3)):
+                    registry.side_effect = [offer, offer, lost]
+                    self.assertRaises(ValueError, request.postflight, relay, finder_bt=21)
+                    launch.assert_not_called()
+                registry.side_effect = [offer, offer, offer, claimed, claimed]
+                self.assertEqual(request.postflight(relay, finder_bt=21), 0)
+                launch.assert_called_once()
+                launch.reset_mock()
+                live.return_value = self.live
                 for word in (None, 0x11800703, 0x11200503, 0x11100603):
                     pending = sample(OrchardPeerDiscovery=word)
                     if word is None:
@@ -277,7 +365,7 @@ class Desktop(unittest.TestCase):
             registry.assert_called_once()
 
     def test_recheck_before_dispatch(self):
-        snapshot = (("boot",), "link", "camera", "steady.cfg")
+        snapshot = (("boot",), "link", "camera", "relay.cfg")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root/"request-trial").touch()
@@ -292,7 +380,7 @@ class Desktop(unittest.TestCase):
                   patch.object(request, "verified_media", return_value=(("usb", "recovery"), "media")),
                   patch.object(request.lease.base, "mounted_identity", return_value="different") as identity,
                   patch.object(request.subprocess, "run", return_value=passed) as run):
-                for old in ("run.cfg", "visit.cfg"):
+                for old in ("run.cfg", "visit.cfg", "steady.cfg"):
                     current.return_value = (*snapshot[:3], old)
                     self.assertRaises(ValueError, request.run, root, start=True)
                 dispatch.assert_not_called()
@@ -340,7 +428,7 @@ class Desktop(unittest.TestCase):
                     result.return_value = 77
                     home.side_effect = None
                     initial = (request.air.peer_boot(self.live, [self.card]), request.air.linked_port([self.card]),
-                               self.session, "steady.cfg")
+                               self.session, "relay.cfg")
                     current.return_value = initial
                     with (patch.object(ir.camera, "registry", return_value=[self.card]) as nodes,
                           patch.object(request.air, "report", return_value=self.live),
@@ -365,6 +453,7 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(request.reader(root), path)
                 self.assertRaises(ValueError, request.reader, root, "visit.cfg")
                 self.assertRaises(ValueError, request.reader, root, "steady.cfg")
+                self.assertRaises(ValueError, request.reader, root, "relay.cfg")
                 self.assertRaises(ValueError, request.reader, root, "peer.cfg")
                 path.chmod(0o720)
                 self.assertRaises(ValueError, request.reader, root)

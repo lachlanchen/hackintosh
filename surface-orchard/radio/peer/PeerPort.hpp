@@ -44,7 +44,17 @@ class OrchardPeerPort final : public IOEthernetInterface {
     void allowOutput() { __atomic_store_n(&accepted,true,__ATOMIC_RELEASE); }
     UInt32 enqueue(mbuf_t,void *);
     IOReturn gated(Step);
-    bool eligible(ifnet_t) const;
+    bool eligible(ifnet_t,Step);
+#ifdef ORCHARD_PEER_RELAY
+    // Only the serialized worker advances this port. No borrowed ifnet
+    // survives between steps; the stack owns both endpoint lifetimes.
+    enum class Bind : UInt32 { pending, registered, addressed, prepared };
+    Bind bindingStep=Bind::pending;
+    unsigned mainIndex=0;
+    uint8_t checkedStation[6]{};
+    bool registered() const;
+    bool bindRegistered(UInt32 &);
+#endif
 public:
     bool configure(OrchardPeerInterface *,IO80211SkywalkInterface *);
     bool published() const {

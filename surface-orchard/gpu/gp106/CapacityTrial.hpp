@@ -98,6 +98,11 @@ inline bool boardEligible(const Measurement &result) {
            !result.size.nominal && !result.size.addressable;
 }
 
+#ifdef ORCHARD_PMU_STATUS
+template<class Bus> bool observe(Bus &bus,Lease lease,pmu::Status &result) {
+    return bus.readPower(lease,result) && orchard_power_reason(result.word);
+}
+#endif
 template<class Bus> bool observe(Bus &bus,Lease lease,BoardEvidence &result) {
     if (!bus.readBoard(lease,result)) return false;
     switch (result.state) {

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#if defined(ORCHARD_PEER_RELAY) && !defined(ORCHARD_PEER_STEADY)
+#error "Deferred BSD binding requires staged publication"
+#endif
 // Host-only tests and the private 24G720 adapter share a protocol core,
 // never their admission rules. A plain station has neither target.
 #ifdef ORCHARD_PEER_CORE

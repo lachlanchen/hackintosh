@@ -21,6 +21,9 @@ static inline bool peerProgressFile(int fd,uid_t uid,off_t size) {
 static inline bool peerProgress(int fd,uid_t uid,off_t *cursor,const char *event) {
     if (!cursor || !event || !peerProgressFile(fd,uid,*cursor)) return false;
     static const char *const steps[]={"prompt\n","confirmed\n","submitting\n","declined\n","accepted\n",
+#ifdef ORCHARD_PEER_RELAY
+                                      "registered\n","addressed\n","bound\n",
+#endif
                                       "prepared\n","attached\n","published\n","paired\n","unconfirmed\n"};
     size_t n=0;
     for (size_t i=0;i<sizeof(steps)/sizeof(steps[0]);++i) {

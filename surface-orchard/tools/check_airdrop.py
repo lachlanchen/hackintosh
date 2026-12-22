@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 from orchard_postboot import COMPUTE_REVISIONS, STATION_REVISIONS, marvell_interface, registry, report
-from fusion_state import ROLE_RESULT, profile_name, role_note, station_matches, wifi_status
+from fusion_state import ROLE_RESULT, automatic_profile, profile_name, role_note, station_matches, wifi_status
 
 PEER_CLASSES = ("IO80211Interface", "IO80211VirtualInterface", "IO80211AWDLInterface")
 
@@ -660,6 +660,20 @@ def claimed_history(node):
     return history if history is not None and history & 0x103 == 0x103 else None
 
 
+def binding_complete(data, node):
+    """A Skywalk name alone is not a completed desktop bind."""
+    key = "OrchardPeerBindHistory"
+    if "auto_late" not in data and "auto_relay" not in data:
+        return key not in node  # Pre-desktop builds do not publish these steps.
+    profile = automatic_profile(data)
+    if (data.get("fusion_trial") != "auto" or type(node.get("OrchardPeerStartHistory")) is not int or
+            node["OrchardPeerStartHistory"] != 11):
+        return False
+    if profile == "relay.cfg":
+        return type(node.get(key)) is int and node[key] == 3
+    return profile in ("run.cfg", "visit.cfg", "steady.cfg") and key not in node
+
+
 def peer_progress(node):
     history=creation_history(node)
     if not history:
@@ -791,6 +805,13 @@ def start_progress(before, current):
     stage = _repeatable_uint(before, current, key, 1, len(steps))
     if stage is None:
         return "No stable peer startup history."
+    bind = "OrchardPeerBindHistory"
+    if bind in before or bind in current:
+        substeps = ("BSD registered", "peer address verified", "Apple interface bound")
+        sub = _repeatable_uint(before, current, bind, 1, len(substeps))
+        if sub is None or stage < 10 or (stage == 11 and sub != 3):
+            return "No stable BSD binding history."
+        return f"Last peer startup step: {steps[stage-1]} ({stage}/{len(steps)}); {substeps[sub-1]}. Not link proof."
     return f"Last peer startup step: {steps[stage-1]} ({stage}/{len(steps)}). Not link proof."
 
 
@@ -867,12 +888,16 @@ def explain_survey(nodes, original):
                 print(timing)
             if (not pair and before.get("auto_late") is True and after.get("auto_late") is True
                     and all(k not in node for node in (nodes[0], current[0]) for k in
-                            ("OrchardPeerStartHistory", "OrchardPeerCreateHistory", "OrchardPeerSetupHistory"))):
-                print("No peer startup recorded. Run defers peer creation. Check ./orchard peer-start locally.")
+                            ("OrchardPeerStartHistory", "OrchardPeerCreateHistory", "OrchardPeerSetupHistory",
+                             "OrchardPeerBindHistory"))):
+                print("No peer startup recorded. This build defers peer creation. Check ./orchard peer-start locally.")
             else:
                 claimed = explain_creation(nodes[0], current[0])
         if (claimed and pair and pair[1]=="OrchardPeerPort" and
                 peer_identity(nodes)==pair and linked_port(nodes)==linked_port(current)==original):
+            if not binding_complete(before, nodes[0]) or not binding_complete(after, current[0]):
+                print("Desktop binding incomplete or changed. No AirDrop result.")
+                return None
             if not discovery_closed(nodes[0], current[0],
                                     required=before.get("auto_late") is True or after.get("auto_late") is True):
                 print("Discovery filter release not confirmed. Stop; do not repeat the peer request.")
@@ -890,8 +915,10 @@ def unchanged_peer(nodes, peer, boot, claim):
         return False
     if boot is None:
         return not mapped_station(nodes)
+    live = report()
     return bool(peer and peer[1]=="OrchardPeerPort" and linked_port(nodes) and
-                claim is not None and claimed_history(nodes[0])==claim and peer_boot(report(),nodes)==boot)
+                claim is not None and claimed_history(nodes[0])==claim and live and
+                peer_boot(live,nodes)==boot and binding_complete(live, nodes[0]))
 
 
 def observe(*, station_only=False, expected_link=None, review_service=False, require_home=False):

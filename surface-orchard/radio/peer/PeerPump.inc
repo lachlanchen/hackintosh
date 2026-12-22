@@ -153,6 +153,11 @@ void OrchardPeerPump::fired(thread_call_param_t data,thread_call_param_t) {
 // The serialized worker retains the controller. No property call on a
 // callback gate, under the pump lock or while waiting for creation.
 void OrchardPeerPump::reportCreation() {
+#ifdef ORCHARD_PEER_RELAY
+    const uint32_t bind=controller->peerOwner.bindHistory();
+    if (bind!=reportedBind && !controller->isInactive() &&
+        controller->setProperty("OrchardPeerBindHistory",bind,32)) reportedBind=bind;
+#endif
 #ifdef ORCHARD_PEER_START
     const uint32_t step=controller->peerOwner.startHistory();
     if (step!=reportedStart && !controller->isInactive() &&

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "PmuReport.h"
+#ifdef ORCHARD_PMU_STATUS
+#include "PmuStatus.h"
+#endif
 
 namespace orchard::pascal::pmu {
 // GP106 PPWR Falcon only. No ports for data, instructions, boot or reset.
@@ -68,6 +71,29 @@ template<class Read> bool confirm(Read &read,const Sample &s) {
     return same(Field::dma,s.dma) && same(Field::engine,s.engine);
 }
 }
+
+#ifdef ORCHARD_PMU_STATUS
+// Only label fields which the GP106 power header actually defines. In
+// particular HALT_INTR (bit 4) alone doesn't prove the controller halted.
+struct Status { uint32_t word; };
+template<class Read> bool diagnose(Read &read,Status &out) {
+    detail::Sample s{};
+    if (!detail::observe(read,s) || !detail::confirm(read,s)) return false;
+    unsigned kind=0;
+    if (s.engine) kind=OrchardPowerReset;
+    else if (s.dma&scrub) kind=(s.dma&scrub)==scrub ? OrchardScrubBoth :
+        (s.dma&scrubCode) ? OrchardScrubCode : OrchardScrubData;
+    else if (s.idle) kind=s.idle>>16 ? OrchardUnknownIdle :
+        s.idle==1 ? OrchardBusyCore : (s.idle&1) ? OrchardBusyBoth : OrchardBusyExternal;
+    else if (s.control) kind=s.control==0x10 ? OrchardHaltFlag :
+        s.control==0x40 ? OrchardAliasFlag : OrchardOtherControl;
+    else kind=OrchardQuiet;
+    uint32_t word=0x60000000u|(kind<<18)|(s.size&0x3ffff);
+    if (orchard_power_reason(word)!=kind) return false;
+    out={word};
+    return true;
+}
+#endif
 
 #ifdef ORCHARD_BOARD_SHAPE
 // A raw capacity has no "fits" interpretation. Keep it outside Evidence

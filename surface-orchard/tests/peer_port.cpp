@@ -18,6 +18,7 @@ using SInt32=int32_t;
 using IOOptionBits=unsigned;
 using mbuf_t=unsigned *;
 enum { kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnOutputDropped=2,APPLE80211_VIF_AWDL=6,
+       kIONetworkInterfaceRegisteredState=1,kIONetworkInterfaceDisabledState=4,
        IFF_UP=1,IFF_RUNNING=0x40,IFF_PROMISC=0x100,IFF_ALLMULTI=0x200,IFF_MULTICAST=0x8000,
        SIOCSIFFLAGS=11,SIOCADDMULTI=12,SIOCDELMULTI=13,IFNAMSIZ=16,kIOReturnOutputSuccess=0 };
 constexpr bool kOSBooleanTrue=true;
@@ -118,6 +119,16 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
     bool current() const { return queue->gated && valid && !inactive; }
     bool attachmentCurrent() const { return current(); }
     const uint8_t *portAddress(unsigned slot) const { return binding.local[slot]; }
+#ifdef ORCHARD_PEER_RELAY
+    uint8_t observed[6]{};
+    bool confirmed=true;
+    bool stationAddress(uint8_t (&out)[6]) const {
+        assert(current());
+        if (!confirmed) return false;
+        memcpy(out,observed,6);
+        return true;
+    }
+#endif
     bool inspect(IO80211SkywalkInterface *station,orchard::wifi::PeerPortReport &) {
         assert(current() && network && station->network!=network);
         return !stale && !memcmp(network->addr,binding.local[1],6);
@@ -146,6 +157,8 @@ struct IOEthernetInterface: IOService {
     ifnet_t fn=nullptr;
     bool baseFailure=false,baseParams=false;
     unsigned joins=0,leaves=0;
+    UInt32 state=0;
+    UInt32 getInterfaceState() const { return state; }
     unsigned mtu=1500;
     bool setMaxTransferUnit(unsigned value) { mtu=value; return true; }
     unsigned getMaxTransferUnit() const { return mtu; }
@@ -204,6 +217,9 @@ static void IORecursiveLockUnlock(IORecursiveLock *l) { l->unlock(); }
 
 class OrchardPeerOwner {
 public:
+#ifdef ORCHARD_PEER_RELAY
+    static bool advance(OrchardPeerPort &port,UInt32 &step) { return port.bindRegistered(step); }
+#endif
     static void allow(OrchardPeerPort &port) { port.allowOutput(); }
     static bool current(OrchardPeerPort &port) { return port.groupsCurrent(); }
 };
@@ -215,6 +231,10 @@ struct Harness {
     OrchardPeerInterface peer;
     OrchardPeerPort port;
     Work queue;
+#ifdef ORCHARD_PEER_RELAY
+    UInt32 step=0;
+    bool advance() { return OrchardPeerOwner::advance(port,step); }
+#endif
     Harness() {
         sta.prefix="en"; sta.index=1;
         child.flags=IFF_MULTICAST;
@@ -227,6 +247,28 @@ struct Harness {
         port.fn=&child;
         memcpy(peer.binding.local[0],mainMac,6);
         memcpy(peer.binding.local[1],otherMac,6);
+#ifdef ORCHARD_PEER_RELAY
+        memcpy(peer.observed,mainMac,6);
+#endif
+    }
+    IOReturn attach() {
+        auto result=port.attachToDataLinkLayer(0,nullptr);
+#ifdef ORCHARD_PEER_RELAY
+        if (result) return result;
+        assert(!queue.actions && !port.leaves && !child.changes && !peer.prepares);
+        assert(advance()!=port.inactive && !step && !port.published() && !queue.actions);
+        port.state=kIONetworkInterfaceRegisteredState;
+        for (unsigned i=1;i<=3;++i) {
+            if (!advance()) {
+                assert(!port.leaves && !port.published());
+                assert(port.quiesce());
+                port.detachFromDataLinkLayer(0,nullptr);
+                return kIOReturnNotReady;
+            }
+            assert(step==i && port.published()==(i==3));
+        }
+#endif
+        return result;
     }
     bool configure() {
         queue.gated=true;
@@ -265,7 +307,7 @@ static void concurrentDetach() {
     } flight;
     Harness h;
     h.bind();
-    assert(!h.port.attachToDataLinkLayer(0,nullptr));
+    assert(!h.attach());
     OrchardPeerOwner::allow(h.port);
     h.peer.ops.host=&flight;
     h.peer.ops.paired=[](void *,const orchard_peer_registration &) { return true; };
@@ -309,7 +351,7 @@ static void check_group_port() {
     } g;
     auto &h=g.h;
     h.bind();
-    assert(!h.port.attachToDataLinkLayer(0,nullptr));
+    assert(!h.attach());
     OrchardPeerOwner::allow(h.port);
     h.peer.ops.host=&g;
     h.peer.ops.paired=[](void *,const orchard_peer_registration &) { return true; };
@@ -357,7 +399,56 @@ static void check_group_port() {
     puts("Peer subscriptions: up, add, revoke, overlapping delete, recover, down, rejoin, detach.");
 }
 
+#ifdef ORCHARD_PEER_RELAY
+static void relayCases() {
+    for (int inherited=0;inherited<2;++inherited) {
+        Harness h;
+        h.peer.observed[4]=h.sta.addr[4]=7;
+        if (inherited) h.child.addr[4]=7;
+        h.bind();
+        assert(!h.attach() && h.child.changes==1 && h.port.published());
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained() && h.peer.finalizes==1);
+    }
+    for (unsigned i=0;i<12;++i) {
+        Harness h;
+        h.bind();
+        assert(h.advance() && !h.step && !h.queue.actions);
+        assert(!h.port.attachToDataLinkLayer(0,nullptr));
+        assert(h.advance() && !h.step && !h.queue.actions && !h.port.leaves);
+        h.port.state=kIONetworkInterfaceRegisteredState;
+        assert(h.advance() && h.step==1 && !h.child.changes);
+        if (i==0) h.peer.confirmed=false;
+        else {
+            assert(h.advance() && h.step==2 && h.child.changes==1 && !h.peer.prepares);
+            switch (i) {
+            case 1: h.peer.observed[4]=h.sta.addr[4]=7; break;
+            case 2: ++h.sta.index; break;
+            case 3: ++h.child.index; break;
+            case 4: ++h.child.unit; break;
+            case 5: h.port.state=0; break;
+            case 6: h.port.state|=kIONetworkInterfaceDisabledState; break;
+            case 7: h.child.flags|=IFF_UP; break;
+            case 8: h.peer.confirmed=false; break;
+            case 9: h.child.addr[3]^=1; break;
+            case 10: assert(h.port.quiesce()); break;
+            case 11: h.step=1; break;
+            }
+        }
+        assert(!h.advance() && !h.port.published() && !h.peer.prepares && !h.port.leaves);
+        assert(h.port.quiesce());
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained() && h.port.leaves==1 && h.child.changes==unsigned(i!=0));
+        assert(!h.advance());
+    }
+    puts("Relay: registration precedes bind, two verified private addresses, 12 interrupted turns.");
+}
+#endif
+
 int main() {
+#ifdef ORCHARD_PEER_RELAY
+    relayCases();
+#endif
     {
         Harness h;
         refuseMutex=true;
@@ -371,7 +462,7 @@ int main() {
     for (unsigned i=0;i<19;++i) {
         Harness h;
         h.bind();
-        assert(!h.port.attachToDataLinkLayer(0,nullptr));
+        assert(!h.attach());
         OrchardPeerOwner::allow(h.port);
         bool registered=true;
         h.peer.ops.host=&registered;
@@ -423,7 +514,7 @@ int main() {
         h.bind();
         if (i&1) memcpy(h.child.addr,otherMac,6);
         h.child.unit=i?7:0;
-        assert(!h.port.attachToDataLinkLayer(0,nullptr) && h.port.published());
+        assert(!h.attach() && h.port.published());
         assert(!h.port.drained());
         assert(h.port.getProvider()==&h.peer && h.child.changes==1-(i&1));
         assert(h.peer.network==&h.child && h.peer.prepares==1 && h.peer.calls==3);
@@ -523,7 +614,7 @@ int main() {
         Harness h;
         h.bind();
         h.peer.appleMask=i==15 ? ~UInt32(0) : (i<<17)|0x200000;
-        assert(h.port.attachToDataLinkLayer(0,nullptr)==kIOReturnNotReady);
+        assert(h.attach()==kIOReturnNotReady);
         assert(h.peer.prepares==1 && h.peer.finalizes==1 && !h.peer.network);
         assert(!h.sta.extra && h.child.extra==h.peer.appleMask);
         assert(!h.port.published() && h.port.drained() && h.port.leaves==1);
@@ -580,7 +671,7 @@ int main() {
         case 36: h.child.flags|=IFF_RUNNING; break;
         case 37: h.peer.loseGroup=true; break;
         }
-        assert(h.port.attachToDataLinkLayer(0,nullptr) && !h.port.published());
+        assert(h.attach() && !h.port.published());
         assert(h.port.joins==1 && h.port.leaves==(i?1u:0u));
         assert(h.peer.network==(i==30 ? &h.sta : nullptr));
         assert(h.peer.finalizes==unsigned((i>=19 && i<=21)||i==37));

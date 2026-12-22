@@ -12,6 +12,9 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
 #ifdef ORCHARD_WORD_REVIEW
     session.wordWindow=&window;
 #endif
+#ifdef ORCHARD_PMU_STATUS
+    orchard::pascal::pmu::Status report{};
+#else
     // Allocate before opening the endpoint. The capture target defers the
     // scratch wipe to just after the close checks below.
     session.scratch=static_cast<BoardScratch *>(IOMalloc(sizeof(BoardScratch)));
@@ -20,6 +23,7 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
         return kIOReturnNoMemory;
     }
     BoardEvidence report{};
+#endif
 #ifdef ORCHARD_BOARD_AUDIT
     BoardAudit &audit=session.audit;
     const char *error=readCapacity(session,receipt,report,&audit);
@@ -33,8 +37,10 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
     volatile uint8_t *wipe=session.scratch->bytes;
     for (unsigned i=0;i<sizeof(BoardScratch);++i) wipe[i]=0;
 #endif
+#ifndef ORCHARD_PMU_STATUS
     IOFree(session.scratch,sizeof(BoardScratch));
     session.scratch=nullptr;
+#endif
 #ifdef ORCHARD_BOARD_AUDIT
     if (!error && !session.released(receipt)) {
         audit.released=false;
@@ -52,7 +58,13 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
         setProperty("OrchardBoardState","read-not-confirmed");
         return kIOReturnIOError;
     }
-#ifdef ORCHARD_BOARD_CAPTURE
+#ifdef ORCHARD_PMU_STATUS
+    if (!orchard_power_reason(report.word) ||
+        !setProperty("OrchardPmuStatus",report.word,32) ||
+        !setProperty("OrchardBoardState","power-observed-and-released"))
+        return kIOReturnIOError;
+    return kIOReturnSuccess;
+#elif defined(ORCHARD_BOARD_CAPTURE)
     if (!captured || !setProperty("OrchardBoardFingerprint",audit.fingerprint,sizeof(audit.fingerprint))) {
         setProperty("OrchardBoardState","copy-unavailable");
         return kIOReturnNoMemory;

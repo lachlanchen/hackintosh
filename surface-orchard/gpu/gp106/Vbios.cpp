@@ -74,6 +74,9 @@ struct Reader {
     bool vendorTrailer=false;
 #ifdef ORCHARD_BOARD_SHAPE
     uint32_t infoDevice=0;
+#if defined(ORCHARD_EFI_CACHE_SURVEY) && defined(ORCHARD_HOST_PREOS)
+    bool nested=false;
+#endif
 #endif
 #endif
 #endif
@@ -143,6 +146,32 @@ bool efiDevice(const uint8_t *head, const uint8_t *data, uint32_t bytes,
 }
 #endif
 
+#if defined(ORCHARD_EFI_CACHE_SURVEY) && defined(ORCHARD_HOST_PREOS)
+bool privateSpan(Bytes file,uint32_t start,uint32_t bytes,uint32_t ext) {
+    return ext>=start && ext+20<=start+bytes && file.has(start,bytes) &&
+        file.is(ext,0x4544504e) && le16(file.p+ext+4)==0x101 &&
+        le16(file.p+ext+6)==20 && le16(file.p+ext+8)*512u==bytes && !file.p[ext+10];
+}
+
+// On the captured Surface the first PCIR span contains four NPDE images.
+// Walk that inner chain below, but independently validate the outer PCI
+// boundary and the *following* EFI image. Never address a BIT field there.
+bool trailingEfi(Bytes file,uint32_t outer) {
+    if (file.size!=0x80000 || !file.has(outer,512)) return false;
+    const uint8_t *head=file.p+outer;
+    const uint32_t off=le16(head+24);
+    if (off<26 || !file.has(outer+off,28)) return false;
+    const uint8_t *d=head+off;
+    const uint32_t bytes=le16(d+16)*512u, ext=(off+28+15)&~15u;
+    if (le16(d+10)!=28 || d[12]!=3 || !file.is(outer+off+4,0x1c2010de) ||
+        le16(d+8) || d[13] || d[14]!=2 || d[15]!=3 || d[20]!=3 || d[21]!=0x80 || !file.has(outer,bytes) ||
+        ext+16>bytes || !file.is(outer+ext,0x4544504e) ||
+        le16(head+ext+4)!=0x100 || le16(head+ext+6)!=16 || le16(head+ext+8)*512u!=bytes ||
+        head[ext+10]!=0x80 || !efiDevice(head,d,bytes,ext+16,bytes)) return false;
+    return sumZero(head,bytes);
+}
+#endif
+
 Result Reader::images() {
     uint32_t start = maxBytes;
     bool foreign = false;
@@ -193,10 +222,35 @@ Result Reader::images() {
         const bool npds=file.is(pcir,0x5344504e) && le16(data+4)==0x10de &&
                         !data[13] && !data[14] && !data[15];
 #if defined(ORCHARD_EFI_CACHE_SURVEY) && defined(ORCHARD_EFI_CHAIN)
-        // Only this precise sequence permits deriving the E0 count from
-        // layout.images. The diagnostic is not an alternate layout reader.
         const bool trailerRecord=type==0x70;
+#ifdef ORCHARD_HOST_PREOS
+        // The host-only reader can also recognize primary/E0/E0/70,
+        // then EFI. PCIR and NPDE must agree on the end of the trailer.
+        if (index==1 && type==0xe0) {
+            if (layout.primary.offset || file.size!=0x80000) return Result::malformed;
+            const uint32_t main=le16(file.p+24), ext=(main+28+15)&~15u;
+            const uint32_t list=main+le16(file.p+main+8);
+            if (!privateSpan(file,0,start,ext) || file.p[main+13] || file.p[main+14]!=2 ||
+                list<ext+20 || (list&1) || list+2>start || le16(file.p+list) ||
+                !claim({ext+11,9}) || !claim({list,2})) return Result::malformed;
+            nested=true;
+        }
+        if (nested) {
+            const uint32_t main=le16(file.p+24);
+            const uint32_t outer=le16(file.p+main+16)*512u;
+            if (index>3 || trailerRecord!=(index==3) || file.p[main+21] ||
+                !file.is(main+4,0x1c2010de) || file.p[main+12]!=3 || le16(file.p+main+10)!=28 ||
+                hdr!=24 || data[12] || le16(data+8) || data[21] ||
+                start+bytes>outer || le16(data+16)*512u!=bytes || !sumZero(head,bytes) ||
+                (!trailerRecord && (!privateSpan(file,start,bytes,npde) || !claim({npde+11,9}))) ||
+                (trailerRecord && file.is(npde,0x4544504e)) ||
+                (trailerRecord && (start+bytes!=outer || !trailingEfi(file,outer))))
+                return Result::malformed;
+        }
+        if (!nested && index<2) {
+#else
         if (index<2) {
+#endif
             if (sig!=0xaa55 || !file.is(pcir,0x52494350) || type!=(index ? 3 : 0) || last)
                 return Result::malformed;
         } else if (sig!=0x4e56 || !npds || (!trailerRecord && type!=0xe0) ||
@@ -488,6 +542,9 @@ bool surfaceCacheRecord(Bytes file) {
     // Reject a second or incomplete primary even if its PCI ID differs.
     for (uint32_t i=512;i<file.size;i+=512) {
         if (le16(file.p+i)!=0xaa55) continue;
+#ifdef ORCHARD_HOST_PREOS
+        if (reader.nested && i!=le16(file.p+le16(file.p+24)+16)*512u) return false;
+#endif
         const uint32_t ptr=i+le16(file.p+i+24);
         if (!file.has(ptr,24) || (file.is(ptr,0x52494350) && !file.p[ptr+20])) return false;
     }
@@ -496,6 +553,15 @@ bool surfaceCacheRecord(Bytes file) {
     if (summary && (file.size==0x80000 || file.size==0x90000)) {
         const auto size=survey::measure(l,reader.bankDevice);
         *summary={uint32_t(l.images-3),size.init,size.combined};
+#ifdef ORCHARD_HOST_PREOS
+        if (reader.nested) {
+            // The NPDS trailer ends the private walk before EFI.
+            summary->nested=true;
+            summary->banks=l.images-2;
+            const auto &p=l.preos;
+            summary->opaquePreos=p.data.bytes && file.p[p.data.offset+p.args]!=1;
+        }
+#endif
 #ifdef ORCHARD_EFI_PACKING
         // This does not check a reference pin or expose an executable
         // layout. A short cache, unusable placement or ambiguous source

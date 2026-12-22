@@ -165,6 +165,9 @@ public:
 #ifdef ORCHARD_PEER_START
     uint32_t startHistory() const { return __atomic_load_n(&startStep,__ATOMIC_RELAXED); }
 #endif
+#ifdef ORCHARD_PEER_RELAY
+    uint32_t bindHistory() const { return __atomic_load_n(&bindStep,__ATOMIC_ACQUIRE); }
+#endif
 #ifdef ORCHARD_PEER_SETUP
     uint32_t setupHistory() const { return __atomic_load_n(&preferences,__ATOMIC_RELAXED); }
 #endif
@@ -245,6 +248,9 @@ private:
         admitted=1, configured, attached, registered, allocated, started,
         verified, port, network, published, witnessed
     };
+#ifdef ORCHARD_PEER_RELAY
+    uint32_t bindStep=0;
+#endif
 #ifdef ORCHARD_PEER_START
     uint32_t startStep=0;
     void reached(Startup step) { __atomic_store_n(&startStep,uint32_t(step),__ATOMIC_RELAXED); }

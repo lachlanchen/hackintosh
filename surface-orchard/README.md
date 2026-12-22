@@ -26,22 +26,26 @@ No AirDrop transfer, Universal Clipboard,
 infrared video or GTX 1060 CUDA workload is confirmed.
 
 **Original Surface, macOS 24G720.** Use plain internal macOS for daily
-work. Do not retry Peer, Run or Visit: the progress bar stalled on Peer,
-and the owner reported [desktop stalls](docs/references/STALLS.md#visit-desktop)
-on Run and Visit. The cause remains unknown.
+work. Do not retry Peer, Run, Visit or Steady. The last [Steady
+record](docs/references/STALLS.md#steady-desktop) ended after network
+service publication and before a confirmed peer pair. No panic or
+blocked thread was confirmed for that freeze.
 
-**Next attended trial:** [Steady](docs/FUSION.md#steady). On the original,
+**Next attended trial:** [Relay](docs/FUSION.md#relay). On the original,
 verified Kingston only, require a passing
-`./orchard check-defaults --usb "$KINGSTON" --steady` first. At GRUB use
-`configfile /steady.cfg` with **no A or T**. The five-second macOS picker
-and independent AC startup are preserved. The peer worker now separates
-preparation, network attachment and registration. Ordinary Wi-Fi, Bluetooth,
+`./orchard check-defaults --usb "$KINGSTON" --relay` first. At GRUB use
+`configfile /relay.cfg` with **no A or T**. The five-second macOS picker
+and independent AC startup are preserved. The peer worker now waits for
+BSD registration before binding. Ordinary Wi-Fi, Bluetooth,
 color cameras and touch don't wait for this test. Automatic availability
 never means automatic camera capture. No firmware reader runs in GRUB.
-The Kingston passed file readback and helper checks on December 21.
-Steady hardware tests are pending.
+Relay has not yet been tested on the physical Surface.
 
-The [GTX board read](docs/NVIDIA-RESEARCH.md#peer-board-copies),
+**December 22:** two matching physical GTX 1060 ROM reads completed
+and PCI was released. The [offline review](docs/NVIDIA-RESEARCH.md#surface-board-window)
+found a layout mismatch. Keep the image private. Relay replaces the
+board reader with a [status-only check](docs/NVIDIA-RESEARCH.md#controller-status).
+The [GTX check](docs/NVIDIA-RESEARCH.md#controller-status),
 [passive IR still](docs/CAMERA.md#independent-passive-infrared) and
 [peer request](docs/NATIVE-WIFI.md#desktop-peer-startup) are separate
 attended actions, not proof of computation, a real scene or delivery.

@@ -140,7 +140,7 @@ static bool orchardPeerDown(ifnet_t fn) {
 
 #include "PeerGroupPort.inc"
 
-bool OrchardPeerPort::eligible(ifnet_t fn) const {
+bool OrchardPeerPort::eligible(ifnet_t fn,Step step) {
     if (!fn || !peer || !station || !peer->attachmentCurrent() || !peer->queue->inGate() ||
         isInactive() || station->isInactive() || peer->getBSDInterface() || published() ||
         __atomic_load_n(&closed,__ATOMIC_ACQUIRE) ||
@@ -149,11 +149,24 @@ bool OrchardPeerPort::eligible(ifnet_t fn) const {
     auto main=station->getBSDInterface();
     auto name=ifnet_name(fn);
     uint8_t hardware[6]{};
-    return main && main!=fn && name && !strcmp(name,"awdl") && ifnet_addrlen(fn)==6 &&
+    if (!(main && main!=fn && name && !strcmp(name,"awdl") && ifnet_addrlen(fn)==6 &&
         orchardPeerDown(fn) && ifnet_index(fn) && ifnet_index(main) &&
         ifnet_index(fn)!=ifnet_index(main) && ifnet_addrlen(main)==6 &&
-        !ifnet_lladdr_copy_bytes(main,hardware,6) && !memcmp(hardware,peer->portAddress(0),6) &&
-        peer->attachmentCurrent() && station->getBSDInterface()==main;
+        !ifnet_lladdr_copy_bytes(main,hardware,6))) return false;
+#ifdef ORCHARD_PEER_RELAY
+    uint8_t live[6]{};
+    if (getIfnet()!=fn || ifnet_index(fn)!=index || ifnet_unit(fn)!=unit ||
+        !peer->stationAddress(live) || memcmp(hardware,live,6) || !memcmp(hardware,address,6))
+        return false;
+    if (step==Step::inspect) {
+        mainIndex=ifnet_index(main);
+        memcpy(checkedStation,live,6);
+    } else if (mainIndex!=ifnet_index(main) || memcmp(checkedStation,live,6)) return false;
+#else
+    (void)step;
+    if (memcmp(hardware,peer->portAddress(0),6)) return false;
+#endif
+    return peer->attachmentCurrent() && station->getBSDInterface()==main;
 }
 
 IOReturn OrchardPeerPort::gated(Step step) {
@@ -177,7 +190,7 @@ IOReturn OrchardPeerPort::gated(Step step) {
             __atomic_store_n(&self->attached,false,__ATOMIC_RELEASE);
             return kIOReturnSuccess;
         }
-        if (!self->eligible(fn)) return kIOReturnNotReady;
+        if (!self->eligible(fn,requested)) return kIOReturnNotReady;
         if (requested==Step::inspect) return kIOReturnSuccess;
         char name[IFNAMSIZ]{};
         int n=snprintf(name,sizeof(name),"awdl%u",unsigned(ifnet_unit(fn)));
@@ -185,7 +198,7 @@ IOReturn OrchardPeerPort::gated(Step step) {
         if (n<1 || size_t(n)>=sizeof(name) || ifnet_lladdr_copy_bytes(fn,live,6) ||
             memcmp(live,self->address,6) || !p->setProperty("IOInterfaceName",name) ||
             !p->setProperty(kIOInterfaceNamePrefix,"awdl") ||
-            !p->setProperty(kIOInterfaceUnit,ifnet_unit(fn),32) || !self->eligible(fn))
+            !p->setProperty(kIOInterfaceUnit,ifnet_unit(fn),32) || !self->eligible(fn,requested))
             return kIOReturnNotReady;
         const auto result=p->prepareBSDInterface(fn,0);
         self->prepared=p->getBSDInterface()==fn;
@@ -222,6 +235,11 @@ IOReturn OrchardPeerPort::attachToDataLinkLayer(IOOptionBits opts,void *arg) {
     auto status=IOEthernetInterface::attachToDataLinkLayer(opts,arg);
     if (status) return status;
     __atomic_store_n(&baseAttached,true,__ATOMIC_RELEASE);
+#ifdef ORCHARD_PEER_RELAY
+    // IONetworkStack still has work to do after this callback. Do not
+    // wait for the Wi-Fi gate or synchronously detach inside registration.
+    return kIOReturnSuccess;
+#else
     // The base attachment uses the controller MAC. Only replace it on
     // this new, down, private ifnet, with the verified firmware address.
     // The networking call must not hold the Wi-Fi gate.
@@ -238,7 +256,57 @@ IOReturn OrchardPeerPort::attachToDataLinkLayer(IOOptionBits opts,void *arg) {
         __atomic_store_n(&baseAttached,false,__ATOMIC_RELEASE);
     }
     return kIOReturnNotReady;
+#endif
 }
+
+#ifdef ORCHARD_PEER_RELAY
+bool OrchardPeerPort::registered() const {
+    const auto state=getInterfaceState();
+    return (state&(kIONetworkInterfaceRegisteredState|kIONetworkInterfaceDisabledState))==
+        kIONetworkInterfaceRegisteredState;
+}
+
+bool OrchardPeerPort::bindRegistered(UInt32 &progress) {
+    Turn turn(*this);
+    if (__atomic_load_n(&closed,__ATOMIC_ACQUIRE)) return false;
+    // Attachment can still own the turn. The owner's original publication
+    // deadline covers this wait; absence of registration never grants a bind.
+    if (!turn || !__atomic_load_n(&baseAttached,__ATOMIC_ACQUIRE)) return true;
+    if (!peer || !peer->queue || peer->queue->inGate() || peer->queue->onThread() ||
+        !claimed || isInactive() || peer->isInactive() || published() ||
+        progress!=UInt32(bindingStep)) return false;
+    if (!registered()) return bindingStep==Bind::pending;
+    auto fn=getIfnet();
+    if (!fn || !orchardPeerDown(fn)) return false;
+    if (bindingStep==Bind::pending) {
+        index=ifnet_index(fn);
+        unit=ifnet_unit(fn);
+        if (!index) return false;
+        bindingStep=Bind::registered;
+    } else if (index!=ifnet_index(fn) || unit!=ifnet_unit(fn)) {
+        return false;
+    } else if (bindingStep==Bind::registered) {
+        uint8_t original[6]{};
+        if (gated(Step::inspect) || fn!=getIfnet() || !registered() ||
+            ifnet_lladdr_copy_bytes(fn,original,6) || !orchardPeerDown(fn) ||
+            __atomic_load_n(&closed,__ATOMIC_ACQUIRE)) return false;
+        // Only a fresh DOWN child may inherit the controller address. The
+        // station is never written, including when a private address is active.
+        if (memcmp(original,address,6) &&
+            ((memcmp(original,peer->portAddress(0),6) && memcmp(original,checkedStation,6)) ||
+             ifnet_set_lladdr(fn,address,6))) return false;
+        if (fn!=getIfnet() || !registered() || !orchardPeerDown(fn) ||
+            ifnet_lladdr_copy_bytes(fn,original,6) || memcmp(original,address,6)) return false;
+        bindingStep=Bind::addressed;
+    } else if (bindingStep==Bind::addressed) {
+        if (gated(Step::publish) || !published() || !registered()) return false;
+        bindingStep=Bind::prepared;
+    } else return false;
+    if (__atomic_load_n(&closed,__ATOMIC_ACQUIRE)) return false;
+    progress=UInt32(bindingStep);
+    return true;
+}
+#endif
 
 bool OrchardPeerPort::quiesce() {
     __atomic_store_n(&closed,true,__ATOMIC_RELEASE);

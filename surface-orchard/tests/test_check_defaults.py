@@ -87,13 +87,31 @@ class DefaultTests(unittest.TestCase):
                     defaults.check_usb(root, live="steady.cfg", recommend=False)
                     self.assertEqual([c.args[0].name for c in defaults.inventory.call_args_list], ["work", "steady"])
                     defaults.check_usb(root)
-                    self.assertIn('check-defaults --usb "$KINGSTON" --steady', out.getvalue())
+                    self.assertIn('Do not retry peer startup', out.getvalue())
+                    self.assertNotIn('check-defaults --usb "$KINGSTON" --steady', out.getvalue())
                     self.assertNotIn("configfile /steady.cfg", out.getvalue())
                     steady.write_bytes(VISIT.shortcut)
                     self.assertRaisesRegex(ValueError, "shortcut", defaults.check_usb, root,
                                            live="steady.cfg", recommend=False)
                 steady.unlink()
                 steady_dir.rmdir()
+                from stage_wireless import RELAY
+                relay = root / "relay.cfg"
+                relay_dir = root / "SB2/relay"
+                relay.write_bytes(RELAY.shortcut)
+                relay_dir.mkdir()
+                with patch.object(defaults, "direct_entries", return_value=[(RELAY, 391, defaults.fingerprint(manual))]):
+                    defaults.inventory.reset_mock()
+                    defaults.check_usb(root, live="relay.cfg", recommend=False)
+                    self.assertEqual([c.args[0].name for c in defaults.inventory.call_args_list], ["work", "relay"])
+                    defaults.check_usb(root)
+                    self.assertIn('check-defaults --usb "$KINGSTON" --relay', out.getvalue())
+                    self.assertNotIn("configfile /relay.cfg", out.getvalue())
+                    relay.write_bytes(STEADY.shortcut)
+                    self.assertRaisesRegex(ValueError, "shortcut", defaults.check_usb, root,
+                                           live="relay.cfg", recommend=False)
+                relay.unlink()
+                relay_dir.rmdir()
                 import stage_sync as sync
                 cfg = root / "sync.cfg"
                 cfg.write_bytes(sync.SYNC.shortcut)
@@ -271,7 +289,12 @@ class DefaultTests(unittest.TestCase):
                 with redirect_stdout(StringIO()) as out:
                     self.assertEqual(orchard_setup.main(cli + ["--steady"]), 0 if ok else 77)
                     preflight.assert_called_with(usb, "steady.cfg")
-                    self.assertEqual("configfile /steady.cfg" in out.getvalue(), ok)
+                    self.assertNotIn("configfile /steady.cfg", out.getvalue())
+                    self.assertEqual("archived inputs verified" in out.getvalue(), ok)
+                with redirect_stdout(StringIO()) as out:
+                    self.assertEqual(orchard_setup.main(cli + ["--relay"]), 0 if ok else 77)
+                    preflight.assert_called_with(usb, "relay.cfg")
+                    self.assertEqual("configfile /relay.cfg" in out.getvalue(), ok)
             regular.assert_called_once_with(usb)
 
     def test_visit_requires_matching_menu_and_preflight(self):
@@ -295,6 +318,11 @@ class DefaultTests(unittest.TestCase):
             digest.return_value.hexdigest.return_value = defaults.STEADY_MENU
             self.assertTrue(defaults.menu())
             self.assertTrue(defaults.menu(steady=True))
+            self.assertFalse(defaults.menu(relay=True))
+            digest.return_value.hexdigest.return_value = defaults.RELAY_MENU
+            self.assertTrue(defaults.menu(relay=True))
+            self.assertTrue(defaults.menu(steady=True))
+            self.assertTrue(defaults.menu())
             self.assertTrue(defaults.menu(visit=True))
 
     def test_selected_profile_is_not_evidence_for_installed_files(self):

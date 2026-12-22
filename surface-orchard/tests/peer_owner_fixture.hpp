@@ -481,6 +481,13 @@ struct OrchardPeerPort: IONetworkInterface {
         if (fault==15) peer->controller->abortOffer();
     }
     bool published() const { return waiting && peer->bsd; }
+#ifdef ORCHARD_PEER_RELAY
+    bool bindRegistered(uint32_t &step) {
+        assert(!peer->controller->work.gate && parent && waiting && !accepted && !published());
+        if (base && open && ++step==3) peer->bsd=true;
+        return true;
+    }
+#endif
     bool drained() const { return !base && !published(); }
     auto getProvider() const { return peer; }
     bool quiesce() {
@@ -515,11 +522,21 @@ public:
     unsigned reportCalls=0,reported=0;
 #ifdef ORCHARD_PEER_START
     unsigned startReport=0;
+#ifdef ORCHARD_PEER_RELAY
+    unsigned bindReport=0;
+#endif
 #endif
 #ifdef ORCHARD_PEER_SETUP
     unsigned setupCalls=0,setupReport=0;
 #endif
     bool setProperty(const char *name,uint32_t bits,unsigned width) {
+#ifdef ORCHARD_PEER_RELAY
+        if (!strcmp(name,"OrchardPeerBindHistory")) {
+            assert(!work.inGate() && !isInactive() && width==32 && bits>bindReport && bits<=3);
+            bindReport=bits;
+            return true;
+        }
+#endif
 #ifdef ORCHARD_PEER_START
         if (!strcmp(name,"OrchardPeerStartHistory")) {
             assert(!work.inGate() && !isInactive() && width==32 && bits>startReport && bits<=11);

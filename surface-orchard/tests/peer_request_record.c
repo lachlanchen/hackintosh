@@ -19,6 +19,12 @@ int main(void) {
     assert(!peerProgressFile(fd,uid,n) && unlink("alias")==0);
     assert(lseek(fd,0,SEEK_SET)==0 && !peerProgressFile(fd,uid,n));
     assert(lseek(fd,0,SEEK_END)==n && peerProgress(fd,uid,&n,"confirmed\n"));
+#ifdef ORCHARD_PEER_RELAY
+    assert(peerProgress(fd,uid,&n,"registered\n") && peerProgress(fd,uid,&n,"addressed\n"));
+    assert(peerProgress(fd,uid,&n,"bound\n"));
+#else
+    assert(!peerProgress(fd,uid,&n,"registered\n") && !peerProgress(fd,uid,&n,"bound\n"));
+#endif
     int modes[]={O_RDONLY,O_RDWR,O_WRONLY|O_APPEND};
     for (unsigned i=0;i<sizeof(modes)/sizeof(modes[0]);++i) {
         int other=open("progress",modes[i]);

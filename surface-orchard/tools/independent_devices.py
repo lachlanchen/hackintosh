@@ -17,8 +17,10 @@ PEER_UUID = "E6588B89-B3F8-34D5-855B-F7B4C521D8CC"
 RUN_UUID = "C6F78CB2-994A-35D0-8FF4-E202510E9CAA"
 VISIT_UUID = "4593175E-B4B1-352A-AD7B-4B422F1434B3"
 STEADY_UUID = "E6619B61-90E2-39C2-94D1-31B42A53075A"
-DESKTOP = {"run.cfg": RUN_UUID, "visit.cfg": VISIT_UUID, "steady.cfg": STEADY_UUID}
+RELAY_UUID = "700E9EF6-01B2-3AA3-A767-3E074272B199"
+DESKTOP = {"run.cfg": RUN_UUID, "visit.cfg": VISIT_UUID, "steady.cfg": STEADY_UUID, "relay.cfg": RELAY_UUID}
 CAPTURE_UUID = "2F1E7271-A769-3787-B9EF-FF7F937159C1"
+POWER_UUID = "3438D7C8-D864-345B-90B9-34C06A7028E3"
 STATIONS = (WIFI_UUID, POLICY_UUID, MAP_UUID, HOME_UUID, WIRELESS_UUID, SHARE_UUID, READY_UUID, PEER_UUID,
             *DESKTOP.values())
 
@@ -85,10 +87,12 @@ def observe(loaded, cameras, radios, controllers):
     # Never issue manual map / start tokens. A missing sibling is diagnostic only.
     visit = loaded_once(loaded, WIFI, "1.0.0", VISIT_UUID)
     steady = loaded_once(loaded, WIFI, "1.0.0", STEADY_UUID)
-    late = steady or visit or loaded_once(loaded, WIFI, "1.0.0", RUN_UUID)
+    relay = loaded_once(loaded, WIFI, "1.0.0", RELAY_UUID)
+    late = relay or steady or visit or loaded_once(loaded, WIFI, "1.0.0", RUN_UUID)
     peer = late or loaded_once(loaded, WIFI, "1.0.0", PEER_UUID)
+    gpu = POWER_UUID if relay else CAPTURE_UUID if peer else ONE_GPU_UUID
     data = {"fusion_trial": "auto", "auto_video": "unconfirmed", "auto_radio": "unconfirmed",
-            "auto_gtx_loaded": loaded_once(loaded, GPU, "0.1.0", CAPTURE_UUID if peer else ONE_GPU_UUID)}
+            "auto_gtx_loaded": loaded_once(loaded, GPU, "0.1.0", gpu)}
     passive = loaded_once(loaded, CAMERA, "0.1.0", PASSIVE_UUID)
     if passive or loaded_once(loaded, CAMERA, "0.1.0", CAMERA_UUID):
         try:
@@ -128,6 +132,8 @@ def observe(loaded, cameras, radios, controllers):
                     data["auto_visit"] = True
                 if steady:
                     data["auto_steady"] = True
+                if relay:
+                    data["auto_relay"] = True
         except (TypeError, ValueError, KeyError, AttributeError):
             pass
     return data

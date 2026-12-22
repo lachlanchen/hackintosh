@@ -18,7 +18,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 
 ## Independent passive infrared
 
-The [Plus profile](FUSION.md#plus) and [Steady](FUSION.md#steady) separate the infrared check from
+The [Plus profile](FUSION.md#plus) and [Relay](FUSION.md#relay) separate the infrared check from
 the GTX and Marvell sequences. Auto and the internal loader do **not**
 gain this operation. No boot captures an infrared scene. The IR emitter
 is not used. A passive monochrome still needs ambient light and is not
@@ -28,20 +28,35 @@ At the Surface, with work saved, AC connected, screen visible and both
 lights off, close all camera clients. Choose **one** of these paths from
 idle, never both on the same boot.
 
-**Steady, on-screen buttons.** Before boot, build the additional helpers
+**Relay, on-screen buttons.** Before boot, build the additional helpers
 with `python3 -B tools/build_ir_local.py` using Apple clang 21.0.0 on the
 recorded Mac. It checks two builds against their pins and runs the
 decision tests without presenting dialogs, installing or using a sensor.
-The Steady preflight checks the pair. After login an attended operator
+The Relay preflight checks the pair. After login an attended operator
 with local administrator authorization can use
 `./orchard infrared --local-still`. No Terminal answers are needed.
 Select **Surface Infrared Camera** in Orchard Camera, leave it stopped
 and approve the white indicator check. Proceed only if the white light
 alone came on and went out. After test bars check both lights are out,
-approve a single still and click **Still** once in the viewer within the
-remaining 30-second window. Check the still and that the light goes out.
+approve a single still and immediately click **Still** once in the viewer.
+Do not wait for a countdown on installed build 13. The driver allows at
+most 30 seconds from approval and 60 seconds from the test pattern,
+whichever ends first. Check the still and that the light goes out.
 Default Cancel, a timeout, a changed user or a locked console at either
 check stops the sequence. No image is read by the operator tool.
+
+**December 22, Steady:** standby and sensor-generated bars passed. The
+permission expired before a passive scene was confirmed. Color preview
+then stopped cleanly; cancellation is not an exposure. Do not retry on
+that boot. The [handoff](../tools/independent_infrared.py) now checks
+signatures, notarization and active extension **before** the light test.
+It compares the full 11-file bundle, directory identity and active extension
+again at handoff. The second check took 52 ms here, versus 11 seconds for
+the full release validation in one sample. A quick click can precede the
+first poll. Only the same camera reporting a stopped exposure **and** a
+closed client can confirm release. An armed ticket, a cancelled ticket
+or a locked label never counts as a picture. The kernel deadline is
+unchanged: 30 seconds from approval or 60 from bars, whichever is sooner.
 
 **Typed confirmations instead.** As the signed-in user in Terminal:
 
@@ -77,11 +92,14 @@ not select a camera or click **Still**. To launch the viewer yourself,
 use `--prepare-still` **instead**. Do not run both. Seeing the format
 alone does not mean an exposure is possible on this boot.
 
-The next viewer build also refreshes the remaining seconds while the
-idle infrared window is active. Losing focus, starting a capture or
-changing cameras stops the countdown. It cannot renew the driver's
-deadline or trigger a capture. This is a source and host-test change,
-not a replacement for the installed signed app.
+The next viewer build refreshes the IR status once a second for up to
+two minutes while awaiting consent in the active window. This also
+works when a local dialog does not change keyboard focus. An armed
+ticket shows the remaining seconds from the driver's own deadline.
+Losing focus, starting a capture or changing cameras stops the timer.
+An already used request is not reported as a successful image. Refresh
+cannot renew a ticket or take a picture. This is a source and host-test
+change, not a replacement for the installed signed app.
 
 Do not repeat an interrupted test. An expired ticket, a different
 controller, power transition or unconfirmed shutdown is a stop, not

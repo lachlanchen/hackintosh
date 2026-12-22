@@ -21,13 +21,14 @@ from verify_recovery import digest
 HELPER = "7b7a0809f562a5cc321acac99bdeae25171b8665c2b9785fc7f2f8a9c210b505"
 VISIT_HELPER = "69d05f6545dfaa6d47a099089f0b60c3ed59e7278a51556b9312c3c463d3077e"
 STEADY_HELPER = "d153281d625de8088d29e6f607fb48262c45f39837692a8488acbe1ff0cf221d"
+RELAY_HELPER = "a4a58ce855ecdf4f458d3d58abf2d9f14e6002c4d255a56ef333705396558fd9"
 FINDER = Path("/System/Library/CoreServices/Finder.app/Contents/Applications/AirDrop.app")
 
 
 def reader(root, profile="run.cfg"):
     require(profile in auto.DESKTOP, "Unknown peer station")
     prefix, pin = {"run.cfg": ("late", HELPER), "visit.cfg": ("visit", VISIT_HELPER),
-                   "steady.cfg": ("steady", STEADY_HELPER)}[profile]
+                   "steady.cfg": ("steady", STEADY_HELPER), "relay.cfg": ("relay", RELAY_HELPER)}[profile]
     for path in sorted((root / "build").glob(f"station-{prefix}.????????/request-peer")):
         info = path.lstat()
         if (path.is_file() and path.resolve(strict=True) == path and info.st_uid == os.getuid()
@@ -44,15 +45,19 @@ def current():
     profile = state.automatic_profile(live or {})
     require(profile in auto.DESKTOP, "Requires a verified desktop station")
     status = ir.snapshot()
-    require(status and status[0] == live["boot_session"] and status[2] in (state.IDLE, ir.DONE),
-            "Camera client, expired IR request or different boot")
+    require(status and status[0] == live["boot_session"] and
+            (status[2] in (state.IDLE, ir.DONE) or
+             (status[2] == ir.CANCELLED and profile in ("steady.cfg", "relay.cfg") and
+              type(live.get("auto_camera")) is int and live["auto_camera"] == status[1])),
+            "Camera client, unresolved IR request or different boot")
     drivers = ir.camera.run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
     require(auto.loaded_once(drivers, state.WIFI, "1.0.0", auto.DESKTOP[profile]), "Wrong loaded station")
     nodes = ir.camera.registry("-c", "MarvellW8897Controller", 6)
     station, link = air.peer_boot(live, nodes), air.linked_port(nodes)
     require(station and station[3:] == (2, True, True) and link and not air.peer_identity(nodes)
             and not any(key in nodes[0] for key in ("OrchardPeerCreateHistory", "OrchardPeerStartHistory",
-                                                    "OrchardPeerSetupHistory", "OrchardPeerPolicyHistory")),
+                                                    "OrchardPeerSetupHistory", "OrchardPeerPolicyHistory",
+                                                    "OrchardPeerBindHistory")),
             "Need the same joined station, with no earlier peer request")
     return station, link, status, profile
 
@@ -101,7 +106,8 @@ def postflight(original, *, finder_bt=None):
     deadline = time.monotonic() + 10
 
     def current_pair(nodes):
-        if air.linked_port(nodes) != link or air.peer_boot(live, nodes) != station:
+        if (air.linked_port(nodes) != link or air.peer_boot(live, nodes) != station or
+                not air.binding_complete(live, nodes[0])):
             return None
         return air.peer_identity(nodes)
 
@@ -118,8 +124,8 @@ def postflight(original, *, finder_bt=None):
             print("Peer changed after opening Finder. Do not retry.")
             return 77
         offer = finder_bt is not None and air.creation_history(node) == 1
-        if (type(node.get("OrchardPeerStartHistory")) is int and node["OrchardPeerStartHistory"] == 11
-                and pair and pair[1] == "OrchardPeerPort" and (claim is not None or offer)):
+        if (air.binding_complete(live, node) and pair and pair[1] == "OrchardPeerPort"
+                and (claim is not None or offer)):
             evidence = (pair, claim, air.bsd_role(link[0]), air.bsd_role(pair[0]), air.bsd_medium(link[0]))
         if time.monotonic() >= deadline:
             break
@@ -134,7 +140,9 @@ def postflight(original, *, finder_bt=None):
                         "Camera or Bluetooth changed. Do not retry.")
                 # Camera inspection can take longer than a link transition.
                 latest = ir.camera.registry("-c", "MarvellW8897Controller", 6)
-                require(current_pair(latest) == pair and air.discovery_closed(node, latest[0]) and
+                require(current_pair(latest) == pair and
+                        air.creation_history(latest[0]) == air.creation_history(node) and
+                        air.discovery_closed(node, latest[0], required=claim is not None) and
                         time.monotonic() < deadline,
                         "Station, peer, filter or timing changed. Do not retry.")
                 subprocess.run(["/usr/bin/open", str(FINDER)], check=True, timeout=5)
@@ -156,10 +164,10 @@ def postflight(original, *, finder_bt=None):
     return 77
 
 
-def read_progress(data):
+def read_progress(data, *, relay=False):
     """Validate a complete or interrupted attempt, never treating a gap as success."""
     prefix = [b"prompt", b"confirmed", b"submitting", b"accepted"]
-    steps = (b"prepared", b"attached", b"published", b"paired")
+    steps = (b"prepared", b"attached", b"published", b"registered", b"addressed", b"bound", b"paired")
     require(0 < len(data) <= 256 and data.endswith(b"\n"), "Missing or incomplete peer record")
     rows = data[:-1].split(b"\n")
     status = rows[-1]
@@ -171,6 +179,10 @@ def read_progress(data):
         rest.pop()
         require(b"paired" not in rest, "Conflicting peer history")
     require(rest == [s for s in steps if s in rest], "Changed or repeated peer history")
+    # The Relay helper writes 'bound' even when its first poll is already
+    # paired. Older records may lack it, but cannot certify a live request.
+    if relay and status == b"paired":
+        require(rest[-2:] == [b"bound", b"paired"], "Missing Relay binding record. Do not retry.")
     return status.decode("ascii")
 
 
@@ -191,7 +203,7 @@ def recorded_start(parent, helper):
         after = os.fstat(f.fileno())
         require(os.path.samestat(before, after) and before.st_mode == after.st_mode and after.st_nlink == 1 and
                 before.st_uid == after.st_uid, "Peer record changed. Do not retry.")
-        step = read_progress(f.read(257))
+        step = read_progress(f.read(257), relay=True)
     print("Last observed peer step:", step)
     if result or step != "paired":
         print("No confirmed pairing. Do not repeat on this boot.")
@@ -211,7 +223,7 @@ def run(usb=None, *, start=False, finder=False):
     with (HELPERS / "request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         original = current()
-        require(original[3] == "steady.cfg", "Run and Visit are observation only after desktop stalls")
+        require(original[3] == "relay.cfg", "Run, Visit and Steady are observation only after desktop stalls")
         helper = reader(lease.base.ROOT, original[3])
         require(subprocess.run([helper], timeout=12).returncode == 0,
                 "Need the joined desktop station, AC, Intel panel and separate en1 default route")

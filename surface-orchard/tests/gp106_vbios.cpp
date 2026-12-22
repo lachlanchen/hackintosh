@@ -142,6 +142,9 @@ Buffer romFixture(unsigned prefix, unsigned gap, bool extend, bool both, unsigne
 }
 
 #include "gp106_devinit.inc"
+#if defined(ORCHARD_SAVED_SHADOW) || defined(ORCHARD_NVDRIVER_REFERENCE)
+#include "gp106_nested.inc"
+#endif
 #if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
 #include "gp106_directory.inc"
 #endif
@@ -615,6 +618,52 @@ static bool shadowRecord(const Buffer &b,CacheGeometry &geometry,bool window=fal
     return saved::record({b.data(),b.size()},geometry,window);
 }
 
+static void checkNested() {
+    const auto b=nested::record();
+    CacheGeometry g{};
+    assert(shadowRecord(b,g) && g.nested && g.opaquePreos && g.banks==2);
+    assert(g.biosData && g.init==0x3f0059 && g.combined==g.init &&
+           g.check==CacheGeometry::Check::measured && g.conflicts==(tableTail|scriptTail|tableSpan));
+#ifdef ORCHARD_VBIOS_REFERENCE
+    uint32_t ref[34]{};
+    vbios_reference(b.data(),unsigned(b.size()),ref);
+    assert(ref[0]==nested::bank && ref[1]==nested::bank && ref[2]==nested::second-nested::bank &&
+           ref[3]==4 && ref[5]==0x86066200 && ref[6]==1 && ref[7]==nested::table &&
+           ref[8]==1458 && ref[9]==nested::script && ref[10]==19925);
+#endif
+    auto mirror=b;
+    mirror.insert(mirror.end(),b.begin(),b.begin()+0x10000);
+    assert(shadowRecord(mirror,g,true) && g.nested && g.opaquePreos);
+    auto changed=b;
+    changed[nested::preData+4]=1;
+    checksum(changed,nested::bank,nested::second-nested::bank);
+    assert(shadowRecord(changed,g) && !g.opaquePreos && g.check==CacheGeometry::Check::measured);
+    const unsigned limits[]={0,nested::bank,nested::second,nested::trailer,nested::efi,nested::efi+132*512};
+    unsigned refused=0;
+    for (unsigned i=0;i<5;++i) {
+        const auto pos=limits[i],bytes=limits[i+1]-pos;
+        for (auto field:{0u,24u,pcir+6,pcir+10,pcir+12,pcir+14,pcir+16,pcir+20,pcir+21,
+                         npde,npde+4,npde+6,npde+8,npde+10,bytes-1}) {
+            if (i==3 && field>=npde && field!=bytes-1) continue;
+            changed=b;
+            changed[pos+field]^=1;
+            if (field!=bytes-1) checksum(changed,pos,bytes);
+            assert(!shadowRecord(changed,g) && !g.nested && !g.init);
+            ++refused;
+        }
+    }
+    changed=b;
+    image(changed,0x70000,3,1,true,false);
+    assert(!shadowRecord(changed,g) && !g.banks);
+    changed=b;
+    changed.insert(changed.begin(),512,0);
+    changed.resize(b.size());
+    assert(!shadowRecord(changed,g));
+    for (unsigned n:{512u,nested::bank,nested::second,nested::trailer,nested::efi,0x80000u-512})
+        assert(!surfaceCacheRecord({b.data(),n},&g) && !g.init);
+    std::printf("Nested GP106: five generated spans, %u corruptions, extra EFI, prefix and truncations refused.\n",refused);
+}
+
 static void checkShadow() {
     constexpr unsigned bank=primary+512,n=60,mem=bank+app+48+512+4*(n+n%7);
     const auto first=cacheRecord();
@@ -737,6 +786,7 @@ int main(int argc, char **argv) {
     if (argc==2 && !std::strcmp(argv[1],"--saved-window")) return savedShadow(true);
     if (argc!=1) return 77;
     checkShadow();
+    checkNested();
 #endif
 #ifdef ORCHARD_NVDRIVER_REFERENCE
     if (argc!=1) return 77;

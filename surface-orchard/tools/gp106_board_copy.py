@@ -17,32 +17,36 @@ from trial_fusion import ADMIN, HELPERS, gpu_pending, login_snapshot
 from verify_recovery import digest
 
 HELPER = "997c0f2f1eeb9f6dce958a4c438deddc681b5fdf95c093e5f0075521208e0596"
+POWER_HELPER = "9c446c39e91879a32976b8519d1200615f23f733268b872f9660d9ec4e8ac6d9"
 LENGTH = 0x90000
 
 
-def reader(root):
-    for path in sorted((root / "build").glob("gp106.??????/request-capture")):
+def reader(root, *, power=False):
+    name, pin, mode = ("request-power", POWER_HELPER, "power-state") if power else ("request-capture", HELPER, "capture")
+    for path in sorted((root / "build").glob("gp106.??????/" + name)):
         info = path.lstat()
         if (stat.S_ISREG(info.st_mode) and path.resolve(strict=True) == path and
                 info.st_uid == os.getuid() and info.st_nlink == 1 and not info.st_mode & 0o022 and
-                os.access(path, os.X_OK) and digest(path) == HELPER):
+                os.access(path, os.X_OK) and digest(path) == pin):
             return path
-    raise ValueError("No pinned request-capture helper. Build scripts/build_gp106.sh capture first.")
+    raise ValueError(f"No pinned {name} helper. Build scripts/build_gp106.sh {mode} first.")
 
 
-def check_live():
+def check_live(*, power=False):
     ir.attend()
     status = ir.snapshot()
     login = login_snapshot()
-    require(login and status and status[0] == login.get("boot_session") and status[2] in (state.IDLE, ir.DONE)
+    allowed = (state.IDLE, ir.DONE, ir.CANCELLED) if power else (state.IDLE, ir.DONE)
+    require(login and status and status[0] == login.get("boot_session") and status[2] in allowed
             and login.get("fusion_trial") == "auto" and login.get("auto_gtx_loaded") is True
             and login.get("auto_passive") is True and type(login.get("auto_camera")) is int
             and login["auto_camera"] == status[1],
-            "Expected a capture profile login with the independent camera idle, not an interrupted test")
+            "Expected an independent GTX profile login with the camera idle, not an interrupted test")
     loaded = ir.camera.run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
     desktop = next((name for name, uuid in auto.DESKTOP.items()
                     if auto.loaded_once(loaded, state.WIFI, "1.0.0", uuid)), None)
-    require(auto.loaded_once(loaded, state.GPU, "0.1.0", auto.CAPTURE_UUID) and
+    gpu = auto.POWER_UUID if power else auto.CAPTURE_UUID
+    require((desktop == "relay.cfg") == power and auto.loaded_once(loaded, state.GPU, "0.1.0", gpu) and
             (desktop or auto.loaded_once(loaded, state.WIFI, "1.0.0", auto.PEER_UUID)),
             "Running GTX and peer drivers do not match")
     profile = desktop or "peer.cfg"
@@ -53,9 +57,47 @@ def check_live():
              and login.get("auto_radio") in ("unconfirmed", "waiting", "initializing")
              and not any(k.startswith("fusion_") and k != "fusion_trial" for k in login)
              and not any(k in login for k in ("auto_peer", "auto_ready", "auto_share", "auto_wireless",
-                                               "auto_home36", "auto_map", "auto_policy", "auto_late", "auto_visit", "auto_steady")))
+                                               "auto_home36", "auto_map", "auto_policy", "auto_late",
+                                               "auto_visit", "auto_steady", "auto_relay")))
     require(early or state.automatic_profile(login) == profile, "Login and loaded station disagree")
     return login, profile
+
+
+def power_status(usb=None):
+    """A cached report by default. Only the attended Relay command can write a request."""
+    root = lease.base.ROOT
+    helper = reader(root, power=True)
+    if usb is None:
+        return subprocess.run([helper, "--result"], timeout=10).returncode
+    from peer_start import verified_media
+    initial = check_live(power=True)
+    mounts, pair = verified_media(usb, profile="relay.cfg", live=True)
+    with (HELPERS / "request-trial").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        login, profile = initial
+        require(profile == "relay.cfg" and check_live(power=True) == initial,
+                "Boot, camera or station changed. No GPU request.")
+        require(subprocess.run([helper], timeout=10).returncode == 0,
+                "Unavailable status driver, AC, Intel panel, mapper or separate en1 default route")
+        require(subprocess.run([ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
+                "Missing local authorization. No GPU request.")
+        print("One GTX status test can freeze the Mac or blank the display. Stay at the Surface,")
+        print("work saved, panel visible, Camera closed, lights off, base, AC and en1 attached.")
+        start = time.monotonic()
+        try:
+            answer = input("Type STATUS for one observation without a ROM read or firmware execution: ")
+        except EOFError:
+            answer = ""
+        require(answer == "STATUS" and time.monotonic()-start < 60, "Not confirmed. No request.")
+        graphics_health.trial_check(login["boot_session"])
+        require(check_live(power=True) == initial and lease.base.mounted_identity(mounts) == pair and
+                reader(root, power=True) == helper and time.monotonic()-start < 75,
+                "Confirmation, helper or live state changed. No request.")
+        with gpu_pending(login, label="GTX power status"):
+            require(subprocess.run([*ADMIN, helper, "--observe-power"], timeout=30).returncode == 0 and
+                    subprocess.run([helper, "--result"], timeout=10).returncode == 0,
+                    "No confirmed GP106 status and release. Do not retry on this boot.")
+    return 0
 
 
 def validate_copy(body, node):

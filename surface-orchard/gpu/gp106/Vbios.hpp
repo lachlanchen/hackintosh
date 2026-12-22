@@ -1,6 +1,10 @@
 #pragma once
 #include "Firmware.hpp"
 
+#if defined(ORCHARD_HOST_PREOS) && !defined(ORCHARD_EFI_PACKING)
+#error "The saved PRE_OS comparison needs the isolated packing survey"
+#endif
+
 #ifdef ORCHARD_COLD_SURFACE
 #if !defined(ORCHARD_COLD_SERVICE) || !defined(ORCHARD_COLD_BANK) || !defined(ORCHARD_DMEM_WORDS)
 #error "The Surface bank requires the separate cold service and word placement checks"
@@ -57,6 +61,10 @@ struct CacheGeometry {
     Check check=Check::unavailable;
     bool biosData=false;
     uint32_t conflicts=0;
+#ifdef ORCHARD_HOST_PREOS
+    bool nested=false;
+    bool opaquePreos=false;
+#endif
 #endif
 };
 bool surfaceCacheRecord(firmware::Bytes input,CacheGeometry *summary=nullptr);

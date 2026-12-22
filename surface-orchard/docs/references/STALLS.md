@@ -1,5 +1,28 @@
 # Intermittent stalls on Surface Book 2
 
+## Steady desktop
+
+**December 22, 2026, 24G720.** The operator reported a stall, followed
+by a manual restart into plain macOS. The local single-use progress record
+contains `prompt`, `confirmed`, `submitting`, `accepted`, `prepared`,
+`attached`, `published`, in order. It ends at 10:44:37 local time.
+There is no paired result, explicit refusal or timeout. Step 10 means
+the worker returned from `registerService()` and rechecked the station.
+It does **not** prove that BSD attachment completed. A sample can miss a
+transition. The last saved step does not identify the blocked thread.
+No corresponding new panic report was found. Do not repeat this request.
+
+Earlier on this boot, the GTX completed the private double read and
+released PCI. The infrared approval expired without an exposure; the
+next color preview cancelled the ticket. Both color streams were stopped
+and the viewer had quit before the peer request. No further GPU read is
+needed to parse the saved data. The subsequent plain boot powered Bluetooth,
+registered Camera 13, started touch and returned HTTP 200 via the Marvell
+station on 36 without changing the default route. The subsequent
+[Relay build](../FUSION.md#relay) moves binding out of the data-link
+attachment callback and records [three intermediate steps](../NATIVE-WIFI.md#desktop-peer-startup).
+This change is not yet a confirmed fix for the stall.
+
 ## Intel display watchdog
 
 **December 21, 2026, plain internal macOS 24G720.** macOS restarted

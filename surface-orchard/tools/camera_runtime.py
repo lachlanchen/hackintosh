@@ -36,11 +36,15 @@ def verify_stream_release(allowed=("4",)):
     build=release_build(EXT)
     if build not in allowed:
         raise ValueError("Camera release not qualified for this operation")
+    require_active_release(team, build)
+    return team
+
+
+def require_active_release(team, build):
     lines = subprocess.check_output(["/usr/bin/systemextensionsctl","list"],text=True,timeout=15).splitlines()
     active=[l.split()[:5] for l in lines if l.split()[3:4]==[IDENTIFIER] and l.endswith("[activated enabled]")]
     if active!=[["*","*",team,IDENTIFIER,f"(0.1/{build})"]]:
         raise ValueError("Require the matching active camera extension")
-    return team
 
 
 def run(*args):

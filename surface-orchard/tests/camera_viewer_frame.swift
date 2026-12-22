@@ -79,7 +79,17 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
         precondition(check(101.0) == .locked && check("101") == .locked && check(true) == .locked)
         precondition(check(nil) == .locked && check(-1) == .locked && check(101, "armed", nil) == .locked)
         precondition(check(101, "tested") == .locked && check(nil, "expired") == .expired)
-        precondition(check(101, "consumed") == .used && check(nil, "passive exposure stopped") == .used)
+        precondition(check(101, "consumed") == .used && check(nil, "passive exposure stopped") == .stopped)
+        precondition(check(nil, "tested") == .waiting && check(nil, "tested", nil) == .locked)
+        for phase in [InfraredStatus.locked, .waiting] {
+            precondition(!phase.canCapture && phase.refreshDelay(after: 119) == 1)
+            precondition(phase.refreshDelay(after: 120) == nil)
+        }
+        precondition(check(101).refreshDelay(after: 120) == 0.5)
+        for phase in [InfraredStatus.expired, .used, .stopped] {
+            precondition(!phase.canCapture && phase.refreshDelay(after: 0) == nil)
+            precondition(!phase.label.contains("complete"))
+        }
     }
     static func quality() {
         let suite = "art.lazying.orchard.test." + UUID().uuidString

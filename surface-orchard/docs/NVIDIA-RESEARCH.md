@@ -4587,10 +4587,94 @@ with unchanged media and persistent boot arguments. Ready booted on the
 Surface, but the operator could not read the transient result. This does not start the GTX,
 program the PMU, launch a compute job or enable CUDA.
 
+#### Surface board window
+
+**December 22, Steady on 24G720.** The physical GTX 1060 returned the
+GP106 A1 identity and a cold marker on an 8 GT/s x4 link. Two 576 KiB
+board reads agreed. The helper verified the copy and the driver released
+the mappings and PCI state. This is a real board read, not the EFI cache
+and not a compute result. The image stays private. **Do not repeat the
+capture.** A later, separate [peer request](references/STALLS.md#steady-desktop)
+stalled this boot.
+
+The last 64 KiB exactly repeat the start of the 512 KiB window. Two
+directories describe the same bytes. In units of 512-byte sectors:
+
+| Record | Start | Length | Interpretation |
+| --- | ---: | ---: | --- |
+| Public primary | 0 | 333 | Includes all four private records below |
+| NVIDIA primary | 0 | 121 | BIT directory |
+| First E0 | 121 | 91 | Extended addresses used by the firmware records |
+| Second E0 | 212 | 116 | Separate payload, not a second address candidate |
+| NPDS trailer | 328 | 5 | Ends at the public primary boundary |
+| EFI | 333 | 132 | Separate terminal image |
+
+The previous reader expected EFI **before** the extensions. See
+[Nouveau's image reader](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/bios/image.c)
+and [NVIDIA's nvgpu traversal](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/vbios/bios.c#L302-L364).
+The [host-only review](../tools/gp106_saved_window.hpp) now recognizes
+this nesting, checks the terminal image and rejects ambiguous or damaged
+records. It does **not** change the kernel's accepted firmware layouts.
+
+On the original private file, `./orchard gpu-review "$PRIVATE_WINDOW"`
+found matching B and i version records, two E0s and an estimated DEVINIT
+requirement of 63 instruction and 89 data blocks. Those are estimates,
+not measured capacity. The image product differs from the live PCI
+product, the BIT i product is zero, and PRE_OS does not present the
+expected v1 interface. Exit 77 is intentional. There is no approved
+board entry.
+
+The [generated fixture](../tests/gp106_nested.inc) reproduces the
+structure, not the board contents. For DEVINIT the three readers agree on
+the source ranges. That does **not** make the transfers equivalent:
+
+* Data ends at 1,296. The table has 1,458 bytes but the next destination
+  starts at 2,816. Its 1,520-byte span includes 62 bytes beyond the
+  table. A direct whole-word transfer supplies two tail bytes and leaves
+  60 interior bytes untouched.
+* The 19,925-byte script needs three more bytes for a final word. The
+  source positions have residues two and one modulo four. The
+  [trace comparison](../tests/gp106_nvdriver.inc) uses aligned generated
+  buffers with explicit tails, not unaligned host loads from a real ROM.
+  All five tail bytes can differ depending on padding.
+
+Compare [NVIDIA's GP106 writes](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L53-L75)
+and [nvdriver's transfer](https://github.com/nvdriver/nvdriver/blob/e4159100d7148f62c53b6d48fc6e8174446b7f57/src/nvidia/src/gpu/vbios_devinit.rs#L440-L456).
+Neither zeroing the gap nor borrowing the next bytes has been validated
+on this board. No Falcon upload, compute kernel, CUDA or NVML result.
+
+#### Controller status
+
+[Relay](FUSION.md#relay) replaces the capture payload with
+`bash scripts/build_gp106.sh power-state`. The new binary has no ROM
+reader or firmware parser. `./orchard gpu-state` checks the cached result
+without requesting hardware. Only the attended `--observe --usb` path
+can issue one request following identity, host mapping and inventory.
+This is still a physical test: temporary PCI memory decode can disrupt
+the panel. Require the [Relay precautions](FUSION.md#relay).
+
+The [four-page observation](../gpu/gp106/PowerWindow.inc) checks
+identity, cold status, shadow control and the power controller under one
+lease. There are no device register writes, resets, polling or firmware
+requests. Stop at the first unavailable prerequisite and confirm the
+sample in reverse order. Reject changed ownership, PCI state, mapping
+aliases, a reversed clock or a 250 ms deadline. Publish a result only
+after release. The deadline cannot interrupt a stuck bus transaction.
+
+The [status tag](../gpu/gp106/PmuStatus.h) is separate from all
+programming and capacity approvals. It distinguishes reset, code/data
+scrub, activity and control flags. The
+[GP106 power definitions](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_pwr_gp106.h#L271-L321)
+define bit 4 as HALT_INTR, not proof of a halted engine. Only a quiet
+sample with both sizes nonzero can report block counts. A quiet result
+does not grant ownership. The [host tests](../tests/gp106_status.cpp)
+cover 12 classifications, losses of device state and reversed clocks.
+The new status reader has **not** yet run on the physical GPU.
+
 #### Peer board copies
 
-**Current route: [Steady](FUSION.md#steady).** The same read-only diagnostic
-is available without a preboot reader. Before the full USB check the
+**Historical route: [Steady](FUSION.md#steady).** This diagnostic
+was available without a preboot reader. Before the full USB check the
 host identifies the actual loaded station, camera and board helper.
 The live path verifies the recovery pair twice and checks the Work and
 selected desktop payloads and all menus. Under the shared hardware lock

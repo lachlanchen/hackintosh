@@ -68,6 +68,22 @@ class Passive(unittest.TestCase):
                 ir.phase(self.nodes, 100)
             self.cam[k] = original
 
+    def test_cancelled_ticket_needs_color_release_and_never_rearms(self):
+        self.change(ir.CANCELLED)
+        self.assertEqual(ir.phase(self.nodes, 100), (83, ir.CANCELLED))
+        for changes in (dict(FrontCaptureStatus="idle"), dict(FrontCaptureStatus="streaming"),
+                        dict(RearCaptureStatus="stream idle timeout"), dict(InfraredPreviewDeadlineUS=99),
+                        dict(OrchardCameraMapState="expired"), dict(InfraredPatternStatus="expired")):
+            with self.subTest(changes=changes), patch.dict(self.cam, changes):
+                self.assertRaises(ValueError, ir.phase, self.nodes, 100)
+        self.cam.update(FrontCaptureStatus="idle", RearCaptureStatus="stream stopped")
+        self.assertEqual(ir.phase(self.nodes, 100), (83, ir.CANCELLED))
+        closed = ("session", 83, ir.CANCELLED)
+        with patch.object(ir, "snapshot", return_value=closed), patch.object(ir, "attend") as attend:
+            self.assertEqual(ir.run(), 77)
+            self.assertRaises(ValueError, ir.prepare_still, closed, viewer=True, local=True)
+            attend.assert_not_called()
+
     def test_closed_until_both_approvals_and_all_readbacks(self):
         first = ("session", 83, state.IDLE)
         observations = [(first[0], first[1], row) for _, a, b in ir.STEPS for row in (a, b)]
@@ -142,6 +158,38 @@ class Passive(unittest.TestCase):
               patch.object(ir.subprocess, "run")):
             self.assertRaises(ValueError, ir.view_once, "boot", 83)
 
+    def test_early_click_can_finish_without_reopening_or_rearming(self):
+        done = (ir.DONE, 0)
+        consumed = (ir.CONSUMED, 0)
+        for rows, expected in (([done], 0), ([consumed, done], 0),
+                               ([consumed, (state.ARMED, 1)], 77),
+                               ([(ir.CANCELLED, 0)], 77)):
+            with (patch.object(ir, "preview_state", side_effect=rows),
+                  patch.object(ir, "camera_clients_present", return_value=False),
+                  patch.object(ir, "snapshot", return_value=("boot", 83, ir.DONE)) as checked,
+                  patch.object(ir.subprocess, "run") as launched, patch.object(ir.time, "sleep")):
+                self.assertEqual(ir.view_once("boot", 83), expected)
+                self.assertEqual(checked.call_count, int(expected == 0))
+                launched.assert_not_called()
+
+    def test_handoff_still_requires_active_release_identity_and_unmodified_bundle(self):
+        for fault in ("changed", "inactive", "reboot", "stop", None):
+            with (patch.object(ir, "viewer_seal", return_value="new" if fault == "changed" else "old"),
+                  patch.object(ir, "stopped", return_value=fault == "stop"),
+                  patch.object(ir, "attend"),
+                  patch.object(ir.camera, "verify_stream_release") as verify,
+                  patch.object(ir.camera, "require_active_release",
+                               side_effect=ValueError() if fault == "inactive" else None),
+                  patch.object(ir.camera, "run", return_value=b"other" if fault == "reboot" else b"boot"),
+                  patch.object(ir, "view_once", return_value=0) as view):
+                if fault:
+                    self.assertRaises(ValueError, ir.handoff, "boot", 83, "old", "13", "team")
+                    view.assert_not_called()
+                else:
+                    self.assertEqual(ir.handoff("boot", 83, "old", "13", "team"), 0)
+                    view.assert_called_once_with("boot", 83)
+                verify.assert_not_called()
+
     def test_local_pair_must_be_private_matched_and_not_linked(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(ir, "ROOT", Path(tmp).resolve()):
             folder = ir.ROOT / "build" / "ir-local.12345678"
@@ -181,12 +229,13 @@ class Passive(unittest.TestCase):
                                   (ir.camera, "verify_stream_release")):
                     stack.enter_context(patch.object(obj, name, return_value=True))
                 stack.enter_context(patch.object(ir, "local_tools", return_value=pair))
+                stack.enter_context(patch.object(ir, "viewer_seal", return_value="seal"))
                 stack.enter_context(patch.object(ir.graphics_health, "trial_check"))
                 stack.enter_context(patch.object(type(ir.camera.VIEWER), "resolve", return_value=ir.camera.VIEWER))
                 stack.enter_context(patch("surface_orchard.formats", return_value=0))
                 stack.enter_context(patch("builtins.input", side_effect=AssertionError("Terminal input")))
                 stack.enter_context(patch.object(ir, "snapshot", side_effect=rows))
-                view = stack.enter_context(patch.object(ir, "view_once", return_value=0))
+                view = stack.enter_context(patch.object(ir, "handoff", return_value=0))
                 passed = []
 
                 def run(args, **kwargs):
@@ -227,15 +276,17 @@ class Passive(unittest.TestCase):
                 stack.enter_context(patch.object(ir, "camera_wiring", return_value=True))
                 stack.enter_context(patch.object(ir, "attend", side_effect=[None]*5 + [
                     ValueError("away") if fault == "unattended" else None]))
-                stack.enter_context(patch.object(ir.camera, "verify_stream_release",
-                    side_effect=["same", "other" if fault == "app replaced" else "same"]))
+                stack.enter_context(patch.object(ir.camera, "verify_stream_release", return_value="same"))
+                stack.enter_context(patch.object(ir, "viewer_seal",
+                    side_effect=["old", "old", "old", "other" if fault == "app replaced" else "old"]))
+                stack.enter_context(patch.object(ir.camera, "require_active_release"))
+                stack.enter_context(patch.object(ir.camera, "run", return_value=b"other" if fault == "stale" else b"stable"))
+                stack.enter_context(patch.object(ir, "stopped", return_value=False))
                 stack.enter_context(patch.object(type(ir.camera.VIEWER), "resolve", return_value=ir.camera.VIEWER))
                 stack.enter_context(patch("builtins.input", return_value="" if fault == "cancel" else "READY"))
                 fmt = stack.enter_context(patch("surface_orchard.formats", return_value=77 if fault == "no format" else 0))
                 actions = stack.enter_context(patch.object(ir.subprocess, "run", return_value=Mock(returncode=0)))
-                readings = rows.copy()
-                if fault == "stale":
-                    readings[-1] = ("other", 83, state.ARMED)
+                readings = rows[:-1]
                 if fault == "busy":
                     readings[0] = ValueError("camera client")
                 stack.enter_context(patch.object(ir, "snapshot", side_effect=readings))

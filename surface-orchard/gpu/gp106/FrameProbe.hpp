@@ -7,6 +7,9 @@
 #endif
 #ifdef ORCHARD_BOARD_WINDOW
 #include "BoardAudit.hpp"
+#if defined(ORCHARD_PMU_STATUS) && (!defined(ORCHARD_BOARD_AUDIT) || defined(ORCHARD_BOARD_CAPTURE) || defined(ORCHARD_ROM_PASSES))
+#error "Status requires an audited, non-ROM window"
+#endif
 #ifdef ORCHARD_BOARD_CAPTURE
 #ifndef ORCHARD_BOARD_SHAPE
 #error "The separate capture target needs the full Surface board survey"
@@ -234,7 +237,11 @@ public:
     BoardWindow()=default;
     BoardWindow(const BoardWindow &)=delete;
     BoardWindow &operator=(const BoardWindow &)=delete;
+#ifdef ORCHARD_PMU_STATUS
+    bool take(Device,Lease,pmu::Status &);
+#else
     bool take(Device,Lease,BoardScratch &,BoardEvidence &);
+#endif
 };
 #endif
 

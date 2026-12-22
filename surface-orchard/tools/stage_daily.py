@@ -89,6 +89,7 @@ def direct_profiles():
         (wireless.RUN, wireless.RUN_TREE, wireless.check_run),
         (wireless.VISIT, wireless.VISIT_TREE, wireless.check_visit),
         (wireless.STEADY, wireless.STEADY_TREE, wireless.check_steady),
+        (wireless.RELAY, wireless.RELAY_TREE, wireless.check_relay),
     )}
 
 

@@ -298,17 +298,17 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         infraredTimer = nil
     }
 
-    // Approval happens in Terminal. Read the driver's original deadline
-    // when focus returns; never advance it or open a camera on a timer.
-    private func refreshInfraredStatus() {
+    // A local consent dialog may leave this window key throughout approval.
+    // Only refresh status here. Opening the input still requires a click.
+    private func refreshInfraredStatus(checks: Int = 0) {
         cancelInfraredTimer()
         guard !requested, activation == nil,
               selected.flatMap(SurfaceVideo.init(deviceID:)) == .infrared else { return }
         let status = infraredStatus()
         message.stringValue = status.label
-        guard status.canCapture, window.isKeyWindow else { return }
-        infraredTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
-            self?.refreshInfraredStatus()
+        guard window.isKeyWindow, let delay = status.refreshDelay(after: checks) else { return }
+        infraredTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            self?.refreshInfraredStatus(checks: checks + 1)
         }
     }
 
@@ -348,9 +348,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         guard let d = inputs.first(where: { $0.uniqueID == selected }) else { return }
         let sensor = SurfaceVideo(deviceID: d.uniqueID)
         if sensor == .infrared {
-            let status = infraredStatus()
+            guard infraredStatus().canCapture else { refreshInfraredStatus(); return }
             cancelInfraredTimer()
-            guard status.canCapture else { message.stringValue = status.label; return }
         }
         preview.session = sensor == nil ? session : nil
         preview.isHidden = sensor != nil

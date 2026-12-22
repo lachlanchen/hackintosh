@@ -418,6 +418,13 @@ class StationCheck(unittest.TestCase):
             return dict(OrchardPeerStartHistory=step, OrchardPeerCreateHistory=0)
 
         self.assertIsNone(check.start_progress({}, {}))
+        for n, label in ((1, "BSD registered"), (2, "peer address verified"), (3, "Apple interface bound")):
+            sample = record(10) | {"OrchardPeerBindHistory": n}
+            self.assertIn(label, check.start_progress(sample, sample))
+            self.assertIn("No stable", check.start_progress(record(10), sample))
+        for step, bind in ((9, 1), (10, True), (10, 0), (10, 4), (11, 2), (11, 3.0)):
+            sample = record(step) | {"OrchardPeerBindHistory": bind}
+            self.assertIn("No stable", check.start_progress(sample, sample))
         for step in (True, 0, -1, 3.0, "private", 12, None):
             self.assertIn("No stable", check.start_progress(record(step), record(step)))
         for changed in ({}, record(8)):
