@@ -102,20 +102,50 @@ discovery (needs Wi-Fi and Bluetooth) from an ordinary Wi-Fi join.
 If `./orchard bluetooth --health` reports [read errors](references/STALLS.md#bluetooth-system-file),
 save work and verify a backup first. Do not restart the driver.
 
-On iPhone, open **Settings > Personal Hotspot**, enable **Allow Others
-to Join** and keep that page open. If available, temporarily try
+With the same Apple Account, **Instant Hotspot normally needs no
+password prompt**. The iPhone can appear before its Bluetooth LE
+connection is ready. A failed activation is not a rejected Wi-Fi password.
+
+For a **manual Wi-Fi join**, open **Settings > Personal Hotspot** on
+iPhone, enable **Allow Others to Join** and keep that page open.
+If available, temporarily try
 **Maximize Compatibility**. [Apple documents](https://support.apple.com/guide/security/secfd166f620/web)
 the default WPA2/WPA3 mode and the 2.4 GHz WPA2 alternative. It may
 [reduce speed and security](https://support.apple.com/en-us/119837).
-Restore the original setting after comparison. Enter credentials only
-in Apple's local Wi-Fi prompt.
+Restore the original setting after comparison. Use the ordinary network
+entry in Apple's Wi-Fi menu (not the Instant Hotspot shortcut) or build
+the optional local [Orchard Hotspot app](../hotspot/main.swift):
+
+```sh
+app="$(bash scripts/build_hotspot.sh)" && open "$app"
+```
+
+This builds and checks an ad hoc signed app on the logged-in Mac with
+Xcode. It does not install a driver. **Find Networks** lists visible,
+uniquely named WPA2 Personal candidates. Or type the exact name from
+**Settings > General > About > Name**. Enter the iPhone's **Wi-Fi
+Password** in the secure field and click **Join**. Never put a password
+in chat, shell arguments or reports. macOS may request Location access
+for Wi-Fi identifiers. The app does not request coordinates, store
+credentials or automatically switch away from an active Wi-Fi link.
+
+The helper rechecks the original Orchard station, scans without a
+name filter, requires a single matching visible network and uses
+CoreWLAN for the join. The driver can perform its own directed
+confirmation during association. There is no fallback to an open
+network. Success requires the requested network and a usable IPv4
+address on the same interface, not a connection through a USB adapter.
+This does not verify internet service. A real phone join is still unverified.
 
 Run `./orchard wifi-link --watch`, then choose the phone once in the
 Apple menu. The 60-second comparison counts driver scans, selections,
 submissions and associations across the same controller and port. It
 does not scan, join, read passwords, identify the phone or send traffic.
-Background joins can affect the counts. No fresh selection means there
-is no new driver decision to diagnose. An active link without usable
+Background joins can affect the counts. When no selection reached
+the station, the watcher also checks that interval for an unambiguous
+Instant Hotspot BLE timeout in the current boot's Wi-Fi service log.
+It prints neither raw events nor device identifiers. Missing evidence
+does not rule out a Bluetooth problem. An active link without usable
 IPv4 is distinct from association failure. Exit 0 does not prove cellular
 internet access. See [the offline driver test](NATIVE-WIFI.md#hotspot-compatibility).
 

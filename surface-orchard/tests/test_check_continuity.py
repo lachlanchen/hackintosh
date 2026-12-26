@@ -9,6 +9,50 @@ import check_continuity as c
 
 
 class Continuity(unittest.TestCase):
+    def test_one_tether_timeout_requires_correlated_airportd_evidence(self):
+        boot = c.UUID(int=5)
+        when = c.datetime.strptime("2020-01-01 08:00:00+0800", "%Y-%m-%d %H:%M:%S%z")
+        def event(elapsed, thread, message):
+            return dict(bootUUID=str(boot), processImagePath="/usr/libexec/airportd",
+                        subsystem="com.apple.WiFiManager", processID=25, threadID=thread,
+                        machTimestamp=100+elapsed*1000, eventMessage=message,
+                        timestamp=(when+c.timedelta(microseconds=elapsed)).strftime("%Y-%m-%d %H:%M:%S.%f%z"))
+        req = event(0, 20, "Info: <airport[25]> CONNECT TETHER DEVICE request received from pid 45 (WiFiAgent)")
+        err = event(12500000, 33, 'Info: <airport[25]> -[CWXPCSubsystem connect] Failed to enable hotspot device '
+                    'hidden returned error RPErrorDomain Code=-71143 "BLE client connect timeout"')
+        res = event(12500050, 33, "AutoJoin: <airport[25]> Failed to connect to tether device "
+                    "hidden returned error [-71143, RPErrorDomain, ...]")
+        def matches(*rows):
+            raw = b"malformed\n" + b"\n".join(json.dumps(row).encode() for row in rows)
+            return c.tether_timeout_events(raw, boot, 25, when.timestamp(), when.timestamp()+60)
+        self.assertTrue(matches(req, err, res))
+        for changed in (dict(threadID=20), dict(processID=25.0), dict(processID=26),
+                        dict(bootUUID=str(c.UUID(int=1))), dict(subsystem="not-WiFiManager"),
+                        dict(processImagePath="/tmp/airportd"), dict(machTimestamp=err["machTimestamp"]),
+                        dict(machTimestamp=res["machTimestamp"]+1000000), dict(timestamp=err["timestamp"]),
+                        dict(eventMessage=res["eventMessage"].replace("-71143", "-71144"))):
+            self.assertFalse(matches(req, err, res | changed))
+        self.assertFalse(matches(req, err, res, req))
+        self.assertFalse(matches(req, err, err, res))
+        self.assertFalse(matches(req, res))
+        self.assertFalse(matches(err, res))
+        self.assertFalse(matches(req | dict(timestamp="2020-01-01 07:59:59.999999+0800"), err, res))
+        self.assertFalse(matches(req | dict(eventMessage=req["eventMessage"].replace("WiFiAgent","Other")), err, res))
+        self.assertFalse(matches(req, err | dict(eventMessage=err["eventMessage"].replace("BLE","Other")), res))
+
+    @patch("check_continuity.read")
+    def test_hotspot_query_is_scoped_and_optional(self, read):
+        boot = str(c.UUID(int=5)).encode()
+        for seconds in (-1, 0, 71):
+            self.assertFalse(c.hotspot_timeout(0, seconds))
+        read.assert_not_called()
+        for bad in ([None], [boot, None], [boot, b"21\n22\n"], [boot, b"1"], [boot, b"32", None]):
+            read.side_effect = bad
+            self.assertFalse(c.hotspot_timeout(0, 60))
+        query = read.call_args.args
+        self.assertIn("processIdentifier == 32 AND", query[query.index("--predicate")+1])
+        self.assertNotIn("--private",query)
+
     def test_clipboard_flags_only_in_local_activity_options(self):
         boot = c.UUID(int=5)
         message = ("ADVERTISING: hidden opts={ UAPasteboardAvailable = 1; UAPasteboardVersionBit = 0; "

@@ -1,0 +1,226 @@
+import AppKit
+import CoreLocation
+import CoreWLAN
+
+private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, CLLocationManagerDelegate {
+    private lazy var location = CLLocationManager()
+    private let worker = DispatchQueue(label: "art.lazying.hotspot")
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 426, height: 256),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    private let networks = NSComboBox(frame: NSRect(x: 115, y: 163, width: 289, height: 26))
+    private let password = NSSecureTextField(frame: NSRect(x: 115, y: 126, width: 288, height: 24))
+    private let status = NSTextField(wrappingLabelWithString: "")
+    private let scan = NSButton(title: "Find Networks", target: nil, action: nil)
+    private let join = NSButton(title: "Join", target: nil, action: nil)
+    private let spinner = NSProgressIndicator(frame: NSRect(x: 22, y: 26, width: 16, height: 16))
+    private enum Intent { case find, join }
+    private var pendingPermission: Intent?
+    private var busy = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        prepareWindow()
+        location.delegate = self
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(clear),
+            name: NSWorkspace.willSleepNotification, object: nil)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeFirstResponder(networks)
+    }
+    private func prepareWindow() {
+        window.title = "Orchard Hotspot"
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        window.delegate = self
+        let content = window.contentView!
+        let icon = NSImageView(frame: NSRect(x: 22, y: 206, width: 28, height: 28))
+        icon.image = NSImage(systemSymbolName: "personalhotspot", accessibilityDescription: nil)
+        icon.contentTintColor = .controlAccentColor
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        let title = NSTextField(labelWithString: "Join with Wi-Fi password")
+        title.font = .systemFont(ofSize: 17, weight: .semibold)
+        title.frame = NSRect(x: 59, y: 208, width: 336, height: 24)
+        for (text, y) in [("Network", 167), ("Password", 128)] {
+            let label = NSTextField(labelWithString: text)
+            label.frame = NSRect(x: 20, y: y, width: 85, height: 20)
+            label.alignment = .right
+            content.addSubview(label)
+        }
+        networks.isEditable = true
+        networks.placeholderString = "iPhone name"
+        networks.usesSingleLineMode = true
+        networks.completes = false
+        networks.nextKeyView = password
+        password.nextKeyView = join
+        networks.setAccessibilityLabel("Network")
+        password.placeholderString = "Personal Hotspot password"
+        password.setAccessibilityLabel("Wi-Fi password")
+        password.usesSingleLineMode = true
+        password.target = self
+        password.action = #selector(connect)
+        status.frame = NSRect(x: 21, y: 63, width: 384, height: 48)
+        status.font = .systemFont(ofSize: 12)
+        status.textColor = .secondaryLabelColor
+        scan.frame = NSRect(x: 172, y: 15, width: 143, height: 33)
+        scan.target = self
+        scan.action = #selector(find)
+        join.frame = NSRect(x: 311, y: 15, width: 99, height: 33)
+        join.target = self
+        join.action = #selector(connect)
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        for view in [icon, title, networks, password, status, spinner, scan, join] as [NSView] {
+            content.addSubview(view)
+        }
+        let menu = NSMenu()
+        let app = NSMenu()
+        app.addItem(withTitle: "Quit Orchard Hotspot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Orchard Hotspot", action: nil, keyEquivalent: "").submenu = app
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
+        NSApp.mainMenu = menu
+        update("Keep Personal Hotspot open on the iPhone. Use Maximize Compatibility if available.")
+    }
+
+    @objc private func clear() {
+        pendingPermission = nil
+        window.endEditing(for: nil)
+        password.stringValue = ""
+    }
+    func windowWillClose(_ notification: Notification) { clear() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    private var authorized: Bool {
+        location.authorizationStatus == .authorizedAlways
+    }
+    private func update(_ text: String, busy: Bool = false, finding: Bool = false) {
+        self.busy = busy
+        networks.isEnabled = !busy || finding
+        join.isEnabled = !busy
+        password.isEnabled = !busy || finding
+        scan.isEnabled = !busy
+        join.keyEquivalent = join.isEnabled ? "\r" : ""
+        status.stringValue = text
+        if busy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+    }
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        guard let pending = pendingPermission, manager.authorizationStatus != .notDetermined else { return }
+        pendingPermission = nil
+        if pending == .find { find() } else { connect() }
+    }
+    private func permitted(_ intent: Intent) -> Bool {
+        if location.authorizationStatus == .notDetermined {
+            update("macOS requires Location access for Wi-Fi names.")
+            pendingPermission = intent
+            location.requestWhenInUseAuthorization()
+            return false
+        }
+        guard authorized else { clear(); update(Issue.redacted.rawValue); return false }
+        return true
+    }
+    @objc private func find() {
+        guard !busy, permitted(.find) else { return }
+        update("Looking for Wi-Fi networks…", busy: true, finding: true)
+        worker.async {
+            do {
+                guard let start = Station.read() else { throw Issue.station }
+                let choices = try start.station.scan().compactMap(Choice.init)
+                DispatchQueue.main.async {
+                    self.show(choices)
+                }
+            } catch { self.failure(error) }
+        }
+    }
+    private func show(_ choices: [Choice]) {
+        let typed = networks.stringValue
+        let list = Choice.titles(choices)
+        networks.removeAllItems()
+        networks.addItems(withObjectValues: list)
+        if networks.stringValue != typed { networks.stringValue = typed }
+        if choices.isEmpty { update(Issue.missing.rawValue) }
+        else if list.isEmpty { update("No unique WPA2 network. Try Maximize Compatibility on the iPhone.") }
+        else { update("Showing WPA2 networks with unique names.") }
+    }
+    @objc private func connect() {
+        guard !busy else { return }
+        let name = Data(networks.stringValue.utf8)
+        guard Choice.validName(name) else {
+            update(Issue.name.rawValue)
+            window.makeFirstResponder(networks)
+            return
+        }
+        let secret = password.stringValue
+        guard Choice.validPassword(secret) else {
+            update(Issue.password.rawValue)
+            window.makeFirstResponder(password)
+            return
+        }
+        guard permitted(.join) else { return }
+        clear()
+        update("Joining Wi-Fi…", busy: true)
+        worker.async {
+            do {
+                guard let start = Station.read()?.station else { throw Issue.station }
+                try start.join(name, password: secret)
+                DispatchQueue.main.async { self.update("Checking the Wi-Fi link and IP address…", busy: true) }
+                try start.verify(name)
+                DispatchQueue.main.async { self.update("Connected with IPv4. Internet access not tested.") }
+            } catch { self.failure(error) }
+        }
+    }
+    private func failure(_ error: Error) {
+        let message = Issue.description(error)
+        DispatchQueue.main.async { self.update(message) }
+    }
+
+#if HOTSPOT_TEST
+    func testFields() {
+        prepareWindow()
+        precondition(!window.isVisible && networks.isEnabled && networks.isEditable)
+        precondition(password.isEnabled && password.isEditable && join.isEnabled)
+        for (field, sample) in [(networks as NSTextField, "Test phone"), (password as NSTextField, "Example123")] {
+            precondition(window.makeFirstResponder(field))
+            guard let editor = window.fieldEditor(true, for: field) as? NSTextView else { fatalError() }
+            editor.insertText(sample, replacementRange: NSRange(location: 0, length: 0))
+            precondition(field.stringValue == sample)
+            window.endEditing(for: field)
+        }
+        update("Finding", busy: true, finding: true)
+        precondition(networks.isEnabled && password.isEnabled && !join.isEnabled && !scan.isEnabled)
+        show([Choice(name: Data("Other".utf8), wpa2: true, other: false, supportedBand: true)!])
+        precondition(networks.stringValue == "Test phone" && password.stringValue == "Example123")
+        precondition(networks.numberOfItems == 1 && join.isEnabled)
+        update("Pending", busy: true)
+        precondition(!networks.isEnabled && !join.isEnabled && !password.isEnabled)
+        update("Done")
+        clear()
+        precondition(networks.isEnabled && password.isEnabled && password.stringValue.isEmpty)
+        precondition(!window.isVisible && pendingPermission == nil)
+    }
+#endif
+}
+
+guard getuid() != 0, geteuid() == getuid() else { exit(77) }
+#if HOTSPOT_TEST
+NSApplication.shared.setActivationPolicy(.prohibited)
+private let testController = Hotspot()
+testController.testFields()
+testChoices()
+print("Hotspot: editable secure fields, validation and link checks passed. No radio request.")
+#else
+if CommandLine.arguments == [CommandLine.arguments[0], "--probe"] {
+    guard let current = Station.read() else { print("Station unavailable"); exit(77) }
+    if current.active { print("Active link; no join requested"); exit(77) }
+    do { _ = try current.station.interface() } catch { print("Station not ready"); exit(77) }
+    print("Native station ready. No scan, password or association.")
+    exit(0)
+}
+guard CommandLine.arguments.count == 1 else { exit(2) }
+let application = NSApplication.shared
+private let delegate = Hotspot()
+application.setActivationPolicy(.regular)
+application.delegate = delegate
+application.run()
+#endif

@@ -177,6 +177,55 @@ def _missing_pair(cause, failure):
             timedelta(0) < failure[1] - cause[1] <= timedelta(milliseconds=1))
 
 
+def tether_timeout_events(raw, boot, pid, start, end):
+    """Identify one menu activation, never disclose the device string in its error."""
+    info = f"Info: <airport[{pid}]> "
+    request = info + "CONNECT TETHER DEVICE request received from "
+    outcome = f"AutoJoin: <airport[{pid}]> Failed to connect to tether device"
+    requests, failures, results = [], [], []
+    for source, message, ticks, moment, proc, thread in _peer_rows(raw, boot, start, end):
+        if (source != ("/usr/libexec/airportd", "com.apple.WiFiManager") or
+                type(proc) is not int or proc != pid or type(thread) is not int or thread <= 0):
+            continue
+        event = ticks, moment, proc, thread
+        if message.startswith(request):
+            if not re.fullmatch(r"pid [1-9][0-9]* \(WiFiAgent\)", message[len(request):]):
+                return False
+            requests.append(event)
+        elif message.startswith(info + "-[CWXPCSubsystem ") and "Failed to enable hotspot device" in message:
+            if "RPErrorDomain Code=-71143 " not in message or "BLE client connect timeout" not in message:
+                return False
+            failures.append(event)
+        elif message.startswith(outcome):
+            if "returned error [-71143, RPErrorDomain," not in message:
+                return False
+            results.append(event)
+    if len(requests) != 1 or len(failures) != 1 or len(results) != 1:
+        return False
+    return (requests[0][0] < failures[0][0] and requests[0][1] < failures[0][1] and
+            _missing_pair(failures[0], results[0]))
+
+
+def hotspot_timeout(start, end):
+    """Only inspect the watch interval, on this boot, without requesting private logs."""
+    if not 1 <= end - start <= 70:
+        return False
+    try:
+        boot = UUID((read("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid") or b"").decode().strip())
+        pid = int(read("/usr/bin/pgrep", "-x", "airportd") or b"")
+    except ValueError:
+        return False
+    if not boot.int or not 1 < pid <= 0x7fffffff:
+        return False
+    fmt = "%Y-%m-%d %H:%M:%S"
+    predicate = (f'processIdentifier == {pid} AND subsystem == "com.apple.WiFiManager" AND '
+                 '(eventMessage CONTAINS[c] "tether device" OR eventMessage CONTAINS[c] "hotspot device")')
+    raw = read("/usr/bin/log", "show", "--info", "--no-backtrace", "--style", "ndjson",
+               "--start", datetime.fromtimestamp(start).strftime(fmt),
+               "--end", datetime.fromtimestamp(end + 1).strftime(fmt), "--predicate", predicate, timeout=10)
+    return bool(raw) and tether_timeout_events(raw, boot, pid, start, end)
+
+
 def peer_start_events(raw, boot, name, start):
     """Attribute startup decisions only to the named station. No raw log output."""
     added, ignored, recognized, missing, failed = [], [], [], [], []

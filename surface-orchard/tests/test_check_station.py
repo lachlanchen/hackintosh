@@ -41,6 +41,11 @@ class StationTests(unittest.TestCase):
         watch(state(3, 3, step="pending"))
         sleep.assert_not_called()
         self.assertIn("No new selection", watch(state(), state(link=True)))
+        with patch("check_continuity.hotspot_timeout", return_value=True) as timeout:
+            self.assertIn("Bluetooth LE before Wi-Fi authentication", watch(state(), state()))
+            self.assertNotIn("Bluetooth LE", watch(state(), state(3, 3, step="rejected", rc=1)))
+            self.assertNotIn("Bluetooth LE", watch(state(), state(4)))
+            timeout.assert_called_once()
         self.assertIn("expired", watch(state(), state(3, step="stale", rc=1)))
         self.assertIn("password error", watch(state(), state(3, 3, step="rejected", rc=1)))
         self.assertIn("No completed join", watch(state(), state(3, 3, step="readback")))

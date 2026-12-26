@@ -1992,6 +1992,24 @@ from these observations. Separately, [Bluetooth had crashed repeatedly](referenc
 Use the [manual hotspot comparison](DAILY-USE.md#iphone-hotspot) before
 assuming that the station received an Instant Hotspot request.
 
+One later menu attempt on the same boot **did** leave an activation
+record. After the WiFiAgent tether request, the Bluetooth LE client
+failed to connect. About 12.65 seconds after the request, airportd
+reported both a failed hotspot activation and a tether failure with
+`RPErrorDomain -71143`. The two records were on the same thread about
+50 microseconds apart. No new station selection, submission or association
+appeared. This particular failure precedes Wi-Fi authentication; it does
+not establish the cause of the Bluetooth timeout. The
+[observer](../tools/check_continuity.py) matched this interval and
+rejects missing, stale or overlapping evidence. Do not diagnose a bad
+password from an unrelated CoreWLAN scan timeout.
+
+The [manual client](../hotspot/Station.swift) is independent of the
+tether shortcut. Its signed local build found the native station without
+changing power or joining. Hidden-window AppKit tests exercised typing
+in both fields, refresh, clearing, ambiguous names and error reporting.
+These are not a phone association, a DHCP lease or over-the-air tests.
+
 The binding-12 advertisement parser expects exactly one RSN key
 management suite, PSK. A CCMP network advertising both PSK and SAE
 does not match that layout, even when macOS asks to use WPA2. This is

@@ -82,8 +82,10 @@ def watch_join():
     if not first or first[1][8] == "pending":
         print("Need a stable native station with join counters and no pending request.")
         return 77
+    start = time.time()
     print("Select the hotspot once in Apple's Wi-Fi menu now. Watching for 60 seconds.", flush=True)
     time.sleep(60)
+    stop = time.time()
     last = station_sample()
     if not last or first[0] != last[0] or any(a > b for a, b in zip(first[1][:8], last[1][:8])):
         print("Station changed or counters reset. No join result.")
@@ -99,7 +101,11 @@ def watch_join():
     if not connected <= submitted <= selected or selected > 1:
         print("Overlapping requests or multiple selections. Cannot isolate one attempt.")
     elif not selected:
+        from check_continuity import hotspot_timeout
         print("No new selection reached the station. Scan results alone do not start a join.")
+        if hotspot_timeout(start, stop):
+            print("Instant Hotspot timed out over Bluetooth LE before Wi-Fi authentication (-71143).")
+            print("For a manual join, enable Allow Others to Join and stay on Personal Hotspot on the phone.")
     elif not connected:
         detail = join_hint(counts)
         if detail and ((counts[8] in ("pending", "rejected")) == bool(submitted)):

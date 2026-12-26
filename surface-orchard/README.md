@@ -36,9 +36,11 @@ blocked thread was confirmed for that freeze.
 accompanied repeated Bluetooth crashes on plain macOS. Back up before
 repair. Do not boot [Relay](docs/FUSION.md#relay) or repeat firmware
 startup to address this. A powered controller is not a clean integrity
-check. Use `./orchard bluetooth --health` and see the
-[iPhone hotspot notes](docs/DAILY-USE.md#iphone-hotspot) for a separate
-compatibility issue. No daily driver or USB profile was replaced.
+check. Use `./orchard bluetooth --health`. One Instant Hotspot attempt
+timed out over Bluetooth before Wi-Fi authentication. The new
+[Orchard Hotspot app](docs/DAILY-USE.md#iphone-hotspot) offers a manual
+WPA2 join, not a repair for Apple Continuity. No daily driver or USB
+profile was replaced.
 
 **December 22:** two matching physical GTX 1060 ROM reads completed
 and PCI was released. The [offline review](docs/NVIDIA-RESEARCH.md#surface-board-window)
