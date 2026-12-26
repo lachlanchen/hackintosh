@@ -33,7 +33,7 @@ func detectedSensors() -> [SurfaceSensor] {
 }
 
 func sensors() -> [String] { detectedSensors().map { $0.label } }
-func infraredStatus() -> InfraredStatus {
+func infraredReading() -> InfraredReading {
     var it: io_iterator_t = 0
     guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("OrchardFrontVideo"), &it) == 0
         else { return .locked }
@@ -43,14 +43,14 @@ func infraredStatus() -> InfraredStatus {
     defer { IOObjectRelease(service) }
     let extra = IOIteratorNext(it)
     if extra != 0 { IOObjectRelease(extra); return .locked }
-    guard IOIteratorIsValid(it) != 0 else { return .locked }
-    func read(_ key: String) -> Any? {
-        IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
-    }
-    return InfraredStatus(status: read("InfraredPreviewStatus") as? String,
-                          pattern: read("InfraredPatternStatus") as? String,
-                          deadline: read("InfraredPreviewDeadlineUS"),
-                          now: clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000)
+    var entry: UInt64 = 0
+    var values: Unmanaged<CFMutableDictionary>?
+    guard IORegistryEntryGetRegistryEntryID(service, &entry) == 0,
+          IORegistryEntryCreateCFProperties(service, &values, kCFAllocatorDefault, 0) == 0,
+          let properties = values?.takeRetainedValue() as? [String: Any],
+          IOIteratorIsValid(it) != 0 else { return .locked }
+    return InfraredReading(service: entry, properties: properties,
+                           now: clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000)
 }
 
 func testBarStrip() -> Data? {
@@ -78,6 +78,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     private var mailbox: PreviewMailbox?
     private var frameTimeout: DispatchSourceTimer?
     private var infraredTimer: Timer?
+    private var displayedApproval: InfraredReading.Approval?
     private var frameCount = 0
     private var rateStart: TimeInterval = 0
     private var rateFrame = 0
@@ -188,7 +189,12 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     @objc func runtimeError() { DispatchQueue.main.async { self.stop(); self.message.stringValue = "Camera interrupted" } }
     func windowDidResize(_ notification: Notification) { preview.frame = canvas.bounds }
     func windowDidBecomeKey(_ notification: Notification) { refreshInfraredStatus() }
-    func windowDidResignKey(_ notification: Notification) { cancelInfraredTimer() }
+    func windowDidResignKey(_ notification: Notification) {
+        cancelInfraredTimer()
+        if !requested && selected.flatMap(SurfaceVideo.init(deviceID:)) == .infrared {
+            start.isEnabled = false
+        }
+    }
     func windowWillMiniaturize(_ notification: Notification) { stop() }
     func windowWillClose(_ notification: Notification) { stop() }
     func applicationWillHide(_ notification: Notification) { stop() }
@@ -291,11 +297,12 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         start.title = active ? "Stop" : (infrared ? "Still" : "Preview")
         let symbol = active ? "stop.fill" : (infrared ? "camera.fill" : "play.fill")
         start.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        start.imagePosition = .imageLeading; start.isEnabled = !inputs.isEmpty
+        start.imagePosition = .imageLeading; start.isEnabled = active || (!infrared && !inputs.isEmpty)
     }
     private func cancelInfraredTimer() {
         infraredTimer?.invalidate()
         infraredTimer = nil
+        displayedApproval = nil
     }
 
     // A local consent dialog may leave this window key throughout approval.
@@ -304,9 +311,11 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         cancelInfraredTimer()
         guard !requested, activation == nil,
               selected.flatMap(SurfaceVideo.init(deviceID:)) == .infrared else { return }
-        let status = infraredStatus()
-        message.stringValue = status.label
-        guard window.isKeyWindow, let delay = status.refreshDelay(after: checks) else { return }
+        let reading = infraredReading()
+        message.stringValue = reading.status.label
+        if window.isKeyWindow { displayedApproval = reading.approval }
+        start.isEnabled = displayedApproval != nil
+        guard window.isKeyWindow, let delay = reading.status.refreshDelay(after: checks) else { return }
         infraredTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             self?.refreshInfraredStatus(checks: checks + 1)
         }
@@ -347,8 +356,11 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         if requested { stop(); return }
         guard let d = inputs.first(where: { $0.uniqueID == selected }) else { return }
         let sensor = SurfaceVideo(deviceID: d.uniqueID)
+        let approval = sensor == .infrared ? displayedApproval : nil
         if sensor == .infrared {
-            guard infraredStatus().canCapture else { refreshInfraredStatus(); return }
+            guard window.isKeyWindow, approval != nil, infraredReading().approval == approval else {
+                refreshInfraredStatus(); return
+            }
             cancelInfraredTimer()
         }
         preview.session = sensor == nil ? session : nil
@@ -359,9 +371,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         AVCaptureDevice.requestAccess(for: .video) { allowed in DispatchQueue.main.async {
             guard ticket == self.generation else { return }
             guard allowed else { self.stop(); self.message.stringValue = "Camera access denied in Privacy & Security"; return }
-            if sensor == .infrared {
-                guard infraredStatus().canCapture else { self.stop(); return }
-            }
+            if let approval, infraredReading().approval != approval { self.stop(); return }
             self.waitingForFrame = true
             self.message.stringValue = "Waiting for the first video frame"
             let box = PreviewMailbox(firstOnly: sensor == .infrared)
@@ -379,6 +389,11 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
             self.queue.async {
                 guard box.accepting else { return }
                 do {
+                    if let approval, infraredReading().approval != approval {
+                        DispatchQueue.main.async { if self.generation == ticket { self.stop() } }
+                        return
+                    }
+                    guard box.accepting else { return }
                     let input = try AVCaptureDeviceInput(device: d)
                     let output = AVCaptureVideoDataOutput()
                     output.alwaysDiscardsLateVideoFrames = true
@@ -443,7 +458,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                     }
                     self.session.commitConfiguration()
                     guard box.accepting else { return }
-                    if sensor == .infrared && !infraredStatus().canCapture {
+                    if let approval, infraredReading().approval != approval {
                         DispatchQueue.main.async { if self.generation == ticket { self.stop() } }
                         return
                     }
@@ -469,6 +484,7 @@ if CommandLine.arguments.contains("--quality-status") {
 } else if CommandLine.arguments.contains("--inventory") {
     print("macOS video sources: \(devices().count)")
     for name in sensors() { print("Detected sensor: \(name)") }
+    print(infraredReading().status.label)
     if testBarStrip() != nil { print("Front camera: measured test-pattern colours available") }
 } else {
     let app = NSApplication.shared, viewer = Viewer()

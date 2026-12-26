@@ -50,6 +50,33 @@ enum InfraredStatus: Equatable {
     }
 }
 
+// A permission prompt or a busy session queue can outlive the approval the
+// user clicked. A later approval (even in the same second) is a new action.
+struct InfraredReading {
+    struct Approval: Equatable {
+        fileprivate let service, deadline: UInt64
+    }
+    let status: InfraredStatus
+    let approval: Approval?
+    static let locked = InfraredReading(service: 0, properties: [:], now: 0)
+
+    init(service: UInt64, properties: [String: Any], now: UInt64) {
+        guard service != 0, let abi = properties["InfraredPreviewABI"] as? NSNumber,
+              CFGetTypeID(abi) == CFNumberGetTypeID(), !CFNumberIsFloatType(abi), abi == 1 else {
+            status = .locked; approval = nil; return
+        }
+        let deadline = properties["InfraredPreviewDeadlineUS"]
+        status = InfraredStatus(status: properties["InfraredPreviewStatus"] as? String,
+                                pattern: properties["InfraredPatternStatus"] as? String,
+                                deadline: deadline, now: now)
+        if status.canCapture, let until = deadline as? NSNumber {
+            approval = Approval(service: service, deadline: until.uint64Value)
+        } else {
+            approval = nil
+        }
+    }
+}
+
 enum SurfaceVideo: String {
     case front = "0A359D7E-F6BF-4793-922C-4EC2A896FBE0"
     case rear = "2E2DC61F-35A3-42DF-AE78-34A0D06559B7"

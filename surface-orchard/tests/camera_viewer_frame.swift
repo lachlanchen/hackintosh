@@ -90,6 +90,23 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
             precondition(!phase.canCapture && phase.refreshDelay(after: 0) == nil)
             precondition(!phase.label.contains("complete"))
         }
+        func reading(_ service: UInt64 = 42, _ until: UInt64 = 1_000_010, _ now: UInt64 = 100,
+                     status: String = "armed", abi: Any = 1) -> InfraredReading {
+            InfraredReading(service: service, properties: [
+                "InfraredPreviewABI": abi, "InfraredPreviewStatus": status,
+                "InfraredPreviewDeadlineUS": until, "InfraredPatternStatus": "OV7251 vertical bars verified"
+            ], now: now)
+        }
+        let shown = reading()
+        precondition(shown.approval != nil && reading(42, 1_000_010, 1_000_009).approval == shown.approval)
+        for other in [reading(43), reading(42, 1_000_011)] {
+            precondition(other.status == shown.status && other.approval != shown.approval)
+        }
+        for invalid in [InfraredReading.locked, reading(0), reading(42, 100), reading(42, 30_000_101),
+                        reading(status: "consumed"), reading(status: "expired"), reading(status: "tested"),
+                        reading(abi: true), reading(abi: 1.0), reading(abi: "1"), reading(abi: 2)] {
+            precondition(invalid.approval == nil && !invalid.status.canCapture)
+        }
     }
     static func quality() {
         let suite = "art.lazying.orchard.test." + UUID().uuidString

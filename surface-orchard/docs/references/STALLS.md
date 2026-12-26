@@ -312,6 +312,14 @@ an immediate rollback on this machine only, first verify usage is well
 below 10,240 and the current limit is still the trial value, then use
 `sudo sysctl -w kern.maxfiles=10240`. Recheck with `./orchard pressure`.
 
+**December 26, plain boot:** the system-wide ceiling was again 10,240.
+At 9,291 files in use that left 949 free. Repeating the temporary change
+on this machine left the per-process and launchd limits unchanged.
+Over the following 15 seconds, 151 samples peaked at 9,309 of 30,720,
+leaving at least 21,411 slots free (longest gap 109 ms). This did not
+correct the separate [Bluetooth file verification failure](#bluetooth-system-file).
+Do not infer that file pressure caused the camera call to freeze.
+
 ## Read-only thermal check
 
 During a stall, run from the checkout as the logged-in user:

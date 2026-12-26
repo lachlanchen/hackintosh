@@ -97,9 +97,23 @@ two minutes while awaiting consent in the active window. This also
 works when a local dialog does not change keyboard focus. An armed
 ticket shows the remaining seconds from the driver's own deadline.
 Losing focus, starting a capture or changing cameras stops the timer.
-An already used request is not reported as a successful image. Refresh
-cannot renew a ticket or take a picture. This is a source and host-test
-change, not a replacement for the installed signed app.
+The viewer reads one registry dictionary and enables **Still** only
+for an armed ABI 1 request in the active window. It matches the service
+ID and exact deadline shown to the user at click, after camera-access
+approval, before opening the input and before starting the session.
+A replacement service or a one-microsecond change in deadline requires
+a new click even when the rounded countdown is unchanged. An already
+used request is not reported as a successful image. Refresh cannot renew
+a ticket or take a picture. The driver remains the authority.
+
+**December 26, plain boot:** the standalone test viewer's `--inventory`
+reported three physical sensors, two published devices and locked
+infrared. Its `--quality-status` read Enhanced for both color cameras,
+normal front and mirrored rear. The [viewer tests](../tests/camera_viewer_frame.swift)
+also cover expiry, replacement, malformed ABI and single-frame delivery.
+These are read-only device checks and host tests, not an infrared scene.
+The test viewer does not replace the installed signed app or gain its
+access to the IR input.
 
 Do not repeat an interrupted test. An expired ticket, a different
 controller, power transition or unconfirmed shutdown is a stop, not
