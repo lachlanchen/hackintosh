@@ -133,6 +133,7 @@ enum Issue: String, Error {
     case missing = "Network not visible. Keep Personal Hotspot open and refresh."
     case ambiguous = "Multiple access points share this name. No join attempted."
     case mode = "WPA2 Personal required. Try Maximize Compatibility on your iPhone."
+    case mixed = "Mixed WPA2/WPA3 network found. Turn on Maximize Compatibility on the iPhone and refresh."
     case timeout = "Wi-Fi timed out. Keep Personal Hotspot open and try Find Networks."
     case full = "Hotspot is full. Disconnect another device before retrying."
     case denied = "The hotspot refused the connection. Check Allow Others to Join."
@@ -161,19 +162,22 @@ struct Choice {
     let name: Data
     let title: String
     let eligible: Bool
+    let transition: Bool
 
-    init?(name: Data?, wpa2: Bool, other: Bool, supportedBand: Bool) {
+    init?(name: Data?, wpa2: Bool, other: Bool, supportedBand: Bool, transition: Bool = false) {
         guard let name, Self.validName(name) else { return nil }
         self.name = name
         title = String(decoding: name, as: UTF8.self)
-        eligible = wpa2 && !other && supportedBand
+        self.transition = transition
+        eligible = wpa2 && !other && supportedBand && !transition
     }
     init?(_ site: CWNetwork) {
         let band = site.wlanChannel?.channelBand
         self.init(name: site.ssidData, wpa2: site.supportsSecurity(.wpa2Personal),
-                  other: site.supportsSecurity(.wpa3Transition) || site.supportsSecurity(.wpa3Personal)
+                  other: site.supportsSecurity(.wpa3Personal)
                     || site.supportsSecurity(.none) || site.supportsSecurity(.wpa2Enterprise),
-                  supportedBand: band == .band2GHz || band == .band5GHz)
+                  supportedBand: band == .band2GHz || band == .band5GHz,
+                  transition: site.supportsSecurity(.wpa3Transition))
     }
     static func titles(_ choices: [Choice]) -> [String] {
         Dictionary(grouping: choices, by: { $0.title }).values.compactMap {
@@ -188,6 +192,7 @@ struct Choice {
         guard let index = hits.first else { throw Issue.missing }
         guard hits.count == 1 else { throw Issue.ambiguous }
         guard choices[index].name == name else { throw Issue.missing }
+        if choices[index].transition { throw Issue.mixed }
         guard choices[index].eligible else { throw Issue.mode }
         return index
     }

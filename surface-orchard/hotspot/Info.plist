@@ -5,7 +5,7 @@
 <key>CFBundleExecutable</key><string>OrchardHotspot</string>
 <key>CFBundleName</key><string>Orchard Hotspot</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleVersion</key><string>6</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSLocationUsageDescription</key><string>macOS requires permission to show Wi-Fi names. Orchard Hotspot does not request your coordinates.</string>

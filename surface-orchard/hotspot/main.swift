@@ -122,6 +122,7 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     @objc private func find() {
         guard !busy, permitted(.find) else { return }
+        replaceNetworks([])
         update("Looking for Wi-Fi networks…", busy: true, finding: true)
         worker.async {
             do {
@@ -135,12 +136,26 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             } catch { self.failure(error) }
         }
     }
-    private func show(_ choices: [Choice], active: Bool) {
+    private func replaceNetworks(_ list: [String]) {
         let typed = networks.stringValue
-        let list = Choice.titles(choices)
         networks.removeAllItems()
         networks.addItems(withObjectValues: list)
-        if networks.stringValue != typed { networks.stringValue = typed }
+        if !networks.stringValue.utf8.elementsEqual(typed.utf8) { networks.stringValue = typed }
+    }
+    private func show(_ choices: [Choice], active: Bool) {
+        let list = Choice.titles(choices)
+        replaceNetworks(list)
+        // The phone can be absent or incompatible even if other networks
+        // are usable. Check the name as edited during this scan, not before it.
+        let typed = Data(networks.stringValue.utf8)
+        if !typed.isEmpty {
+            do {
+                _ = try Choice.uniqueMatch(typed, in: choices)
+                update(active ? "Matching WPA2 network found. Disconnect the current network first. Leave Wi-Fi on."
+                              : "Matching WPA2 network found. Not connected yet.")
+            } catch { update(Issue.description(error)) }
+            return
+        }
         if choices.isEmpty { update(Issue.missing.rawValue) }
         else if list.isEmpty { update("No unique WPA2 network. Try Maximize Compatibility on the iPhone.") }
         else if active { update(Issue.active.rawValue) }
@@ -194,12 +209,31 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
         update("Finding", busy: true, finding: true)
         precondition(networks.isEnabled && password.isEnabled && !join.isEnabled && !scan.isEnabled)
+        precondition(window.makeFirstResponder(password))
+        guard let editor = password.currentEditor() as? NSTextView else { fatalError() }
+        editor.setSelectedRange(NSRange(location: 3, length: 0))
         let other = Choice(name: Data("Other".utf8), wpa2: true, other: false, supportedBand: true)!
+        let phone = Choice(name: Data("Test phone".utf8), wpa2: true, other: false, supportedBand: true)!
+        let mixed = Choice(name: phone.name, wpa2: true, other: false, supportedBand: true, transition: true)!
         show([other], active: true)
-        precondition(status.stringValue == Issue.active.rawValue && networks.numberOfItems == 1)
-        show([other], active: false)
+        precondition(status.stringValue == Issue.missing.rawValue && networks.numberOfItems == 1)
+        replaceNetworks([])
+        precondition(networks.numberOfItems == 0 && networks.stringValue == phone.title)
+        show([other, mixed], active: true)
+        precondition(status.stringValue == Issue.mixed.rawValue && networks.numberOfItems == 1)
+        show([other, mixed, phone], active: false)
+        precondition(status.stringValue == Issue.ambiguous.rawValue && networks.numberOfItems == 1)
+        show([phone], active: true)
+        precondition(status.stringValue.contains("Leave Wi-Fi on."))
+        show([phone], active: false)
+        precondition(status.stringValue.contains("Not connected yet."))
         precondition(networks.stringValue == "Test phone" && password.stringValue == "Example123")
+        precondition(password.currentEditor() === editor && editor.selectedRange().location == 3)
+        window.endEditing(for: password)
         precondition(networks.numberOfItems == 1 && join.isEnabled)
+        networks.stringValue = ""
+        show([other], active: true)
+        precondition(status.stringValue == Issue.active.rawValue && networks.stringValue.isEmpty)
         update("Pending", busy: true)
         precondition(!networks.isEnabled && !join.isEnabled && !password.isEnabled)
         update("Done")
