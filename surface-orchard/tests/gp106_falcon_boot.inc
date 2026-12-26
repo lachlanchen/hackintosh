@@ -24,7 +24,7 @@ constexpr Attempt load{1,2,3,7,5000,capacity},unload{1,2,3,8,15000,capacity};
 enum class Fault {
     none, disappeared, stale, deadline, backward, debug, scrub, pending, running,
     size, noIrq, noBind, noSwitch, sentinel, noHalt, noHaltIRQ, mailbox, unstable,
-    noClear, outside, firstPage, lastPage, moved, denied, queue, changed
+    noClear, outside, firstPage, lastPage, moved, denied, queue, changed, badScrub, badIdle
 };
 
 class Device final : public BootPort, public sec2boot::QueuePort {
@@ -88,6 +88,8 @@ public:
         assert(unsigned(reg)<sizeof(regs));
         v=regs[unsigned(reg)/4];
         if (fault==Fault::disappeared) v=UINT32_MAX;
+        if (fault==Fault::badScrub && reg==Status::scrub) v=0xdead0000;
+        if (fault==Fault::badIdle && reg==Status::control) v=0xbad00000;
         if (fault==Fault::size && reg==Status::size) ++v;
         if (fault==Fault::debug && (reg==Status::sec2Debug || reg==Status::pmuDebug)) v|=1<<20;
         if (fault==Fault::scrub && reg==Status::scrub) v|=2;
@@ -278,10 +280,12 @@ void reject(const Components &c) {
     for (Fault fault : {Fault::disappeared,Fault::stale,Fault::deadline,Fault::backward,
         Fault::debug,Fault::scrub,Fault::pending,Fault::running,Fault::size,Fault::sentinel,
         Fault::noHaltIRQ,Fault::mailbox,Fault::unstable,Fault::noClear,Fault::outside,
-        Fault::firstPage,Fault::lastPage,Fault::moved,Fault::denied,Fault::queue,Fault::changed}) {
+        Fault::firstPage,Fault::lastPage,Fault::moved,Fault::denied,Fault::queue,Fault::changed,
+        Fault::badScrub,Fault::badIdle}) {
         Rig r(c);
         r.d.fault=fault;
         assert(!r.run(true));
+        if (fault==Fault::badScrub || fault==Fault::badIdle) assert(!r.d.count);
         if (fault==Fault::firstPage || fault==Fault::lastPage)
             assert(r.d.regions==1 && !r.d.events && !r.d.queuesStarted);
         r.stopped();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "gp106_copy_model.hpp"
+#include "../gpu/gp106/FifoRegisters.hpp"
 #include <cstdio>
 #include <memory>
 
@@ -7,9 +8,16 @@ using namespace orchard::pascal;
 using namespace orchard::pascal::copy;
 extern "C" bool system_reference(const uint64_t *,const uint64_t *,const uint8_t *,
                                  const uint8_t *,const uint8_t *,const uint32_t *);
+extern "C" bool channel_reference(uint32_t,uint32_t,uint32_t,uint32_t);
 
 int main(int argc,char **argv) {
     assert(argc==2);
+    namespace fifo=channel::fifo;
+    for (uint32_t value=0;value<65536;++value) {
+        const bool enabled=channel_reference(value,fifo::enable,fifo::disable,fifo::reload);
+        assert(fifo::channelState(value,enabled)==!(value&0xd00));
+        assert(!fifo::channelState(value,!enabled));
+    }
     constexpr auto target=channel::Target::coherent;
     uint64_t random=0xd39e258a197b75c7ull;
     auto sample=[&](unsigned bits) {

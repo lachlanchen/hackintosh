@@ -1936,6 +1936,65 @@ aliased mappings, a replaced binding, torn insert and removal, failed
 drains, stale readings, malformed operations and expired deadlines.
 No training result has been read from the GTX.
 
+#### Channel readback before submission
+
+**December 26, 2026, offline.** The old port checked the instance but
+could proceed after writing ENABLE without observing an enabled channel.
+The [GP106 CCSR definitions](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_ccsr_gp106.h#L91-L159)
+separate the state (bit 0) from SET, CLR and FORCE_CTX_RELOAD requests.
+The [nvdriver comparison](https://github.com/nvdriver/nvdriver/blob/2ed6419c5dbb7ac38f0756449403d4fbfd1b98ea/src/nvidia/kernel/rmapi_engine.rs#L5548-L5571)
+also distinguishes binding the instance from enabling the channel.
+No new runlist selector bits are written into that control field.
+
+The [port](../gpu/gp106/FifoPort.cpp) now checks the expected enable
+state at the drained observation and immediately before a write. It
+rejects request strobes on readback, changed instance or scheduler
+state, and unavailable status words. A stale second half of a two-word
+commit must not publish the count. The copy path checks again before
+PUT. These are refusal checks, not a substitute for hardware exclusion.
+
+The original code missed 784 of 1,232 interruptions in the initial
+[RAM regression](../tests/gp106_fifo_status.cpp). The fix missed none.
+The expanded 2,168 cases also passed for channels 0, 511, 512 and 4095
+across video and coherent storage. The system comparison checks every
+16-bit low word against both pinned register headers. The upload test
+using the original Ubuntu firmware files and pinned Linux source passed
+34 refusal cases and 24 host responses. No physical GPU mapping or
+execution was involved.
+
+#### Unavailable registers during startup
+
+Testing the FECS context controller separately exposed another problem:
+30 of 42 unavailable mailbox reads did not fail the exchange. For
+example, `0xbad00010` contains the bind bit and `0xdead0001` contains
+the save bit. Other low bits can look like an idle or cleared register.
+The [shared check](../gpu/gp106/StatusWord.hpp) rejects these status
+prefixes and all-ones reads **before** interpreting individual flags.
+It is for control and status words, not addresses, firmware or user data.
+
+All 42 replies now fail, as do the six corresponding clear-read cases.
+The Falcon tests require zero writes after an invalid initial scrub
+or idle read. The RAM-backed graphics path also rejects bad DMA, idle,
+bind and save status (45 negative cases and 3,104 interruptions in all).
+These are injected failures. They do not establish that the Surface
+returned one of these words or explain a physical display blackout.
+
+Seventeen affected x86_64 **relocatable objects** reproduced byte for
+byte in separate builds. Compared with the previous reviewed objects,
+the undefined symbol sets were unchanged. All 17 passed
+[`gp106_imports.py`](../tools/gp106_imports.py) against the 24G720
+boot libraries, including both 322-import callback builds. The revised
+hashes identify offline objects only. No kext, boot allowlist, firmware,
+power request or startup profile changed.
+
+The [separate GP106M field report](https://github.com/nvdriver/nvdriver/blob/ca9759233534fd0d4ed77f2f47a21f0a2fa3fc38/docs/FIELD-REPORT-gtx-1060-mobile-gp106m.md)
+is a different laptop and operating system. Its baseline reported a
+device through `nvidia-smi` without establishing CUDA context creation.
+Its separate patched branch reported a non-page-aligned FECS context
+size of `0x87500`. That value is a [test input](../tests/gp106_fecs.cpp)
+only. It is not a fallback for the Surface's own mailbox response,
+firmware initialization or a native macOS CUDA driver.
+
 ### USERD through a pinned window
 
 The [GP106 device table](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2177-L2207)

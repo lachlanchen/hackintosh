@@ -24,6 +24,7 @@ struct Registers final : channel::SchedulerPort,channel::FifoOwner {
         pending=0x284/4+2*r.before.id;
         for (unsigned i=0;i<words;++i) regs[i]=slots[i]=sentinel;
         regs[preempt]=regs[pending]=slots[index]=0;
+        slots[index+1]=0x3020; // unrelated fields; no command or active state
         std::memcpy(want,regs,page);
         std::memcpy(expected,slots,page);
         views={{regs,0x2000,page},{slots,0x800000+(b.channel*8/page)*page,page},
@@ -54,6 +55,8 @@ struct Registers final : channel::SchedulerPort,channel::FifoOwner {
         return true;
     }
     bool drain(const Binding &,const channel::FifoViews &,bool &idle) override {
+        fixture::drainChannel(slots[index+1]);
+        fixture::drainChannel(expected[index+1]);
         idle=true;
         return fault!=13 || model.samples!=failAt;
     }

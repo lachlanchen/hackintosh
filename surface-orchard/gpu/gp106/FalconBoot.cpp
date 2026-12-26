@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FalconBoot.hpp"
+#include "StatusWord.hpp"
 
 namespace orchard::pascal::frame::acr {
 namespace {
@@ -66,7 +67,7 @@ bool BootstrapEngine::current() {
 }
 
 bool BootstrapEngine::read(Status reg,uint32_t &value) {
-    return current() && port_.read(access(),reg,value) && value!=UINT32_MAX && current();
+    return current() && port_.read(access(),reg,value) && mmio::readable(value) && current();
 }
 
 bool BootstrapEngine::write(Command reg,uint32_t value) {

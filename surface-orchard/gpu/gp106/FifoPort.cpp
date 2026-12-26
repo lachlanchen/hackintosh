@@ -62,19 +62,28 @@ bool FifoPort::inspect(const Binding &id,ScheduleReadback &out) {
     return true;
 }
 
+bool FifoPort::channelState(uint32_t &instance,uint32_t &control) {
+    const auto *slot=views_.slot.words+(fifo::slot(id_.channel)%page)/4;
+    const auto expected=(next_==Action::bind || next_==Action::released) ? 0u : id_.bindWord();
+    const bool enabled=next_==Action::insert || next_==Action::online || next_==Action::stop;
+    instance=slot[0];
+    if (instance!=expected || !current()) return fail();
+    control=slot[1];
+    return (fifo::channelState(control,enabled) && current()) || fail();
+}
+
 bool FifoPort::sample(const Binding &id,ChannelReading &out) {
     bool idle=false;
     if (failed_ || outstanding_ || next_==Action::refused || !(id_==id) ||
         last_.ordinal==~uint64_t(0) || !current() ||
         !owner_.drain(id_,views_,idle) || !current()) return fail();
-    const uint32_t instance=views_.slot.words[(fifo::slot(id_.channel)%page)/4];
-    const uint32_t expected=(next_==Action::bind || next_==Action::released)
-        ? 0 : id_.bindWord();
-    if (instance!=expected || !current() || route_>=fifo::lists) return fail();
+    // A successful command write is not proof the device acted on it.
+    uint32_t instance,control;
+    if (!channelState(instance,control) || route_>=fifo::lists) return fail();
     const uint32_t schedule=views_.global.words[(fifo::status(route_)-global)/4];
-    if (schedule==UINT32_MAX || !current()) return fail();
+    if (!fifo::readable(schedule) || !current()) return fail();
     const uint32_t preemption=views_.global.words[(preempt-global)/4];
-    if (preemption==UINT32_MAX || !current() ||
+    if (!fifo::readable(preemption) || !current() ||
         ((schedule&busy) && next_!=Action::online && next_!=Action::unbind) ||
         ((preemption&busy) && next_!=Action::remove)) return fail();
     last_={id_.generation,views_.ticket,last_.ordinal+1,time_,id_.channel,id_.group,
@@ -105,6 +114,16 @@ bool FifoPort::perform(const Binding &id,const ChannelReading &r,ChannelCommand 
     const uint32_t slot=fifo::slot(id_.channel);
     auto *instance=views_.slot.words+(slot%page)/4;
     auto *regs=views_.global.words;
+    // A queue can change after the drain, including between the two
+    // register writes of a commit. Never complete a stale submission.
+    uint32_t control;
+    auto unchanged=[&]() {
+        uint32_t observed;
+        return timely(window) && regs[(fifo::status(route_)-global)/4]==r.schedule &&
+            timely(window) && regs[(preempt-global)/4]==r.preemption && timely(window) &&
+            channelState(observed,control) && observed==r.instance && window.open(time_);
+    };
+    if (!unchanged()) return fail();
     switch (c.action) {
     case Action::bind:
     case Action::unbind: {
@@ -119,12 +138,10 @@ bool FifoPort::perform(const Binding &id,const ChannelReading &r,ChannelCommand 
     case Action::start:
     case Action::stop: {
         const bool start=c.action==Action::start;
-        const uint32_t bit=start ? 0x400u : 0x800u;
+        const uint32_t bit=start ? fifo::enable : fifo::disable;
         if ((start && !r.enginesIdle) || c.offset!=slot+4 || c.mask!=bit || c.data!=bit ||
-            c.tail || !timely(window)) return fail();
-        const uint32_t before=instance[1];
-        if (before==UINT32_MAX || !timely(window)) return fail();
-        instance[1]=before|bit;
+            c.tail) return fail();
+        instance[1]=control|bit;
         next_=start ? Action::insert : Action::preempt;
         break;
     }
@@ -135,8 +152,10 @@ bool FifoPort::perform(const Binding &id,const ChannelReading &r,ChannelCommand 
         if ((insert && !r.enginesIdle) || c.offset!=list || c.mask || c.data!=listPage_ ||
             c.tail!=count || !timely(window)) return fail();
         // nvgpu skips the base write when retiring the last entry.
-        if (insert || id_.target==Target::video) regs[(list-global)/4]=listPage_;
-        if (!timely(window)) return fail();
+        if (insert || id_.target==Target::video) {
+            regs[(list-global)/4]=listPage_;
+            if (!unchanged()) return fail();
+        }
         regs[(list+4-global)/4]=count;
         next_=insert ? Action::online : Action::unbind;
         break;

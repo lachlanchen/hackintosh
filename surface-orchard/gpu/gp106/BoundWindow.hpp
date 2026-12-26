@@ -62,8 +62,8 @@ public:
         const auto *global=views_.pages[1].words;
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         const bool idle=g_.views_.fecs.words[Window::current/4]==(in->slots.instanceVram>>12) &&
-            !(global[(fifo::preempt-fifo::global)/4]&fifo::pending) &&
-            !(global[(fifo::status(list_)-fifo::global)/4]&fifo::pending);
+            fifo::complete(global[(fifo::preempt-fifo::global)/4]) &&
+            fifo::complete(global[(fifo::status(list_)-fifo::global)/4]);
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         return idle;
     }

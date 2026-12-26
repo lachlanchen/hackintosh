@@ -9,7 +9,7 @@ ChannelCommand ChannelSteps::transition(const Binding &b,uint64_t ticket,Channel
         r.generation!=b.generation || r.ticket!=ticket ||
         r.channel!=b.channel || r.group!=b.group || r.route!=commit_.idCount>>20 ||
         !r.exclusive || !r.drained || !r.faultFree ||
-        r.schedule==UINT32_MAX || r.preemption==UINT32_MAX ||
+        !fifo::readable(r.schedule) || !fifo::readable(r.preemption) ||
         !r.ordinal || r.ordinal!=ordinal_+1 || r.nowUs<lastUs_ ||
         retiring!=(phase_>=Phase::live)) return reject;
     const bool initial=phase_==Phase::prepared;
@@ -45,7 +45,7 @@ ChannelCommand ChannelSteps::transition(const Binding &b,uint64_t ticket,Channel
     case Phase::binding:
         if (!r.enginesIdle) return reject;
         phase_=Phase::starting;
-        return {Action::start,slot+4,0x400,0x400};
+        return {Action::start,slot+4,fifo::enable,fifo::enable};
     case Phase::starting:
         if (!r.enginesIdle) return reject;
         phase_=Phase::inserting;
@@ -55,7 +55,7 @@ ChannelCommand ChannelSteps::transition(const Binding &b,uint64_t ticket,Channel
         return {Action::online};
     case Phase::live:
         phase_=Phase::stopping;
-        return {Action::stop,slot+4,0x800,0x800};
+        return {Action::stop,slot+4,fifo::disable,fifo::disable};
     case Phase::stopping:
         phase_=Phase::preempting;
         return {Action::preempt,0x2634,0,0x01000000u|b.group};

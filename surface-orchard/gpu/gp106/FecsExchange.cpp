@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FecsExchange.hpp"
+#include "StatusWord.hpp"
 
 namespace orchard::pascal::gr::fecs {
 namespace {
@@ -104,7 +105,8 @@ bool Session::published(Stamp now, const Request &q, uint32_t cleared) {
     Request expected;
     if (!tick(now) || !request(expected) || q.ordinal != expected.ordinal ||
         q.method != expected.method || q.argument != expected.argument ||
-        q.clearMask != expected.clearMask || (cleared & expected.clearMask)) return fail();
+        q.clearMask != expected.clearMask || !mmio::readable(cleared) ||
+        (cleared & expected.clearMask)) return fail();
     if (ordinal_ == 1) {
         // Watchdog configuration has no reply.
         ++ordinal_;
@@ -114,7 +116,7 @@ bool Session::published(Stamp now, const Request &q, uint32_t cleared) {
 }
 
 bool Session::observe(Stamp now, uint32_t ordinal, uint32_t mailbox) {
-    if (!tick(now) || ordinal != ordinal_ || mailbox == UINT32_MAX) return fail();
+    if (!tick(now) || ordinal != ordinal_ || !mmio::readable(mailbox)) return fail();
     if (state_ == State::starting) {
         if (!mailbox) return true;
         if (mailbox != 1) return fail();

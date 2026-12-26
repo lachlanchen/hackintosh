@@ -5,6 +5,7 @@
 #endif
 #include "FalconWindow.hpp"
 #include "FirstSpace.hpp"
+#include "StatusWord.hpp"
 
 namespace orchard::pascal::frame::acr {
 struct GraphicsViews { channel::FifoPage fecs, gpccs; };
@@ -141,7 +142,7 @@ private:
     }
     bool read(Page p,unsigned reg,uint32_t &value) {
         return reg<page && !(reg%4) && check() && Words::read(p,reg,value) && check() &&
-               value!=UINT32_MAX;
+               mmio::readable(value);
     }
     bool write(Page p,unsigned reg,uint32_t value) {
         return reg<page && !(reg%4) && check() && Words::write(p,reg,value) && check();

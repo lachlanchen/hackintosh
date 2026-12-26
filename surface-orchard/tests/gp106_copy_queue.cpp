@@ -78,6 +78,7 @@ struct Board final : Owner, channel::FifoOwner {
     }
     bool drain(const Binding &id,const FifoViews &v,bool &idle) override {
         assert(current(id,v) && f.dma.discard()==kIOReturnBusy);
+        fixture::drainChannel(slot[id.channel*2+1]);
         ++samples;
         if (++checks==loseAt) ++f.ready;
         if (samples==4 && fault==Fault::waitForever) global[(0x284+3*8)/4]=1<<20;
@@ -95,7 +96,7 @@ struct Board final : Owner, channel::FifoOwner {
         assert(staged && !seen && id==bound && lane.list==3 && w.open(now));
         seen=true;
         assert(user[channel::gpGet/4]==0 && user[channel::gpPut/4]==2);
-        assert(slot[id.channel*2]==(0x80000000u|0x400) && slot[id.channel*2+1]==0x400);
+        assert(slot[id.channel*2]==(0x80000000u|0x400) && slot[id.channel*2+1]==1);
         assert(global[0x270/4]==0x601 && global[0x274/4]==0x300002);
         auto &data=*reinterpret_cast<Data *>(bus.deviceBytes());
         if (fault!=Fault::tagOnly) model::transfer(id.tag,data);
@@ -114,7 +115,7 @@ struct Board final : Owner, channel::FifoOwner {
     }
     bool revoke(const Binding &id) override {
         assert(id==bound && seen && samples==9 && !released);
-        assert(!slot[id.channel*2] && slot[id.channel*2+1]==0xc00);
+        assert(!slot[id.channel*2] && !slot[id.channel*2+1]);
         assert(global[0x274/4]==0x300000 && global[0x634/4]==(0x1000000|id.group));
         released=fault!=Fault::release;
         return released;

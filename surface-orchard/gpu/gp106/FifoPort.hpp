@@ -38,6 +38,7 @@ private:
     bool sample(const Binding &,ChannelReading &) override;
     bool perform(const Binding &,const ChannelReading &,ChannelCommand,SubmissionWindow) override;
     bool current();
+    bool channelState(uint32_t &instance,uint32_t &control);
     bool timely(SubmissionWindow);
     bool fail() { failed_=true; return false; }
     FifoOwner &owner_;

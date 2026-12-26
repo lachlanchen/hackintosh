@@ -23,7 +23,7 @@ enum class Fault {
     selected, bound, pending, preempt, dmaShort, ceWrong, ceAlias, fifoFault, dmaFault, mmuFault,
     ceFault, engineFault, engineBusy, foreignChannel, dmaSwitch, dirtyRam, dirtyList, dirtyUser,
     wrongLane, revoked, error, clock, expire, changeBinding, statusLoss,
-    beforePut, unbound, activePreempt, activePending,
+    beforePut, unbound, activePreempt, activePending, deadPreempt, deadRunlist, disabled,
     stale, moved, timeout, corruptRam, corruptList, corruptTail, neverIdle, neverFetched,
     rewind, overshoot, put, pause, lateFault, lateDma, lateCopy, lateSwitch, losePower, leaveBusy,
     clear, release, count
@@ -221,6 +221,7 @@ struct Board final : copy::Device {
     bool viewsUserSelected() const { return host() || id.userd/0x100000*16==selected; }
     bool observe(const Binding &b,const Views &v,Observation &o) override {
         assert(current(b,v) && f.dma.discard()==kIOReturnBusy);
+        fixture::drainChannel(slot.words[id.channel%512*2+1]);
         flush();
         select();
         ++observations;
@@ -255,9 +256,12 @@ struct Board final : copy::Device {
                 if (fault==Fault::unbound) slot.words[id.channel%512*2]=0;
                 if (fault==Fault::activePreempt) global.words[0x634/4]=0x100000;
                 if (fault==Fault::activePending) global.words[(0x284+3*8)/4]=0x100000;
+                if (fault==Fault::deadPreempt) global.words[0x634/4]=0xdead0000;
+                if (fault==Fault::deadRunlist) global.words[(0x284+3*8)/4]=0xdeadffff;
+                if (fault==Fault::disabled) slot.words[id.channel%512*2+1]=0;
             }
             if (user[0x8c/4]==2 && global.words[0x274/4]==0x300002 &&
-                slot.words[id.channel%512*2+1]==0x400) execute(o);
+                slot.words[id.channel%512*2+1]==1) execute(o);
             if (fault==Fault::clear && transferred && !user[0x8c/4]) user[123]=15;
         }
         return true;
@@ -350,7 +354,7 @@ unsigned check(Fault fault,unsigned channelId,uint64_t base,bool buffered,unsign
         if (fault==Fault::neverIdle || fault==Fault::neverFetched) {
             assert(!board.transferred && board.pauses==channel::Runlist::maxWaits);
         }
-        if (fault>=Fault::beforePut && fault<=Fault::activePending) {
+        if (fault>=Fault::beforePut && fault<=Fault::disabled) {
             assert(board.online==2 && !board.progress);
             assert(!board.port[board.alias[2]].words[board.id.userd%page/4+0x8c/4]);
         }

@@ -219,6 +219,28 @@ static void statusCodes() {
     }
 }
 
+static unsigned unavailableStatus() {
+    unsigned escaped=0, count=0;
+    for (unsigned i:{5u,6u}) for (uint32_t prefix:{0xbad00000u,0xbadf0000u,0xdead0000u}) {
+        Session pending;
+        until(pending,i);
+        Request q{};
+        assert(pending.request(q));
+        reject(pending,pending.published(now,q,prefix));
+        for (uint32_t low:{0u,1u,0x10u,0x11u,0x20u,0x02u,0xffffu}) {
+            Session s;
+            until(s,i);
+            send(s,i);
+            // No bit pattern in a failed read is a bind/save acknowledgement.
+            ++count;
+            if (s.observe(now,i,prefix|low) || s.state()!=State::failed) ++escaped;
+            else reject(s,false);
+        }
+    }
+    std::printf("FECS: %u of %u unavailable status words accepted.\n",escaped,count);
+    return escaped;
+}
+
 static void placements() {
     auto fail=[](Storage a) {
         Session s;
@@ -348,11 +370,14 @@ static void bridge(Storage a,unsigned n,bool faults) {
 }
 
 int main() {
+    if (unavailableStatus()) return 1;
     firmwareFaults();
     protocolFaults();
     statusCodes();
     placements();
-    for (unsigned n : {page,page+4,image,maxContext}) {
+    // Another GP106M reported 0x87500, not a whole number of pages.
+    // It is a test vector only; the live mailbox determines the size.
+    for (unsigned n : {page,page+4,image,0x87500u,maxContext}) {
         auto a=storage(n);
         bridge(a,n,n==page);
         a.slots.instanceVram=bank.memoryLimit-page;

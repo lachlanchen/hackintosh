@@ -9,10 +9,10 @@ using Graphics=GraphicsWindow<Bus>;
 using GState=Graphics::State;
 enum class GrFault {
     none, noOwner, wrongBase, null, tooShort, duplicate, secAlias, fbAlias, unaligned,
-    scrub, running, stale, dead, notCleared, lost, timeout, back, wrongGeneration,
+    scrub, running, stale, badDma, badIdle, dead, notCleared, lost, timeout, back, wrongGeneration,
     bootReply, oddSize, badRoute, badData, badTag, beforeInstall, badTable, sameMirror,
     badPointer, nullMirror, pending, bindError, others, busy, changed, newOwner, saveError,
-    invalid, reset, notClearedPointer, badRead, overlapping, shorter, switchOff
+    invalid, reset, notClearedPointer, badRead, overlapping, shorter, badBind, badSave, switchOff
 };
 static struct Transaction {
     GrFault fault;
@@ -39,6 +39,8 @@ bool Host::graphics(const Hold &h,GraphicsViews &v) {
     case GrFault::scrub: gp[0x10c/4]=2; break;
     case GrFault::running: fe[0x100/4]|=2; break;
     case GrFault::stale: fe[0x800/4]=1; break;
+    case GrFault::badDma: gp[0x10c/4]=0xdead0000; break;
+    case GrFault::badIdle: fe[0x100/4]=0xbad00000; break;
     case GrFault::dead: gp[0x100/4]=UINT32_MAX; break;
     default: break;
     }
@@ -138,10 +140,12 @@ bool Host::graphicsIO(Page p,uint32_t offset,bool write,uint32_t &value) {
             if (txn.fault==GrFault::pending) { d.time+=2000000; break; }
             ctx=fe[0x500/4]+(txn.fault==GrFault::others);
             txn.reply=old|(txn.fault==GrFault::bindError ? 0x30 : 0x10);
+            if (txn.fault==GrFault::badBind) txn.reply=0xbad00010;
             break;
         case 9:
             if (txn.fault==GrFault::invalid) ++ctx;
             txn.reply=old|(txn.fault==GrFault::saveError ? 3 : 1);
+            if (txn.fault==GrFault::badSave) txn.reply=0xdead0001;
             break;
         default: assert(false);
         }

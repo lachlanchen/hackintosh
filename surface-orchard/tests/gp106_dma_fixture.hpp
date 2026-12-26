@@ -19,6 +19,13 @@ enum { kIOReturnBusy=kIOReturnSuccess+1, kIOReturnNotReady, kIOReturnBadArgument
 enum { kIODirectionIn=1, kIODirectionOut=2, kIODirectionInOut=3,
        kIODMACommandOutputHost64=4 };
 namespace fixture {
+// Emulate the GP106 channel control strobes becoming bit 0 on readback.
+inline void drainChannel(uint32_t &value) {
+    switch (value&0xc00u) {
+    case 0x400u: value=(value&~0x400u)|1u; break;
+    case 0x800u: value&=~0x801u; break;
+    }
+}
 struct Mapping {
     uint8_t *bytes=nullptr;
     uint64_t first=0x100000000ull;

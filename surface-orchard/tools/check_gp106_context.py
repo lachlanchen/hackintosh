@@ -229,6 +229,10 @@ def check(nouveau, *, slow_host=False):
                             launch.ROOT/f"tests/gp106_{name}_reference.c", "-o", target],
                            check=True, timeout=300 if slow_host else 30)
         dma_headers(work)
+        subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-iquote", launch.ROOT/"tests",
+                        launch.ROOT/"tests/gp106_fifo_status.cpp", launch.ROOT/"gpu/gp106/FifoPort.cpp",
+                        "-o", exe], check=True, timeout=build_limit)
+        subprocess.run([exe], check=True, timeout=run_limit)
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_GR_ORACLE", "-DORCHARD_QUEUE_TEST",
                         "-iquote", launch.ROOT/"tests",
                         launch.ROOT/"tests/gp106_fecs.cpp", launch.ROOT/"tests/gp106_queue.cpp",

@@ -98,9 +98,11 @@ bool Window::scheduler(bool bound) const {
     const auto &f=views_.fifo;
     const auto expected=bound ? id_.bindWord() : 0u;
     const auto list=memory_.placement_.lane.list;
-    if (!selected() || list>=fifo::lists || f.slot.words[(fifo::slot(id_.channel)%page)/4]!=expected ||
-        !selected() || (f.global.words[(fifo::status(list)-fifo::global)/4]&fifo::pending) ||
-        !selected() || (f.global.words[(fifo::preempt-fifo::global)/4]&fifo::pending)) return fail();
+    const auto slot=(fifo::slot(id_.channel)%page)/4;
+    if (!selected() || list>=fifo::lists || f.slot.words[slot]!=expected ||
+        !selected() || !fifo::channelState(f.slot.words[slot+1],bound) ||
+        !selected() || !fifo::complete(f.global.words[(fifo::status(list)-fifo::global)/4]) ||
+        !selected() || !fifo::complete(f.global.words[(fifo::preempt-fifo::global)/4])) return fail();
     return selected();
 }
 

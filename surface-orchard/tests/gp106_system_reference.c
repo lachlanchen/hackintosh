@@ -136,6 +136,12 @@ static u32 gk20a_readl(struct gk20a *g, u32 reg) {
 #include "operations.h"
 #pragma clang diagnostic pop
 
+bool channel_reference(u32 value,u32 enable,u32 disable,u32 reload) {
+    assert(enable==ccsr_channel_enable_set_true_f() && disable==ccsr_channel_enable_clr_true_f() &&
+           reload==ccsr_channel_force_ctx_reload_true_f());
+    return ccsr_channel_enable_v(value)!=0;
+}
+
 // No reference function may submit work: register writes above only
 // populate a five-word trace. All tables are indexed by known fixed VAs.
 bool system_reference(const u64 *io, const u64 *pages, const uint8_t *instance,
