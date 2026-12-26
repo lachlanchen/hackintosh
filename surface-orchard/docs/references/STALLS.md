@@ -39,6 +39,14 @@ reported Relay attempt nor a black panel proves a particular boot path.
    before considering attended checks. Do not treat clearing crash
    history, a changed boot UUID or a working audio session as repair.
 
+The plain `./orchard check-defaults` command now includes the same
+system-file and current-boot incident check as Relay. Missing boot
+identity, an unverifiable file or a matching read failure returns 77
+even when all startup jobs match. The other results are still printed.
+With `--usb`, a failed prerequisite suppresses boot recommendations
+without treating the media as bad. This is a readiness check only. It
+does not unload drivers, turn off daily services or repair the disk.
+
 ### Recovery route on the original Surface
 
 **December 26 follow-up.** The user confirmed an independent backup.

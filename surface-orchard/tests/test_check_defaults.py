@@ -276,7 +276,7 @@ class DefaultTests(unittest.TestCase):
             preflight = stack.enter_context(patch.object(defaults, "run_inputs"))
             with redirect_stdout(StringIO()):
                 self.assertEqual(orchard_setup.main(cli), 0)
-                regular.assert_called_once_with(usb)
+                regular.assert_called_once_with(usb, recommend=True)
                 preflight.assert_not_called()
             for connected, failure in ((True, None), (False, None), (True, ValueError("missing helper"))):
                 route.return_value = connected
@@ -303,7 +303,15 @@ class DefaultTests(unittest.TestCase):
                 self.assertEqual(orchard_setup.main(cli + ["--relay"]), 77)
                 self.assertNotIn("configfile /relay.cfg", out.getvalue())
                 health.assert_called_with("current")
-            regular.assert_called_once_with(usb)
+            regular.assert_called_once_with(usb, recommend=True)
+            for valid, connected in ((False, True), (True, False)):
+                route.return_value = connected
+                health.return_value = valid
+                regular.reset_mock()
+                with redirect_stdout(StringIO()) as out:
+                    self.assertEqual(orchard_setup.main(cli), 77)
+                regular.assert_called_once_with(usb, recommend=False)
+                self.assertNotIn("Normal macOS: early", out.getvalue())
 
     def test_visit_requires_matching_menu_and_preflight(self):
         usb = Path("/Volumes/usb")
@@ -334,7 +342,7 @@ class DefaultTests(unittest.TestCase):
             self.assertTrue(defaults.menu(visit=True))
 
     def test_selected_profile_is_not_evidence_for_installed_files(self):
-        data = {"macos_build": "24G720", "compute_trial": "physical-v2", "ac_power": True}
+        data = {"macos_build": "24G720", "compute_trial": "physical-v2", "ac_power": True, "boot_session": "current"}
         with patch.object(defaults.os, "getuid", return_value=501), \
              patch.object(defaults.os, "geteuid", return_value=501), \
              patch.object(defaults, "report", return_value=data), \
@@ -346,6 +354,7 @@ class DefaultTests(unittest.TestCase):
              patch.object(defaults, "menu", return_value=True) as menu, \
              patch.object(defaults, "login_power", return_value=None) as power, \
              patch.object(defaults, "touch", return_value=True) as touch, \
+             patch.object(defaults.bluetooth_health, "check", return_value=True) as health, \
              patch.object(defaults, "verify_efi", return_value=True) as efi, \
              redirect_stdout(StringIO()) as out:
             self.assertEqual(orchard_setup.main(["check-defaults"]), 0)
@@ -367,6 +376,18 @@ class DefaultTests(unittest.TestCase):
             active.return_value = "normal"
             self.assertEqual(orchard_setup.main(["check-defaults", "--efi", "/Volumes/ESP"]), 0)
             efi.assert_called_once_with(Path("/Volumes/ESP"))
+            health.assert_called_with("current")
+            with patch.dict(data, boot_session=None):
+                health.reset_mock()
+                self.assertEqual(defaults.check(), 77)
+                health.assert_not_called()
+            health.return_value = False
+            with redirect_stdout(StringIO()) as failed:
+                self.assertEqual(defaults.check(), 77)
+            self.assertIn("CHECK: System Bluetooth file", failed.getvalue())
+            self.assertIn("OK: Camera startup files", failed.getvalue())
+            self.assertNotIn("For normal macOS, power on", failed.getvalue())
+            health.return_value = True
             with patch.dict(data, ac_power=False):
                 self.assertEqual(defaults.check(Path("/Volumes/ESP")),77)
                 self.assertIn("CHECK: AC connected for normal radio startup",out.getvalue())
@@ -377,7 +398,7 @@ class DefaultTests(unittest.TestCase):
             power.return_value = True
             self.assertEqual(defaults.check(), 0)
             self.assertIn("Turn On Wi-Fi at Login is on.", out.getvalue())
-            for item in (dispatch, radio, camera, release, menu, touch, efi, power):
+            for item in (dispatch, radio, camera, release, menu, touch, efi, power, health):
                 item.side_effect = ValueError("test")
                 self.assertEqual(defaults.check(Path("/Volumes/ESP")), 77)
                 item.side_effect = None

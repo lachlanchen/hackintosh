@@ -266,10 +266,9 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         "Camera startup files and job": camera_job,
         "Matching camera viewer and active extension": lambda: bool(verify_stream_release(PASSIVE_RELEASES)),
         "Surface touch login agent and legacy startup exclusion": touch,
+        "System Bluetooth file and current boot read errors": (
+            lambda: bool(data.get("boot_session")) and bluetooth_health.check(data["boot_session"])),
     }
-    if relay:
-        checks["System Bluetooth file and current boot read errors"] = (
-            lambda: bool(data.get("boot_session")) and bluetooth_health.check(data["boot_session"]))
     if esp is not None:
         checks["Internal EFI, five-second picker, native station, Bluetooth support and dual video"] = (
             lambda: verify_efi(esp))
@@ -304,15 +303,17 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
     if usb is not None:
         from check_restart import route_present
         try:
+            if data.get("ac_power") is not True or not route_present():
+                print("  CHECK: USB automatic startup needs AC and independent en1 as the primary route.")
+                passed = False
             if relay or steady or visit:
                 run_inputs(usb, name.lower() + ".cfg")
             elif run:
                 run_inputs(usb)
             else:
-                check_usb(usb)
-            if data.get("ac_power") is not True or not route_present():
-                print("  CHECK: USB automatic startup needs AC and independent en1 as the primary route.")
-                passed = False
+                # Keep the media audit useful without suggesting a trial
+                # when the installed system or the independent route failed.
+                check_usb(usb, recommend=passed)
         except (OSError, ValueError, KeyError, plistlib.InvalidFileException, subprocess.SubprocessError) as exc:
             print(f"  CHECK: {name} preflight:" if desktop else "  CHECK: Kingston defaults:", exc)
             passed = False

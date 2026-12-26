@@ -36,7 +36,9 @@ blocked thread was confirmed for that freeze.
 accompanied repeated Bluetooth crashes on plain macOS. Back up before
 repair. Do not boot [Relay](docs/FUSION.md#relay) or repeat firmware
 startup to address this. A powered controller is not a clean integrity
-check. Use `./orchard bluetooth --health`. One Instant Hotspot attempt
+check. Use `./orchard bluetooth --health` and review the
+[maintenance steps](docs/references/STALLS.md#recovery-route-on-the-original-surface).
+One Instant Hotspot attempt
 timed out over Bluetooth before Wi-Fi authentication. The new
 [Orchard Hotspot app](docs/DAILY-USE.md#iphone-hotspot) offers a manual
 WPA2 join, not a repair for Apple Continuity. No daily driver or USB
@@ -163,8 +165,10 @@ only. It does not supply `nvidia-smi`, NVML or CUDA.
 
 **Check what is installed without rebooting:** run `./orchard check-defaults`
 as the desktop user, even from a GPU test boot. It checks the recorded OS,
-normal radio dispatch, Wi-Fi menu, touch agent, camera job, viewer and active
-extension. Optional `--efi "/Volumes/NO NAME"` also checks the two loaders
+normal radio dispatch, Wi-Fi menu, touch agent, camera job, viewer, active
+extension and the Apple Bluetooth system file. A failed system check
+returns 77 even if all the login jobs are present. This does not turn
+off any devices. Optional `--efi "/Volumes/NO NAME"` also checks the two loaders
 and the exact 401-file original or 407-file input profile **only if** that is the existing read-only
 internal EFI mount. It does not mount anything, choose a boot device or
 power on hardware. A pass without `--efi` covers the installed services,

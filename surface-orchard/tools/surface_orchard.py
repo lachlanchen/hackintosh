@@ -292,14 +292,16 @@ def main(argv=None):
                 from camera_runtime import registry as query
                 from typing_status import check as typing
                 inputs = check() == 0
-                healthy = bool(data.get("boot_session")) and bluetooth_health.check(data["boot_session"])
+                # The live boot snapshot must also pass, independently of
+                # the next-login defaults. Avoid probing a failing daemon.
+                healthy = inputs and bool(data.get("boot_session")) and bluetooth_health.check(data["boot_session"])
                 station = station_status(data, query("-c", "MarvellW8897Controller", 6))
-                bt = bool(powered_controller())
+                bt = bool(powered_controller()) if healthy else None
                 video = bool(color_release(data) and version == active and version in PASSIVE_RELEASES)
-                print("Bluetooth powered:", bt, "Color driver and extension present:", video)
+                print("Bluetooth powered:", bt if healthy else "not checked", "Color driver and extension present:", video)
                 guard = typing() == 0
                 touch = touch_status.check() == 0
-                return 0 if healthy and inputs and station and bt and video and guard and touch else 77
+                return 0 if healthy and station and bt and video and guard and touch else 77
             if data["fusion_trial"]=="stopped":
                 from check_gpu import stopped_board
                 detail=stopped_board(data)

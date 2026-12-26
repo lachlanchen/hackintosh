@@ -260,14 +260,22 @@ class DiagnosticsTests(unittest.TestCase):
             audit.return_value=None
             self.assertEqual(app.main(["--check-startup"]),77)
             data["fusion_trial"] = "auto"
-            with patch("check_defaults.check",return_value=0), patch("camera_runtime.registry"), \
+            with patch("check_defaults.check",return_value=0) as inputs, patch("camera_runtime.registry"), \
                     patch("check_airdrop.station_status",return_value=True), \
-                    patch("check_airdrop.powered_controller",return_value=10), \
+                    patch("check_airdrop.powered_controller",return_value=10) as power, \
                     patch("typing_status.check",return_value=0), \
                     patch.object(app,"color_release",return_value=True),patch.object(app,"describe"):
                 self.assertEqual(app.main(["--check-startup"]),0)
+                power.assert_called_once_with()
+                power.reset_mock()
                 health.return_value=False
                 self.assertEqual(app.main(["--check-startup"]),77)
+                health.return_value=True
+                with patch.dict(data, boot_session=None):
+                    self.assertEqual(app.main(["--check-startup"]),77)
+                inputs.return_value=77
+                self.assertEqual(app.main(["--check-startup"]),77)
+                power.assert_not_called()
 
     def test_only_one_activated_build_counts(self):
         old=f"TEAM {app.IDENTIFIER} (0.1/1) Orchard Front Camera [terminated waiting to uninstall on reboot]"

@@ -32,7 +32,7 @@ It is not a whole-disk backup, an installer or an independent boot disk.
 
 | Command | Scope |
 | --- | --- |
-| `./orchard check-defaults` | Installed jobs, files and viewer. Only checks the internal disk with an explicit read-only `--efi` mount. |
+| `./orchard check-defaults` | Installed jobs, viewer and [Bluetooth system file](references/STALLS.md#bluetooth-system-file). Checks the internal EFI only with an explicit read-only `--efi` mount. |
 | `./orchard daily-base` | Private reference only. No mounted boot volume required. |
 | `./orchard daily-base --compare /path/to/EFI/OC` | Read a proposed OpenCore directory and identify differences from the automatic startup set. Does not edit any file in it. |
 | `./orchard daily-base --new-guarded plain` | Prepare the [internal typing candidate](DAILY-USE.md#plain-boot-input) plus Work and native USB references. No EFI write. |
