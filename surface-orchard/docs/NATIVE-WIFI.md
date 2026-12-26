@@ -3202,6 +3202,27 @@ checks the station again before asking Skywalk to prepare the interface.
 The station address itself is never changed. Failures do not authorize
 a second request. The normal AC startup is independent of this worker.
 
+**December 26, bind guard, build only.** The worker can wait for the
+Wi-Fi queue while the system disables the interface or its original
+publication deadline expires. The [registration bit](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkStack.cpp#L723-L750)
+is a separate observation from the BSD callback. On the earlier Relay
+code, six of nine injected state changes failed the expected stop or
+cleanup checks. Three left `published()` true after a disable.
+
+The [guarded variant](../radio/peer/PeerPort.inc) passes a synchronous
+[owner check](../radio/peer/PeerBindCheck.hpp) into the gate. Recheck
+shutdown and the original deadline across the handoff. On return match
+the registered DOWN child, index, unit, address and service state before
+publishing. An interface prepared during cancellation still needs exactly
+one withdrawal. Expiry does not block cleanup. The guard does not move
+the Wi-Fi station, start an AWDL session or reserve airtime.
+
+Both sanitizer runs rejected all 15 [interruption cases](../tests/peer_port.cpp),
+including expiry while queued or preparing, with no false publication.
+These are controlled callback interleavings, not proof of the cause of
+the Steady stall or of a working AirDrop transfer. See the
+[build-only procedure](FUSION.md#bind-guard).
+
 Under `ORCHARD_PEER_STEADY`, the standby path in
 [PeerLifecycle](../radio/peer/PeerLifecycle.inc) prepares the port under
 the Wi-Fi gate. On the next turn it rechecks the association, ownership,

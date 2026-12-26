@@ -81,14 +81,26 @@ struct IONetworkController: IOService {
 struct Work {
     bool gated=false,thread=false;
     unsigned actions=0,refuse=0;
+#ifdef ORCHARD_PEER_BIND_GUARD
+    UInt32 *disableOnEntry=nullptr,*disableOnExit=nullptr;
+    bool fresh=true,expireOnEntry=false,expireOnExit=false;
+#endif
     bool inGate() const { return gated; }
     bool onThread() const { return thread; }
     template<class F> IOReturn runAction(F fn,OSObject *self,void *arg,void *,void *,void *) {
         assert(!gated);
         if (++actions==refuse) return kIOReturnNotReady;
         gated=true;
+#ifdef ORCHARD_PEER_BIND_GUARD
+        if (disableOnEntry) *disableOnEntry|=kIONetworkInterfaceDisabledState;
+        if (expireOnEntry) fresh=false;
+#endif
         auto rc=fn(self,arg,nullptr,nullptr,nullptr);
         gated=false;
+#ifdef ORCHARD_PEER_BIND_GUARD
+        if (disableOnExit) *disableOnExit|=kIONetworkInterfaceDisabledState;
+        if (expireOnExit) fresh=false;
+#endif
         return rc;
     }
 };
@@ -122,6 +134,10 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
 #ifdef ORCHARD_PEER_RELAY
     uint8_t observed[6]{};
     bool confirmed=true;
+#ifdef ORCHARD_PEER_BIND_GUARD
+    UInt32 *disableInPrepare=nullptr;
+    bool expireInPrepare=false;
+#endif
     bool stationAddress(uint8_t (&out)[6]) const {
         assert(current());
         if (!confirmed) return false;
@@ -137,6 +153,10 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
         assert(current() && !network);
         ++prepares;
         if (!failed || partial) network=n;
+#ifdef ORCHARD_PEER_BIND_GUARD
+        if (disableInPrepare) *disableInPrepare|=kIONetworkInterfaceDisabledState;
+        if (expireInPrepare) queue->fresh=false;
+#endif
 #ifdef ORCHARD_PEER_SUBTYPE
         if (!failed) n->extra=appleMask;
 #endif
@@ -218,7 +238,15 @@ static void IORecursiveLockUnlock(IORecursiveLock *l) { l->unlock(); }
 class OrchardPeerOwner {
 public:
 #ifdef ORCHARD_PEER_RELAY
+#ifdef ORCHARD_PEER_BIND_GUARD
+    static bool advance(OrchardPeerPort &port,UInt32 &step) {
+        return port.bindRegistered(step,{port.peer->queue,[](const void *context) {
+            return static_cast<const Work *>(context)->fresh;
+        }});
+    }
+#else
     static bool advance(OrchardPeerPort &port,UInt32 &step) { return port.bindRegistered(step); }
+#endif
 #endif
     static void allow(OrchardPeerPort &port) { port.allowOutput(); }
     static bool current(OrchardPeerPort &port) { return port.groupsCurrent(); }
@@ -400,6 +428,54 @@ static void check_group_port() {
 }
 
 #ifdef ORCHARD_PEER_RELAY
+#ifdef ORCHARD_PEER_BIND_GUARD
+static bool bindGuardCases() {
+    unsigned failed=0;
+    for (unsigned i=0;i<15;++i) {
+        Harness h;
+        h.bind();
+        assert(!h.port.attachToDataLinkLayer(0,nullptr));
+        h.port.state=kIONetworkInterfaceRegisteredState;
+        const bool last=(i>=5 && i<=8) || i>=12;
+        if (i!=0 && i!=9) assert(h.advance() && h.step==1);
+        if (last) assert(h.advance() && h.step==2);
+        switch (i) {
+        case 0: h.port.state|=kIONetworkInterfaceDisabledState; break;
+        case 1: h.queue.disableOnEntry=&h.port.state; break;
+        case 2: h.queue.disableOnExit=&h.port.state; break;
+        case 3: h.child.object=&h.child; h.child.during=[](void *p){ ++static_cast<Ifnet *>(p)->index; }; break;
+        case 4: h.child.object=&h.child; h.child.during=[](void *p){ ++static_cast<Ifnet *>(p)->unit; }; break;
+        case 5: h.queue.disableOnEntry=&h.port.state; break;
+        case 6: h.peer.disableInPrepare=&h.port.state; break;
+        case 7: h.queue.disableOnExit=&h.port.state; break;
+        case 8: h.child.length=5; break;
+        case 9: h.queue.fresh=false; break;
+        case 10: h.queue.expireOnEntry=true; break;
+        case 11: h.queue.expireOnExit=true; break;
+        case 12: h.queue.expireOnEntry=true; break;
+        case 13: h.peer.expireInPrepare=true; break;
+        case 14: h.queue.expireOnExit=true; break;
+        }
+        const auto before=h.step;
+        const bool advanced=h.advance();
+        const bool prepared=i==6 || i==7 || i==13 || i==14;
+        if (advanced || h.step!=before || h.port.published() || h.peer.prepares!=unsigned(prepared) ||
+            h.child.changes!=unsigned(i==3 || i==4 || last)) {
+            std::printf("Bind guard failure %u: advanced=%u published=%u prepares=%u changes=%u.\n",
+                        i,unsigned(advanced),unsigned(h.port.published()),h.peer.prepares,h.child.changes);
+            ++failed;
+        }
+        h.queue.disableOnEntry=h.queue.disableOnExit=nullptr;
+        assert(h.port.quiesce());
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained() && h.port.leaves==1 && h.peer.finalizes==h.peer.prepares);
+        h.blocked();
+    }
+    if (!failed) std::puts("Bind guard: 15 cancellations, no false publication, each attachment withdrawn once.");
+    return !failed;
+}
+#endif
+
 static void relayCases() {
     for (int inherited=0;inherited<2;++inherited) {
         Harness h;
@@ -446,6 +522,9 @@ static void relayCases() {
 #endif
 
 int main() {
+#ifdef ORCHARD_PEER_BIND_GUARD
+    if (!bindGuardCases()) return 8;
+#endif
 #ifdef ORCHARD_PEER_RELAY
     relayCases();
 #endif

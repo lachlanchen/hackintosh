@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#if defined(ORCHARD_PEER_BIND_GUARD) && !defined(ORCHARD_PEER_RELAY)
+#error "Final child verification requires deferred BSD binding"
+#endif
 #if defined(ORCHARD_PEER_RELAY) && !defined(ORCHARD_PEER_STEADY)
 #error "Deferred BSD binding requires staged publication"
 #endif

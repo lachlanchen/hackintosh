@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerTarget.h"
+#ifdef ORCHARD_PEER_BIND_GUARD
+#include "PeerBindCheck.hpp"
+#endif
 #ifndef ORCHARD_PEER_CORE
 #error "No peer port in the station target"
 #endif
@@ -43,7 +46,11 @@ class OrchardPeerPort final : public IOEthernetInterface {
     SInt32 groupCommand(IONetworkController *,void *);
     void allowOutput() { __atomic_store_n(&accepted,true,__ATOMIC_RELEASE); }
     UInt32 enqueue(mbuf_t,void *);
+#ifdef ORCHARD_PEER_BIND_GUARD
+    IOReturn gated(Step,const OrchardPeerBindCheck * = nullptr);
+#else
     IOReturn gated(Step);
+#endif
     bool eligible(ifnet_t,Step);
 #ifdef ORCHARD_PEER_RELAY
     // Only the serialized worker advances this port. No borrowed ifnet
@@ -53,12 +60,21 @@ class OrchardPeerPort final : public IOEthernetInterface {
     unsigned mainIndex=0;
     uint8_t checkedStation[6]{};
     bool registered() const;
+#ifdef ORCHARD_PEER_BIND_GUARD
+    bool sameChild(ifnet_t) const;
+    bool bindRegistered(UInt32 &,OrchardPeerBindCheck);
+#else
     bool bindRegistered(UInt32 &);
+#endif
 #endif
 public:
     bool configure(OrchardPeerInterface *,IO80211SkywalkInterface *);
     bool published() const {
-        return __atomic_load_n(&attached,__ATOMIC_ACQUIRE) && !__atomic_load_n(&closed,__ATOMIC_ACQUIRE);
+        return __atomic_load_n(&attached,__ATOMIC_ACQUIRE) &&
+#ifdef ORCHARD_PEER_BIND_GUARD
+               registered() &&
+#endif
+               !__atomic_load_n(&closed,__ATOMIC_ACQUIRE);
     }
     bool quiesce();
     bool drained() const {

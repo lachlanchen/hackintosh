@@ -16,6 +16,20 @@ SOURCE_INFO = "f2bd080413936c2798f4c7751071829dc0b2157a78b94a0249c5ba426103ac45"
 POLICY = dict(mapped=True,clock=True,fusion=True,roles=True)
 
 
+def check_bind_symbols(symbols, *, relay, bind_guard):
+    # The property name is shared. Verify the owning worker and the in-gate
+    # callback are from the same variant, not just the marker in the plist.
+    old = "__ZN15OrchardPeerPort14bindRegisteredERj"
+    gate = "__ZN15OrchardPeerPort5gatedENS_4StepE"
+    guarded = (old + "20OrchardPeerBindCheck", gate + "PK20OrchardPeerBindCheck",
+               "__ZNK15OrchardPeerPort9sameChildEP7__ifnet")
+    require(not bind_guard or relay, "Guarded binding requires deferred binding")
+    require(all((name in symbols) == bind_guard for name in guarded)
+            and (old in symbols) == (relay and not bind_guard)
+            and (not relay or (gate in symbols) != bind_guard),
+            "Linked peer binding callbacks do not match the requested variant")
+
+
 def personality(original, *, independent=False):
     require(sha256(original).hexdigest()==SOURCE_INFO, "Unconfirmed Dock personality")
     info=plistlib.loads(original)
@@ -33,7 +47,8 @@ def personality(original, *, independent=False):
 def build(source,reference,audit,threads,*,private_station=False,independent=False,policy=False,channel_map=False,
           home36=False,wireless_medium=False,rx_evidence=False,rx_erp=False,claim_turns=False,defer_home=False,
           peer_subtype=False,controller_peer=False,standby=False,demand=False,idle_query=False,setup=False,
-          peer_start=False,late=False,home_receipts=False,single_visit=False,steady=False,relay=False):
+          peer_start=False,late=False,home_receipts=False,single_visit=False,steady=False,relay=False,
+          bind_guard=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -60,6 +75,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not single_visit or home_receipts,"Use --home-receipts for --single-visit")
     require(not steady or single_visit,"Use --single-visit for --steady")
     require(not relay or steady,"Use --steady for --relay")
+    require(not bind_guard or relay,"Use --relay for --bind-guard")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
@@ -69,7 +85,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
               claim_turns=claim_turns,defer_home=defer_home,peer_subtype=peer_subtype,
               controller_peer=controller_peer,standby=standby,demand=demand,idle_query=idle_query,setup=setup,
               peer_start=peer_start,late=late,home_receipts=home_receipts,single_visit=single_visit,steady=steady,
-              relay=relay)
+              relay=relay,bind_guard=bind_guard)
         binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map,
                       controller_peer=controller_peer)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
@@ -91,6 +107,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
                 and regular(bundle/"Contents/Info.plist")==info, "Changed bundle or unresolved dependencies")
         final = Image(dest,11)
         check_linked_subtypes(final,peer_subtype=peer_subtype)
+        check_bind_symbols(final.symbols, relay=relay, bind_guard=bind_guard)
         print("Peer marker plist:",sha256(info).hexdigest())
         print("Peer build UUID:",str(UUID(bytes=uuid(final))).upper())
         prefix="station-map." if channel_map else "station-policy." if policy else "station-ac." if independent else "peer-device."
@@ -126,6 +143,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             prefix="station-steady."
         if relay:
             prefix="station-relay."
+        if bind_guard:
+            prefix="station-bind-guard."
         require((b"OrchardPeerBindHistory\0" in binary)==relay, "Unexpected BSD binding overlay")
         require((b"OrchardPeerHomeReceipts\0" in binary)==home_receipts, "Unexpected home receipt overlay")
         out=Path(tempfile.mkdtemp(dir=parent,prefix=prefix))
@@ -165,6 +184,8 @@ if __name__=="__main__":
                         help="Separate peer preparation, network attachment and registration")
     parser.add_argument("--relay",action="store_true",
                         help="Bind the peer on the worker after data-link registration")
+    parser.add_argument("--bind-guard",action="store_true",
+                        help="Recheck registration, identity and original deadline across BSD binding callbacks")
     opts=parser.parse_args()
     build(*(p.resolve(strict=True) for p in (opts.fusion,opts.reference,opts.dock)),opts.thread_sanitizer,
           private_station=opts.private_station,independent=opts.independent,policy=opts.observe_policy,
@@ -173,4 +194,4 @@ if __name__=="__main__":
           peer_subtype=opts.peer_subtype,controller_peer=opts.controller_peer,standby=opts.standby,
           demand=opts.on_demand,idle_query=opts.idle_query,setup=opts.peer_setup,peer_start=opts.peer_start,
           late=opts.late,home_receipts=opts.home_receipts,single_visit=opts.single_visit,steady=opts.steady,
-          relay=opts.relay)
+          relay=opts.relay,bind_guard=opts.bind_guard)

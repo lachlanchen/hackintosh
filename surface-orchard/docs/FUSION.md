@@ -87,6 +87,23 @@ trial helpers passed the startup audit. The internal EFI was not mounted
 or modified for this update. These checks do not establish a physical
 Relay boot, a successful bind, AirDrop receipt or CUDA operation.
 
+### Bind guard
+
+**December 26, host only.** Append `--bind-guard` to the two Relay
+`tools/build_peer_device.py` build commands, one with
+`--thread-sanitizer` and one without it. Stop at the private
+`station-bind-guard.*` outputs. Do **not** use the Relay helper, staging
+or publication commands for this variant. The profile pins are unchanged.
+
+The [binding checks](NATIVE-WIFI.md#desktop-peer-startup) ran under
+ASan/UBSan and TSan. Both builds produced identical kext bundles with
+1,084 imports, nine matching class sizes and 340 BSD interface slots.
+The builder now distinguishes the linked worker and gate callback
+signatures from Relay's, even though the property name is shared.
+Both real binaries rejected the opposite signature policy. The build
+does not change the installed plain-boot radio, USB files or startup jobs.
+It has not been loaded or tested with Apple devices.
+
 ## Steady
 
 **Historical only. Do not repeat the Steady peer request.** The

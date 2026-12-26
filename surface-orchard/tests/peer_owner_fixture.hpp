@@ -11,6 +11,9 @@
 #include <initializer_list>
 #include <new>
 #include "PeerRegistration.h"
+#ifdef ORCHARD_PEER_BIND_GUARD
+#include "PeerBindCheck.hpp"
+#endif
 #ifdef ORCHARD_PEER_STANDBY
 #include "PeerStandby.h"
 #endif
@@ -482,7 +485,12 @@ struct OrchardPeerPort: IONetworkInterface {
     }
     bool published() const { return waiting && peer->bsd; }
 #ifdef ORCHARD_PEER_RELAY
+#ifdef ORCHARD_PEER_BIND_GUARD
+    bool bindRegistered(uint32_t &step,OrchardPeerBindCheck check) {
+        if (!check.current()) return false;
+#else
     bool bindRegistered(uint32_t &step) {
+#endif
         assert(!peer->controller->work.gate && parent && waiting && !accepted && !published());
         if (base && open && ++step==3) peer->bsd=true;
         return true;

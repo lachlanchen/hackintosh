@@ -43,6 +43,27 @@ def complete():
 
 
 class PeerLayoutTests(unittest.TestCase):
+    def test_bind_guard_requires_relay(self):
+        from check_peer_build import check
+        with self.assertRaisesRegex(ValueError, "Guarded binding requires deferred binding"):
+            check(None, None, None, bind_guard=True)
+
+    def test_linked_bind_variants_must_not_mix(self):
+        from build_peer_device import check_bind_symbols
+        legacy = ("__ZN15OrchardPeerPort14bindRegisteredERj", "__ZN15OrchardPeerPort5gatedENS_4StepE")
+        guarded = (legacy[0]+"20OrchardPeerBindCheck", legacy[1]+"PK20OrchardPeerBindCheck",
+                   "__ZNK15OrchardPeerPort9sameChildEP7__ifnet")
+        for mask in range(32):
+            symbols = {name for i, name in enumerate(legacy+guarded) if mask & (1 << i)}
+            for relay, guard in ((False, False), (True, False), (True, True), (False, True)):
+                valid = (relay and mask == (28 if guard else 3)) or (not relay and not guard and mask in (0, 2))
+                with self.subTest(mask=mask, relay=relay, guard=guard):
+                    if valid:
+                        check_bind_symbols(symbols, relay=relay, bind_guard=guard)
+                    else:
+                        with self.assertRaises(ValueError):
+                            check_bind_symbols(symbols, relay=relay, bind_guard=guard)
+
     def test_controller_reference_requires_subtype_and_serialized_claims(self):
         from check_peer_build import check
         for subtype, turns in ((False, False), (True, False), (False, True)):

@@ -129,7 +129,15 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
         // The worker pin protects the port across all three turns. Neither
         // network attachment nor a BSD callback waits on this worker.
         auto step=bindHistory();
+#ifdef ORCHARD_PEER_BIND_GUARD
+        auto permitted=[](const void *context) {
+            auto &o=*static_cast<const OrchardPeerOwner *>(context);
+            return !o.stopping() && o.publishing(timeNS()) && !o.stopping();
+        };
+        if (!port->bindRegistered(step,{this,permitted})) break;
+#else
         if (!port->bindRegistered(step)) break;
+#endif
         __atomic_store_n(&bindStep,step,__ATOMIC_RELEASE);
         return Advance::waiting;
     }
