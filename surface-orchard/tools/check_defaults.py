@@ -19,6 +19,7 @@ from orchard_postboot import report
 from prepare_live_check import disk
 from review_normal_video import LOADERS, checked_source
 from stage_daily import direct_profiles, fingerprint
+from touch_status import installed as touch
 from undo_station import AFTER
 from undo_typing import ACTIVE as GUARDED_CONFIG
 from update_menu import existing
@@ -33,7 +34,6 @@ MENU = "a8a0dece78fb820be75eabb017eea0f57b27720cc192af1ccb32aa1a828b3dfc"
 VISIT_MENU = "6ba89e2c7ce98ad8ac69de2a7e2c0fedf1949c39d77b771403255058cd5cdbdd"
 STEADY_MENU = "68dfb488cb8af53d7fef8796d9e6dc9f32db0ff3ccebe4d4b575b67fda4b4e78"
 RELAY_MENU = "e8229e53dfbbd17b175e5f7207e7b4caa89bcda042fd085ce9183fe2c2cdfdfa"
-TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
 def payload_state(files):
@@ -104,12 +104,6 @@ def menu(*, visit=False, steady=False, relay=False):
 def login_power():
     """Read only NativePower.enabled. An absent key is not an explicit opt-out."""
     return boolean("art.lazying.surface-orchard.wifi", "powerOnAppleWiFiAtLogin")
-
-
-def touch():
-    path = Path.home()/"Library/Application Support/SurfaceOrchard/Touch/OrchardTouch"
-    return (agent("touch", "Touch", "OrchardTouch") and path.resolve(strict=True) == path and
-            digest(path) == TOUCH)
 
 
 def direct_entries(usb):
@@ -271,7 +265,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         "Native Wi-Fi menu for next login": lambda: menu(visit=visit, steady=steady, relay=relay),
         "Camera startup files and job": camera_job,
         "Matching camera viewer and active extension": lambda: bool(verify_stream_release(PASSIVE_RELEASES)),
-        "Surface touch agent": touch,
+        "Surface touch login agent and legacy startup exclusion": touch,
     }
     if relay:
         checks["System Bluetooth file and current boot read errors"] = (

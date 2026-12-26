@@ -237,6 +237,7 @@ class DiagnosticsTests(unittest.TestCase):
                 patch.object(app,"VIEWER") as viewer, patch.object(app.plistlib,"loads",return_value={"CFBundleVersion":"11"}), \
                 patch("check_native_startup.startup_profile") as profile, \
                 patch("bluetooth_health.check",return_value=True) as health, \
+                patch("touch_status.check",return_value=0) as touch, \
                 patch("check_native_startup.startup",return_value=True) as audit, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             viewer.__truediv__.return_value.is_file.return_value=True
@@ -249,6 +250,9 @@ class DiagnosticsTests(unittest.TestCase):
                 audit.assert_called_with(normal=label=="normal")
             self.assertIn("Boot profile: plain", out.getvalue())
             self.assertIn("Boot profile: native.cfg", out.getvalue())
+            touch.return_value=77
+            self.assertEqual(app.main(["--check-startup"]),77)
+            touch.return_value=0
             health.return_value=False
             self.assertEqual(app.main(["--check-startup"]),77)
             health.assert_called_with("current")

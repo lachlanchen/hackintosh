@@ -489,7 +489,8 @@ from pinned sources; GSL, spdlog and inih do not need separate runtime installs.
 Existing Surface model presets under /usr/local/iptsd are required. The build
 rejects dependencies outside Apple's system libraries. Our changes cap finger
 reports, reject incomplete/flat frames, and report the first accepted finger
-once without logging coordinates. The user's old system service remains disabled.
+once without logging coordinates. Check for [a second active client](#touchscreen-ownership)
+even if the login job is running.
 
 Test the resulting OrchardTouch executable under the logged-in user, tap a
 blank area, then stop the test before running
@@ -504,6 +505,34 @@ Both run as login agents, not root. To stop one, use
 `wifi-menu` for `touch`. Move its matching plist out of ~/Library/LaunchAgents
 to prevent the next login launch. No global event tap, touchpad click filtering,
 mouse-axis reversal, or gesture remapping was installed by this work.
+
+### Touchscreen ownership
+
+**2026-12-26, plain boot.** The system launch daemon was enabled again.
+Despite a missing library at its recorded path, the old daemon loaded
+fmt 9 from another local directory. The touchscreen driver had two
+open clients, one each for IPTSDaemon and OrchardTouch. The
+[input wait and processing flags](https://github.com/Xiashangning/BigSurfaceHIDDriver/blob/f1aab181c3050602780a7ef34b3a123928a4d53f/BigSurfaceHIDDriver/IPTS/IntelPreciseTouchStylusDriver.cpp#L220-L264)
+are shared. Stopping [either client](https://github.com/Xiashangning/BigSurfaceHIDDriver/blob/f1aab181c3050602780a7ef34b3a123928a4d53f/BigSurfaceHIDDriver/IPTS/IntelPreciseTouchStylusUserClient.cpp#L85-L118)
+can drop the device back to single touch. This could affect touch
+reliability. It does not establish the cause of a display or system stall.
+
+On this machine the exact older executable and plist were checked, as
+were the running OrchardTouch login job, signature, binary and both
+client identities. Only the future launch of the old system job was
+disabled with `launchctl disable system/com.xavier.IPTSDaemon`.
+Both running clients remained open. No plist, driver or EFI was removed.
+For rollback the matching administrative action is
+`launchctl enable system/com.xavier.IPTSDaemon`, **only** when reverting
+to the old processor instead of the login agent. Do not start both.
+
+`./orchard check-defaults` checks the login job and system launch policy.
+After an ordinary login, `./orchard touch` and `./orchard startup` also
+check for the single built-in MEI panel and exactly one processing
+client belonging to that login process. Neither opens the device nor
+records touches. Until a fresh login after restart, a disabled legacy
+job can still own a live client. Confirm tapping, dragging and release
+on the panel separately. This is not the Type Cover palm guard.
 
 ## Recovery and upgrades
 

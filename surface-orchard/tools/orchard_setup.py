@@ -166,6 +166,7 @@ def main(argv=None):
     thermal = commands.add_parser("thermal", help="sample CPU frequency and protection flags (admin, read-only)")
     thermal.add_argument("--seconds", type=int, default=5, choices=range(1,16), metavar="1..15")
     commands.add_parser("typing", help="check the Type Cover layout and driver guard without input capture")
+    commands.add_parser("touch", help="check touchscreen client ownership and next-login policy without input capture")
     optics = commands.add_parser("optics", help="estimate camera coverage from qualified local Windows profiles")
     optics.add_argument("windows", type=Path, help="already mounted Windows volume")
     commands.add_parser("install-menu", help="build, test and stage an existing Orchard menu for next login")
@@ -442,6 +443,9 @@ def main(argv=None):
         return observe(args.seconds)
     if args.action == "typing":
         from typing_status import check
+        return check()
+    if args.action == "touch":
+        from touch_status import check
         return check()
     if args.action == "optics":
         from camera_calibration import compare

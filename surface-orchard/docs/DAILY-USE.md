@@ -156,6 +156,12 @@ does not rule out a Bluetooth problem. An active link without usable
 IPv4 is distinct from association failure. Exit 0 does not prove cellular
 internet access. See [the offline driver test](NATIVE-WIFI.md#hotspot-compatibility).
 
+On December 26, the same plain boot later recorded a third completed
+association. Six HTTPS requests bound to the Marvell interface passed
+over two minutes with the independent adapter still the default route.
+This confirms station traffic on that join, not which device provided
+internet access or a successful iPhone tether.
+
 ## Continuity
 
 On this Surface, use these read-only checks as the desktop user:

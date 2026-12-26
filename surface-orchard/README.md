@@ -173,6 +173,11 @@ The check distinguishes the menu's daily Wi-Fi power preference from
 the running profile. An explicit opt-out or unrecognized setting
 needs review; the check never changes it.
 
+**Touchscreen:** `./orchard touch` checks whether OrchardTouch alone
+is processing the panel, independently of Wi-Fi. A running agent by
+itself is not proof. See [duplicate clients and recovery](docs/FIELD-GUIDE.md#touchscreen-ownership).
+Use `./orchard typing` separately for the Type Cover palm guard.
+
 **Before another test boot:** `./orchard check-defaults --usb /Volumes/ubuntu`
 also checks the mounted Kingston's EFI loaders, GRUB configuration, Work,
 Proof, Step, Bridge, Dock and One files and eleven menus that default to Work.
