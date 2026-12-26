@@ -4619,10 +4619,10 @@ records. It does **not** change the kernel's accepted firmware layouts.
 On the original private file, `./orchard gpu-review "$PRIVATE_WINDOW"`
 found matching B and i version records, two E0s and an estimated DEVINIT
 requirement of 63 instruction and 89 data blocks. Those are estimates,
-not measured capacity. The image product differs from the live PCI
-product, the BIT i product is zero, and PRE_OS does not present the
-expected v1 interface. Exit 77 is intentional. There is no approved
-board entry.
+not measured capacity. Both **public** images identify the live 1C20
+product. It is the **embedded E0 records** that identify 1C00. The BIT
+i product is zero, and PRE_OS does not present the expected v1 interface.
+Exit 77 is intentional. There is no approved board entry.
 
 The [generated fixture](../tests/gp106_nested.inc) reproduces the
 structure, not the board contents. For DEVINIT the three readers agree on
@@ -4642,6 +4642,57 @@ Compare [NVIDIA's GP106 writes](https://github.com/OE4T/linux-nvgpu/blob/25bddff
 and [nvdriver's transfer](https://github.com/nvdriver/nvdriver/blob/e4159100d7148f62c53b6d48fc6e8174446b7f57/src/nvidia/src/gpu/vbios_devinit.rs#L440-L456).
 Neither zeroing the gap nor borrowing the next bytes has been validated
 on this board. No Falcon upload, compute kernel, CUDA or NVML result.
+
+##### Direct word comparison
+
+**December 26, host only, same private capture.** The new
+[bounded word reader](../gpu/gp106/DirectWords.hpp) validates both
+rounded source extents in the checksummed primary and both destinations
+before the first word. It reconstructs little-endian values bytewise,
+without casting unaligned source pointers. The
+[survey](../gpu/gp106/BankChecks.inc) separately checks the first
+interface, known record coverage and declared BIT token ranges.
+`./orchard gpu-review "$PRIVATE_WINDOW"` reports counts only. It
+does not write a payload, return a programming layout or change the
+catalog, kernel reader, EFI reader or driver.
+
+| Beyond the BIT lengths | Bytes | Nonzero on this board |
+| --- | ---: | ---: |
+| Last direct table word | 2 | 2 |
+| Last direct script word | 3 | 3 |
+| Additional table bytes copied only by the staged packer | 60 | 23 |
+
+All 5,347 table and script words matched their bounded source bytes at
+the **estimated** 89-block data limit. None of the extra bytes overlapped
+another parsed range or declared BIT token. That does not establish
+ownership of bytes outside a record. The staged packer also zeroes 40
+bytes after the final direct word. Thus padding the last words with
+zeros, using complete direct words and preparing a contiguous staging
+buffer are **three different operations** on this image.
+
+On generated input, the [reference comparison](../tests/gp106_nvdriver.inc)
+matched every source byte, destination address and unwritten gap against
+the pinned GP106 implementation supplied with aligned copies. The
+[boundary tests](../tests/gp106_vbios.cpp) cover all 32 tail patterns,
+overlapping sources, other tokens, insufficient memory, truncated spans,
+reversed application order and early termination. Run as the desktop
+user with the pinned references below:
+
+```sh
+python3 -B tools/check_gp106_vbios.py --shadow --reference "$NOUVEAU"
+python3 -B tools/check_gp106_vbios.py --reference "$NOUVEAU" --nvgpu "$NVGPU" --dmem-words --nvdriver "$NVDRIVER"
+```
+
+PRE_OS remains a separate question. [Nouveau](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/devinit/gm200.c#L113-L171)
+attempts an optional program after DEVINIT. In the pinned NVIDIA source,
+[a non-v1 app interface](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/vbios/bios.c#L469-L498)
+skips table interpretation, not necessarily program loading. The
+[GP106 caller](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L236-L254)
+checks a [platform flag](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/os/linux/driver_common.c#L208).
+The [PCI settings](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/os/linux/pci.c#L73-L445)
+leave it unset for 1C35/36/37/75 and omit 1C20. Neither treating the
+missing table as definite firmware corruption nor skipping a board's
+thermal initialization is justified. No live transfer policy selected.
 
 #### Controller status
 

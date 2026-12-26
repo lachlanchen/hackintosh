@@ -39,6 +39,43 @@ reported Relay attempt nor a black panel proves a particular boot path.
    before considering attended checks. Do not treat clearing crash
    history, a changed boot UUID or a working audio session as repair.
 
+### Recovery route on the original Surface
+
+**December 26 follow-up.** The user confirmed an independent backup.
+Among 95 readable local system incident reports checked, only the 14
+Bluetooth reports above contained APFS triage entries. A clean quick
+check at the previous startup predates these errors. It was not a full
+filesystem check. Live verification can stall this running system and
+cannot repair it (`man fsck_apfs`, option `-l`).
+
+Read-only checks matched the Recovery volume to the startup APFS group,
+found a chunklist and 15.7.7 (24G720) version record, and passed
+`hdiutil verify` on its BaseSystem image. This checks a stored checksum,
+not a successful recovery boot, an installer version or disk health.
+The installed internal EFI matched the original daily tree and both
+temporary mounts were removed. Its picker is enabled for five seconds,
+with auxiliary entries hidden and signed DMG loading selected.
+
+For an **attended** maintenance boot on this specific installation:
+
+1. Save work and connect AC. Keep the separate backup safe. Use the
+   ordinary internal OpenCore picker without the Kingston, not a GRUB
+   driver trial. Press **Space** at the picker to reveal the hidden
+   [macOS Recovery entry](https://github.com/acidanthera/OpenCorePkg/blob/master/Docs/Configuration.tex#L3192-L3207).
+   Choose Recovery for the installed macOS. Do not reset NVRAM or
+   change the default. If missing, go back to ordinary macOS.
+2. In Disk Utility choose **View > Show All Devices**. Follow
+   [Apple's First Aid order](https://support.apple.com/en-us/102611)
+   for the affected macOS volumes, working upward to the APFS container.
+   This is a shared Windows/Linux/macOS disk. Stop for review before any
+   operation on the whole partition map. Do not erase, repartition,
+   update or accept a different OS build as part of this check.
+3. Return to plain macOS. Verify `./orchard bluetooth --health`,
+   `./orchard startup` and current device state. If the same executable
+   still fails, plan a compatible system repair, not an experimental
+   USB boot. A backup and clean filesystem metadata alone do not
+   demonstrate that the executable is readable and valid.
+
 ## Steady desktop
 
 **December 22, 2026, 24G720.** The operator reported a stall, followed

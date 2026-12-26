@@ -46,7 +46,7 @@ inline int report(firmware::Bytes b,bool window,bool review) {
         return 77;
     }
 #ifdef ORCHARD_HOST_PREOS
-    if (g.nested) std::puts("PCI: nested NVIDIA records, then separate terminal EFI. No EFI gap.");
+    if (g.nested) std::puts("PCI: primary and terminal EFI 1C20. Embedded NVIDIA E0 records 1C00.");
     if (g.opaquePreos) std::puts("PRE_OS: no v1 interface. DEVINIT comparison only, not executable.");
 #endif
     std::printf("E0 count: %u.\n",g.banks);
@@ -60,6 +60,25 @@ inline int report(firmware::Bytes b,bool window,bool review) {
         if (!g.conflicts) std::puts("No packing conflict in these checks. Not a transfer test.");
         else for (unsigned bit=0;bit<sizeof(names)/sizeof(*names);++bit)
             if (g.conflicts&(1u<<bit)) std::printf("Packing concern: %s.\n",names[bit]);
+#ifdef ORCHARD_HOST_PREOS
+        if (g.nested && g.words.available) {
+            auto extra=[](const char *kind, CacheGeometry::WordReview::Extra e) {
+                std::printf("%s: %u bytes beyond BIT length, %u nonzero, %u in other parsed ranges.\n",
+                            kind,e.bytes,e.nonzero,e.claimed);
+                if (e.overlapsToken) std::printf("%s overlaps a declared BIT token.\n",kind);
+            };
+            extra("Direct table tail",g.words.table);
+            extra("Direct script tail",g.words.script);
+            extra("Staged table only",g.words.stagedOnly);
+            if (g.words.directCount)
+                std::printf("Direct table and script: %u host words matched the bounded source bytes.\n",g.words.directCount);
+            else std::puts("No complete direct-word comparison.");
+            std::printf("Staged transfer also zeroes %u bytes after the last direct word.\n",g.words.trailingZeros);
+            std::puts("No padding policy inferred. No firmware bytes emitted.");
+        } else if (g.nested && g.biosData && !g.words.firstDevinit) {
+            std::puts("First application interface is not DEVINIT. Do not follow it as a table pointer.");
+        }
+#endif
     } else if (g.check==Check::biosConflict) std::puts("Version records conflict; packing not compared.");
     else if (g.check==Check::pointers) std::puts("Source disagreement; packing not compared.");
     else std::puts("Packing comparison unavailable.");

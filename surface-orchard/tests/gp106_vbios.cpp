@@ -1,4 +1,7 @@
 #include "../gpu/gp106/DevinitLayout.hpp"
+#if defined(ORCHARD_SAVED_SHADOW) || defined(ORCHARD_NVDRIVER_REFERENCE)
+#include "../gpu/gp106/DirectWords.hpp"
+#endif
 #ifdef ORCHARD_SAVED_SHADOW
 #include "../tools/gp106_saved_window.hpp"
 #endif
@@ -618,8 +621,128 @@ static bool shadowRecord(const Buffer &b,CacheGeometry &geometry,bool window=fal
     return saved::record({b.data(),b.size()},geometry,window);
 }
 
+static void checkWordBounds() {
+    Buffer b(1024);
+    for (unsigned i=0;i<b.size();++i) b[i]=uint8_t(i);
+    const orchard::firmware::Bytes file{b.data(),b.size()};
+    Layout l{};
+    l.primary={0,512};
+    l.devinit.data.bytes=4;
+    l.tables={101,7};
+    l.scripts={507,3};
+    l.tableBase=4;
+    l.scriptBase=252;
+    unsigned seen=0;
+    const unsigned words[]={0x68676665,0x6c6b6a69,0xfefdfcfb};
+    for (unsigned stop=1;stop<=4;++stop) {
+        seen=0;
+        const bool ok=di::directWords(file,l,256,[&](unsigned dst,uint32_t value) {
+            assert(seen<3 && dst==(seen<2 ? 4+4*seen : 252) && value==words[seen]);
+            return ++seen!=stop;
+        });
+        assert(ok==(stop==4) && seen==(stop==4 ? 3 : stop));
+    }
+    auto reject=[&](Layout bad,uint32_t capacity=256,unsigned bytes=512) {
+        assert(!di::directWords({b.data(),bytes},bad,capacity,[](uint32_t,uint32_t) {
+            assert(false); return false;
+        }));
+    };
+    for (unsigned capacity:{0u,4u,255u,257u,65536u+256,UINT32_MAX}) reject(l,capacity);
+    for (unsigned size:{0u,1u,511u}) reject(l,256,size);
+    for (unsigned start:{0u,99u,101u,107u,509u,510u,511u,512u,UINT32_MAX}) {
+        auto bad=l;
+        bad.scripts.offset=start;
+        reject(bad);
+    }
+    for (unsigned base:{0u,7u,8u,251u,253u,256u,UINT32_MAX}) {
+        auto bad=l;
+        bad.scriptBase=base;
+        reject(bad);
+    }
+    auto bad=l;
+    bad.scripts.bytes=UINT32_MAX;
+    reject(bad);
+    bad=l;
+    bad.tables.bytes=0;
+    reject(bad);
+    bad=l;
+    bad.primary.bytes=511;
+    reject(bad);
+    bad=l;
+    bad.devinit.data.bytes=5;
+    reject(bad);
+    bad=l;
+    bad.devinit.dmem=4;
+    reject(bad);
+}
+
+static void checkNestedWords(const Buffer &base) {
+    using namespace nested;
+    CacheGeometry g{};
+    for (unsigned mask=0;mask<32;++mask) {
+        auto b=base;
+        unsigned tableSet=0,scriptSet=0;
+        for (unsigned i=0;i<5;++i) {
+            const bool set=mask&(1u<<i);
+            if (i<2) { b[table+1458+i]=set; tableSet+=set; }
+            else { b[script+19925+i-2]=set; scriptSet+=set; }
+        }
+        for (unsigned i=0;i<60;++i) b[table+1460+i]=i<mask;
+        checksum(b,0,bank);
+        assert(shadowRecord(b,g) && g.words.available && g.words.firstDevinit);
+        const auto &w=g.words;
+        assert(w.table.bytes==2 && w.table.nonzero==tableSet && !w.table.claimed && !w.table.overlapsToken);
+        assert(w.script.bytes==3 && w.script.nonzero==scriptSet && !w.script.claimed);
+        assert(w.stagedOnly.bytes==60 && w.stagedOnly.nonzero==mask && !w.stagedOnly.claimed);
+        assert(w.trailingZeros==40 && w.directCount==5347);
+    }
+    auto b=base;
+    // The last legal table byte can end exactly at the primary boundary;
+    // that does not authorize looking into E0 for the rest of the word.
+    for (const bool scripts:{false,true}) {
+        b=base;
+        const unsigned offset=bank-(scripts ? 19925 : 1458);
+        word(b,init+(scripts ? 24 : 20),offset);
+        dword(b,data+(scripts ? 52 : 44),offset);
+        checksum(b,0,bank);
+        checksum(b,bank,second-bank);
+        assert(shadowRecord(b,g) && g.check==CacheGeometry::Check::measured);
+        assert(!g.words.available && !g.words.table.bytes && !g.words.script.bytes);
+    }
+    b=base;
+    word(b,init+20,script-1458);
+    dword(b,data+44,script-1458);
+    checksum(b,0,bank);
+    checksum(b,bank,second-bank);
+    assert(shadowRecord(b,g) && g.words.available);
+    assert(g.words.table.claimed==2 && g.words.stagedOnly.claimed==60 && !g.words.script.claimed &&
+           !g.words.directCount);
+
+    b=base;
+    b[bit+10]=5;
+    token(b,0,4,'X',1,5,table+1459);
+    checksum(b,bit,12);
+    checksum(b,0,bank);
+    assert(shadowRecord(b,g) && g.words.available && !g.words.directCount && g.words.table.overlapsToken &&
+           g.words.stagedOnly.overlapsToken && !g.words.script.overlapsToken);
+
+    b=base;
+    b[data+7]=2;
+    dword(b,data+8,3);
+    dword(b,data+12,96);
+    dword(b,data+16,1);
+    dword(b,data+20,32);
+    dword(b,data+104,0);
+    checksum(b,bank,second-bank);
+    assert(shadowRecord(b,g) && g.check==CacheGeometry::Check::measured &&
+           !g.words.available && !g.words.firstDevinit);
+    std::puts("Nested GP106: all 32 word tails, internal gap, E0 boundary, aliases and interface order checked.");
+}
+
 static void checkNested() {
     const auto b=nested::record();
+    checkWordBounds();
+    checkNestedWords(b);
     CacheGeometry g{};
     assert(shadowRecord(b,g) && g.nested && g.opaquePreos && g.banks==2);
     assert(g.biosData && g.init==0x3f0059 && g.combined==g.init &&

@@ -224,6 +224,28 @@ static void compareNestedTransfer() {
         assert((words==local.words)==!adjacent);
         const Writes direct(words.data(),words.size(),imemEnd,dmemEnd);
         assert(own.code==direct.code && own.dataWritten==direct.dataWritten);
+        if (adjacent) {
+            // Reference needed aligned copies. Exercise the original
+            // unaligned fixture offsets and compare every address as well.
+            Layout layout{};
+            layout.primary={0,nested::bank};
+            layout.devinit.data={nv[4],nv[5]};
+            layout.tables={nv[21],nv[22]};
+            layout.scripts={nv[23],nv[24]};
+            layout.tableBase=nv[18];
+            layout.scriptBase=nv[19];
+            Buffer seen(dmemEnd);
+            assert(di::directWords({b.data(),b.size()},layout,dmemEnd,[&](unsigned dst,uint32_t value) {
+                for (unsigned j=0;j<4;++j) {
+                    assert(!seen.at(dst+j) && direct.dataWritten.at(dst+j));
+                    assert(direct.data.at(dst+j)==uint8_t(value>>(8*j)));
+                    seen[dst+j]=1;
+                }
+                return true;
+            }));
+            for (unsigned i=0;i<dmemEnd;++i)
+                assert(bool(seen[i])==(i>=nv[18] && direct.dataWritten[i]));
+        }
         unsigned differences=0;
         for (unsigned i=0;i<dmemEnd;++i) {
             const bool gap=i>=2756 && i<2816;
@@ -238,6 +260,7 @@ static void compareNestedTransfer() {
         assert(differences==(adjacent ? 5u : 0u));
     }
     std::puts("Nested GP106: sources agree; direct writes skip 60 internal bytes; five tail bytes depend on padding.");
+    std::puts("Direct table and script words: unaligned sources agree with GP106 reference addresses and bytes.");
 }
 
 static void comparePacks() {

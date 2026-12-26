@@ -159,4 +159,71 @@ static uint32_t packingConflicts(const Reader &r) {
     if (bytes>=65536u || l.scriptBase+l.scripts.bytes>bytes) flags|=dataTransfer;
     return flags;
 }
+
+#if defined(ORCHARD_HOST_PREOS) && defined(ORCHARD_EFI_CACHE_SURVEY)
+// GP106 direct writes read the rest of the last *source* word.  The
+// staged packer copies the full distance to the script destination as
+// table bytes, then zero-pads the script.  Neither is the BIT length.
+static CacheGeometry::WordReview compareSurfaceWords(const Reader &r,uint32_t conflicts) {
+    CacheGeometry::WordReview out{};
+    const auto &l=r.layout;
+    const auto &a=l.devinit;
+    if (!r.nested || !l.primary.bytes || l.primary.offset || !r.file.has(0,l.primary.bytes)) return out;
+    // Nouveau follows the first entry pointer, unlike the ID-based parsers.
+    out.firstDevinit=le32(r.file.p+a.data.offset+a.args+4)==1;
+    if (!out.firstDevinit || (conflicts&~(tableTail|scriptTail|tableSpan|preosWord)) ||
+        a.data.bytes!=l.tableBase || l.scriptBase<l.tableBase) return out;
+
+    const auto tableWords=(l.tables.bytes+3u)&~3u, scriptWords=(l.scripts.bytes+3u)&~3u;
+    const uint32_t span=l.scriptBase-l.tableBase;
+    // Require every source byte, including *borrowed* tail bytes, to
+    // remain inside the same checksummed primary. Never follow these
+    // into E0, even if the complete ROM file happens to be long enough.
+    if (span<tableWords || l.tables.offset>=l.primary.bytes || span>l.primary.bytes-l.tables.offset ||
+        l.scripts.offset>=l.primary.bytes || scriptWords>l.primary.bytes-l.scripts.offset) return out;
+
+    auto count=[&](uint32_t start,uint32_t length) {
+        CacheGeometry::WordReview::Extra result{length};
+        for (uint32_t j=0;j<length;++j) result.nonzero+=r.file.p[start+j]!=0;
+        // reserved[] contains disjoint spans already consumed by this
+        // reader. Unclaimed bytes are not evidence of safe padding.
+        for (unsigned i=0;i<r.count;++i) {
+            const Extent e=r.reserved[i];
+            const auto lo=start>e.offset ? start : e.offset;
+            const auto hi=start+length<e.offset+e.bytes ? start+length : e.offset+e.bytes;
+            if (hi>lo) result.claimed+=hi-lo;
+        }
+        // Also account for tokens not interpreted by the boot reader.
+        // Compare the declared ranges only, without chasing any pointers.
+        const auto *bit=r.file.p+l.bit.offset;
+        for (unsigned i=0;length && i<bit[10];++i) {
+            const auto *t=bit+12+6*i;
+            const uint32_t bytes=le16(t+2), offset=le16(t+4);
+            if (bytes && offset<start+length && start<offset+bytes) result.overlapsToken=true;
+        }
+        return result;
+    };
+    out.table=count(l.tables.offset+l.tables.bytes,tableWords-l.tables.bytes);
+    out.script=count(l.scripts.offset+l.scripts.bytes,scriptWords-l.scripts.bytes);
+    out.stagedOnly=count(l.tables.offset+tableWords,span-tableWords);
+    out.trailingZeros=((l.scriptBase+scriptWords+255u)&~255u)-(l.scriptBase+scriptWords);
+    out.available=true;
+    if (!out.table.claimed && !out.script.claimed && !out.table.overlapsToken && !out.script.overlapsToken) {
+        // No device callback or output buffer. Compare with a separate
+        // byte walk at the rounded minimum, not a claim about live HWCFG.
+        uint32_t count=0;
+        const auto capacity=l.scriptBase+scriptWords+out.trailingZeros;
+        const bool complete=devinit::directWords(r.file,l,capacity,[&](uint32_t dst,uint32_t value) {
+            const auto offset=dst<l.scriptBase ? l.tables.offset+(dst-l.tableBase) :
+                                               l.scripts.offset+(dst-l.scriptBase);
+            for (unsigned j=0;j<4;++j)
+                if (uint8_t(value>>(8*j))!=r.file.p[offset+j]) return false;
+            ++count;
+            return true;
+        });
+        if (complete && count==(tableWords+scriptWords)/4) out.directCount=count;
+    }
+    return out;
+}
+#endif
 #endif

@@ -44,7 +44,9 @@ profile was replaced.
 
 **December 22:** two matching physical GTX 1060 ROM reads completed
 and PCI was released. The [offline review](docs/NVIDIA-RESEARCH.md#surface-board-window)
-found a layout mismatch. Keep the image private. Relay replaces the
+found nested NVIDIA records. The [December 26 comparison](docs/NVIDIA-RESEARCH.md#direct-word-comparison)
+verified 5,347 table and script words on the host, **not** execution on
+the GTX. Keep the image private. Relay replaces the
 board reader with a [status-only check](docs/NVIDIA-RESEARCH.md#controller-status).
 The [GTX check](docs/NVIDIA-RESEARCH.md#controller-status),
 [passive IR still](docs/CAMERA.md#independent-passive-infrared) and
