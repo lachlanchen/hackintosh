@@ -126,14 +126,16 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         worker.async {
             do {
                 guard let start = Station.read() else { throw Issue.station }
-                let choices = try start.station.scan().compactMap(Choice.init)
+                let choices = try start.station.scan(for: .browse).compactMap(Choice.init)
+                let current = Station.read()
+                try start.station.check(current, for: .browse)
                 DispatchQueue.main.async {
-                    self.show(choices)
+                    self.show(choices, active: current?.active == true)
                 }
             } catch { self.failure(error) }
         }
     }
-    private func show(_ choices: [Choice]) {
+    private func show(_ choices: [Choice], active: Bool) {
         let typed = networks.stringValue
         let list = Choice.titles(choices)
         networks.removeAllItems()
@@ -141,6 +143,7 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if networks.stringValue != typed { networks.stringValue = typed }
         if choices.isEmpty { update(Issue.missing.rawValue) }
         else if list.isEmpty { update("No unique WPA2 network. Try Maximize Compatibility on the iPhone.") }
+        else if active { update(Issue.active.rawValue) }
         else { update("Showing WPA2 networks with unique names.") }
     }
     @objc private func connect() {
@@ -151,6 +154,8 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             window.makeFirstResponder(networks)
             return
         }
+        guard let current = Station.read() else { clear(); update(Issue.station.rawValue); return }
+        guard !current.active else { clear(); update(Issue.active.rawValue); return }
         let secret = password.stringValue
         guard Choice.validPassword(secret) else {
             update(Issue.password.rawValue)
@@ -162,7 +167,7 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         update("Joining Wi-Fi…", busy: true)
         worker.async {
             do {
-                guard let start = Station.read()?.station else { throw Issue.station }
+                let start = current.station
                 try start.join(name, password: secret)
                 DispatchQueue.main.async { self.update("Checking the Wi-Fi link and IP address…", busy: true) }
                 try start.verify(name)
@@ -189,7 +194,10 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
         update("Finding", busy: true, finding: true)
         precondition(networks.isEnabled && password.isEnabled && !join.isEnabled && !scan.isEnabled)
-        show([Choice(name: Data("Other".utf8), wpa2: true, other: false, supportedBand: true)!])
+        let other = Choice(name: Data("Other".utf8), wpa2: true, other: false, supportedBand: true)!
+        show([other], active: true)
+        precondition(status.stringValue == Issue.active.rawValue && networks.numberOfItems == 1)
+        show([other], active: false)
         precondition(networks.stringValue == "Test phone" && password.stringValue == "Example123")
         precondition(networks.numberOfItems == 1 && join.isEnabled)
         update("Pending", busy: true)
@@ -212,8 +220,13 @@ print("Hotspot: editable secure fields, validation and link checks passed. No ra
 #else
 if CommandLine.arguments == [CommandLine.arguments[0], "--probe"] {
     guard let current = Station.read() else { print("Station unavailable"); exit(77) }
-    if current.active { print("Active link; no join requested"); exit(77) }
-    do { _ = try current.station.interface() } catch { print("Station not ready"); exit(77) }
+    do {
+        _ = try current.station.interface(for: .browse)
+        _ = try current.station.interface(for: .join)
+    } catch Issue.active {
+        print("Active link; browsing available, join blocked. No scan or change.")
+        exit(77)
+    } catch { print("Station not ready"); exit(77) }
     print("Native station ready. No scan, password or association.")
     exit(0)
 }

@@ -44,20 +44,26 @@ struct Station: Equatable {
         return (Station(port: name, entry: entry, index: index), status & 2 != 0)
     }
 
-    func interface() throws -> CWInterface {
+    enum Action { case browse, join }
+    func check(_ current: (station: Station, active: Bool)?, for action: Action) throws {
+        guard let current, current.station == self else { throw Issue.station }
+        if action == .join && current.active { throw Issue.active }
+    }
+
+    func interface(for action: Action) throws -> CWInterface {
+        try check(Self.read(), for: action)
         let client = CWWiFiClient.shared()
-        guard let current = Self.read(), current.station == self,
-              client.interfaceNames() == [port], let wifi = client.interface(withName: port),
+        guard client.interfaceNames() == [port], let wifi = client.interface(withName: port),
               wifi.interfaceName == port, wifi.powerOn(), wifi.serviceActive() else { throw Issue.station }
-        guard !current.active else { throw Issue.active }
+        try check(Self.read(), for: action)
         return wifi
     }
 
-    func scan() throws -> [CWNetwork] {
-        let wifi = try interface()
+    func scan(for action: Action) throws -> [CWNetwork] {
+        let wifi = try interface(for: action)
         // A typo or the name of a phone that is not here should not become a directed probe.
         let results = try wifi.scanForNetworks(withSSID: nil, includeHidden: false)
-        _ = try interface()
+        _ = try interface(for: action)
         guard results.isEmpty || results.contains(where: { $0.ssidData?.isEmpty == false })
               else { throw Issue.redacted }
         return Array(results)
@@ -66,10 +72,11 @@ struct Station: Equatable {
     func join(_ name: Data, password: String) throws {
         guard Choice.validName(name) else { throw Issue.name }
         guard Choice.validPassword(password) else { throw Issue.password }
-        let sites = try scan().compactMap { site in Choice(site).map { ($0, site) } }
+        // Never submit a network from a browse scan, even if the old link just dropped.
+        let sites = try scan(for: .join).compactMap { site in Choice(site).map { ($0, site) } }
         let index = try Choice.uniqueMatch(name, in: sites.map { $0.0 })
         let site = sites[index].1
-        let wifi = try interface()
+        let wifi = try interface(for: .join)
         try wifi.associate(to: site, password: password)
     }
 
@@ -121,7 +128,7 @@ enum Issue: String, Error {
     case ip = "The Wi-Fi link is up. No usable IPv4 address yet."
     case pending = "macOS accepted the request. Network not confirmed."
     case station = "Native Wi-Fi is unavailable or changed."
-    case active = "Wi-Fi is already connected. No changes made."
+    case active = "Wi-Fi is connected. To switch, disconnect the current network in the Wi-Fi menu first. Leave Wi-Fi on."
     case redacted = "Wi-Fi names unavailable. Check Location Services for Orchard Hotspot."
     case missing = "Network not visible. Keep Personal Hotspot open and refresh."
     case ambiguous = "Multiple access points share this name. No join attempted."

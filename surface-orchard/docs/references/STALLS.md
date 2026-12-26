@@ -56,6 +56,22 @@ The installed internal EFI matched the original daily tree and both
 temporary mounts were removed. Its picker is enabled for five seconds,
 with auxiliary entries hidden and signed DMG loading selected.
 
+The same image mounted read-only with a 24G720 system version inside.
+Its `bluetoothd` passed strict verification against Apple's anchor. Its
+x86_64 CodeDirectory hash matched the installed executable's declared
+one, but the installed executable failed verification. Comparing only
+the 11,045,248 bytes of each Intel slice (not the differently packaged
+files), three 4 KiB page ranges differed. Both mounts were removed. A
+matching declared hash is not a successful verification of the code.
+This is evidence of a content discrepancy, not a diagnosis of its cause
+or proof that it explains every Continuity failure.
+
+The [full installer list](https://support.apple.com/en-us/102662)
+on this Mac did not offer 24G720 at inspection time. A matching Recovery
+image does not guarantee that a reinstall will offer this exact build.
+Do not transplant individual binaries from Recovery into the
+[system volume](https://support.apple.com/guide/security/signed-system-volume-security-secd698747c9/web).
+
 For an **attended** maintenance boot on this specific installation:
 
 1. Save work and connect AC. Keep the separate backup safe. Use the

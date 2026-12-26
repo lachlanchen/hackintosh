@@ -2,6 +2,24 @@ import CoreWLAN
 import Foundation
 
 func testChoices() {
+    let station = Station(port: "en9", entry: 123, index: 10)
+    let replacements = [Station(port: "en8", entry: 123, index: 10),
+                        Station(port: "en9", entry: 124, index: 10),
+                        Station(port: "en9", entry: 123, index: 11)]
+    for action in [Station.Action.browse, .join] {
+        for active in [false, true] {
+            do {
+                try station.check((station, active), for: action)
+                precondition(!active || action == .browse)
+            } catch { precondition(active && action == .join && error as? Issue == .active) }
+            for other in replacements {
+                do { try station.check((other, active), for: action); fatalError() }
+                catch { precondition(error as? Issue == .station) }
+            }
+        }
+        do { try station.check(nil, for: action); fatalError() }
+        catch { precondition(error as? Issue == .station) }
+    }
     for length in 0...65 {
         let text = String(repeating: "x", count: length)
         precondition(Choice.validName(Data(text.utf8)) == (1...32).contains(length))

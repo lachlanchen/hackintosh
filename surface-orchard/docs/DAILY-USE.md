@@ -122,14 +122,21 @@ app="$(bash scripts/build_hotspot.sh)" && open "$app"
 
 This builds and checks an ad hoc signed app on the logged-in Mac with
 Xcode. It does not install a driver. **Find Networks** lists visible,
-uniquely named WPA2 Personal candidates. Or type the exact name from
+uniquely named WPA2 Personal candidates. Build 5 permits an explicit
+search even while the native adapter is connected. It will not disconnect
+the current network. To switch, first make sure you can afford to lose
+that connection. Disconnect just that network in the Apple Wi-Fi menu
+and leave Wi-Fi on. Do not do this over your only remote connection.
+Choose the phone in the list or type the exact name from
 **Settings > General > About > Name**. Enter the iPhone's **Wi-Fi
 Password** in the secure field and click **Join**. Never put a password
 in chat, shell arguments or reports. macOS may request Location access
 for Wi-Fi identifiers. The app does not request coordinates, store
 credentials or automatically switch away from an active Wi-Fi link.
 
-The helper rechecks the original Orchard station, scans without a
+Join never reuses a result from Find Networks. The helper rechecks
+the original Orchard station, requires it to stay unassociated through
+the final check, scans without a
 name filter, requires a single matching visible network and uses
 CoreWLAN for the join. The driver can perform its own directed
 confirmation during association. There is no fallback to an open
