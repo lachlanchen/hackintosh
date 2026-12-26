@@ -72,6 +72,7 @@ struct CacheGeometry {
         };
         Extra table{}, script{}, stagedOnly{};
         uint32_t trailingZeros=0, directCount=0;
+        uint32_t tags=0, instructionWords=0, zeroWords=0, dataWords=0;
         bool firstDevinit=false, available=false;
     } words{};
 #endif

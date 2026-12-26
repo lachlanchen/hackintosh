@@ -1,0 +1,144 @@
+"""Daily boot comparisons with no device or service access."""
+from contextlib import redirect_stdout
+import io
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from uuid import UUID
+
+import after_restart as audit
+
+
+class ReturnFromMaintenance(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.data = dict(boot_session=str(UUID(int=11)), macos_build="24G720",
+                         marvell_bluetooth_usb=True, orchard_menu_running=True)
+
+        def stub(module, name, value):
+            p = patch.object(module, name, return_value=value)
+            self.addCleanup(p.stop)
+            return p.start()
+
+        stub(audit, "private_folder", self.folder)
+        stub(audit, "report", self.data)
+        self.profile = stub(audit.native, "startup_profile", "normal")
+        self.signature = stub(audit.bluetooth_health, "signature", "valid")
+        self.counts = stub(audit.bluetooth_health, "crash_count", (0, 0, 0))
+        self.controller = stub(audit, "controller", 0)
+        self.touch = stub(audit.touch_status, "check", 0)
+        self.guard = stub(audit.typing_status, "check", 0)
+        for name in ("dispatch", "menu", "camera_job"):
+            stub(audit.defaults, name, True)
+        for name in ("token", "power_observed"):
+            stub(audit.native, name, True)
+        self.station = stub(audit.check_station, "station", ("en5", (), "OrchardPort"))
+        self.address = stub(audit.check_station, "ipv4", "local")
+        self.join = stub(audit.check_station, "join_generation", (1, 2))
+        self.extension = stub(audit.camera, "verify_stream_release", "matched")
+        stub(audit.camera, "release_build", "13")
+        self.video = stub(audit.camera, "camera_state", audit.camera.DUAL_VIDEO)
+
+    def run_check(self, prepare=False):
+        with redirect_stdout(io.StringIO()) as stream:
+            result = audit.check(prepare=prepare)
+        self.assertNotIn(self.data["boot_session"], stream.getvalue())
+        return result
+
+    def restart(self):
+        self.assertEqual(self.run_check(True), 0)
+        self.controller.assert_not_called()
+        self.data["boot_session"] = str(UUID(int=22))
+
+    def test_no_marker_same_boot_new_boot_and_no_replacement(self):
+        self.assertEqual(self.run_check(), 77)
+        self.assertEqual(self.run_check(True), 0)
+        path, = self.folder.iterdir()
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        old = path.read_bytes()
+        self.assertEqual(self.run_check(True), 0)
+        self.assertEqual(self.run_check(), 77)
+        self.controller.assert_not_called()
+        self.data["boot_session"] = str(UUID(int=22))
+        self.assertEqual(self.run_check(True), 77)
+        self.assertEqual(path.read_bytes(), old)
+        self.assertEqual(self.run_check(), 0)
+        self.controller.assert_called_once_with()
+        self.counts.assert_called_with(UUID(int=22))
+        self.video.assert_called_with(self.data, "13", "13")
+
+    def test_bad_marker_does_not_trigger_or_overwrite(self):
+        self.restart()
+        path, = self.folder.iterdir()
+        path.chmod(0o644)
+        self.assertEqual(self.run_check(), 77)
+        path.chmod(0o600)
+        other = self.folder / "not-the-marker"
+        os.link(path, other)
+        self.assertEqual(self.run_check(), 77)
+        path.unlink()
+        path.symlink_to(other)
+        self.assertEqual(self.run_check(True), 77)
+        self.assertEqual(self.run_check(), 77)
+        path.unlink()
+        path.write_bytes(b"Z" * 64 + b"\n")
+        path.chmod(0o600)
+        self.assertEqual(self.run_check(), 77)
+        self.controller.assert_not_called()
+
+    def test_changed_build_trial_and_missing_identity(self):
+        self.data["macos_build"] = "other"
+        self.assertEqual(self.run_check(True), 77)
+        self.data["macos_build"] = "24G720"
+        self.profile.return_value = "native"
+        self.assertEqual(self.run_check(True), 77)
+        self.profile.return_value = "normal"
+        self.data["fusion_trial"] = "manual"
+        self.assertEqual(self.run_check(True), 77)
+        self.data.pop("fusion_trial")
+        self.data["boot_session"] = str(UUID(int=0))
+        self.assertEqual(self.run_check(True), 77)
+        self.assertFalse(list(self.folder.iterdir()))
+        self.controller.assert_not_called()
+
+    def test_faults_hold_profiler_without_suppressing_independent_checks(self):
+        self.restart()
+        for signature, counts in (("invalid", (0, 0, 0)), ("unverified", (0, 0, 0)),
+                                  ("valid", (1, 0, 0)), ("valid", (15, 14, 13))):
+            self.signature.return_value = signature
+            self.counts.return_value = counts
+            self.touch.reset_mock()
+            self.assertEqual(self.run_check(), 77)
+            self.touch.assert_called_once_with()
+        self.counts.side_effect = OSError
+        self.assertEqual(self.run_check(), 77)
+        self.controller.assert_not_called()
+
+    def test_power_check_requires_usb_and_second_clean_sample(self):
+        self.restart()
+        self.data["marvell_bluetooth_usb"] = False
+        self.assertEqual(self.run_check(), 77)
+        self.controller.assert_not_called()
+        self.data["marvell_bluetooth_usb"] = True
+        self.counts.side_effect = [(0, 0, 0), (1, 1, 1)]
+        self.assertEqual(self.run_check(), 77)
+        self.controller.assert_called_once_with()
+
+    def test_device_errors_are_independent(self):
+        self.restart()
+        self.join.side_effect = [(1, 2), (1, 3)]
+        self.assertEqual(self.run_check(), 77)
+        self.join.side_effect = None
+        self.address.side_effect = ["local", "changed"]
+        self.assertEqual(self.run_check(), 77)
+        self.address.side_effect = None
+        self.extension.side_effect = ValueError
+        self.assertEqual(self.run_check(), 77)
+        self.extension.side_effect = None
+        self.guard.return_value = 77
+        self.assertEqual(self.run_check(), 77)
+        self.assertEqual(self.controller.call_count, 4)

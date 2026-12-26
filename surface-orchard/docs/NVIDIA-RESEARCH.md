@@ -4715,6 +4715,24 @@ interface, known record coverage and declared BIT token ranges.
 does not write a payload, return a programming layout or change the
 catalog, kernel reader, EFI reader or driver.
 
+A second comparison now shares the [program word generator](../gpu/gp106/ProgramWords.hpp)
+with the generated [DEVINIT replay](../gpu/gp106/Devinit.cpp).
+Validate the three source spans, the adjacent instruction segments,
+entry and both destination bounds **before** emitting any host word.
+The private reader consumes the words locally, checking the two mode
+transitions and each tag against a separate contiguous byte walk. Compare
+[GP106 program ordering](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L85-L111)
+and [Falcon block padding](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gk20a/flcn_gk20a.c#L343-L396).
+
+On the **same saved board window**, 63 tags and 4,032 instruction
+words matched, including 48 padding words, as did the 324 initial
+data words. The private reader does not export the transcript or link
+the external drivers. On a **generated** short application with an odd
+source address, all 265 shorter inputs stopped before the first callback
+and all 134 injected interruptions stopped immediately. The generated
+comparisons with nvgpu and nvdriver remain separate from the real image.
+These checks do not approve execution or resolve the data tails below.
+
 | Beyond the BIT lengths | Bytes | Nonzero on this board |
 | --- | ---: | ---: |
 | Last direct table word | 2 | 2 |

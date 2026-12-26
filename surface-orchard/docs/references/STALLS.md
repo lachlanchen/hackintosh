@@ -100,6 +100,36 @@ For an **attended** maintenance boot on this specific installation:
    USB boot. A backup and clean filesystem metadata alone do not
    demonstrate that the executable is readable and valid.
 
+### After maintenance
+
+Keep the [short Disk Utility instructions](../FIRST-AID.md) on a
+second device. For the original Surface, run
+`./orchard after-restart --prepare` once on plain 24G720 **before**
+shutdown. It writes only a boot-session fingerprint to a private 0600
+file. No startup task, USB write, automatic restart or camera activation.
+An unhealthy check can return 77 after recording the baseline. Do not
+mistake a baseline for permission to run experiments.
+
+After signing back in on AC, the maintainer runs
+`./orchard after-restart`. It refuses the same boot, absent or unsafe
+markers, a different OS build and trial markers. It never replaces a
+previous baseline. Archive the private marker separately before a future
+maintenance cycle. A boot change alone cannot prove First Aid ran.
+
+The check reports the Marvell startup claim and existing IPv4 link,
+the matched dual camera extension and idle drivers, touchscreen client
+ownership, Type Cover marker and Bluetooth USB enumeration separately.
+Only on a new plain boot with clean service verification and no recent
+current-boot bus errors does it ask for controller power. It rechecks
+the service afterwards. A stock Type Cover can still return CHECK
+without implying a failure of disk repair. No automatic retry.
+
+**December 26 baseline:** verified the known link and dual camera
+state. The old touch client was still present but disabled for the
+next launch. The stock cover had no enhanced guard marker. The USB
+controller was present but the service still failed verification.
+The same-boot comparison correctly refused a post-repair result.
+
 ## Steady desktop
 
 **December 22, 2026, 24G720.** The operator reported a stall, followed

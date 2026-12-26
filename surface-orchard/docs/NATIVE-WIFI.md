@@ -3231,6 +3231,27 @@ These are controlled callback interleavings, not proof of the cause of
 the Steady stall or of a working AirDrop transfer. See the
 [build-only procedure](FUSION.md#bind-guard).
 
+**Follow-up: split the bind lock across the Wi-Fi queue wait.**
+[IOWorkLoop::runAction](https://github.com/apple-oss-distributions/xnu/blob/main/iokit/IOKit/IOWorkLoop.h#L272-L284)
+can sleep or re-enter the client. Previously the worker retained the
+port mutex across both inspection and preparation. A second thread
+could not take the detach turn at any of four checkpoints (before
+and after each wait). The old worker advanced at all four checkpoints.
+The test uses a nonblocking probe to avoid deadlocking the test process.
+
+In the guarded variant the owner keeps its object pin, but the turn
+drops the borrowed child pointer and the mutex before the wait. The gate
+takes a new nonblocking turn. On return, the worker reacquires the turn
+and rechecks the phase, deadline, owner, DOWN child and both services.
+Registration, interface name and role are distinct from the prepared
+station index and address. No input or output is accepted on a closed
+port. The final synchronous detach and withdrawal rules are unchanged.
+
+In both sanitizer configurations the four detaches finished, none of
+the interrupted binds advanced, and the five additional identity changes
+were refused. These tests cover the two bind waits, **not** every
+possible kernel lock order. They do not establish what froze the Surface.
+
 Under `ORCHARD_PEER_STEADY`, the standby path in
 [PeerLifecycle](../radio/peer/PeerLifecycle.inc) prepares the port under
 the Wi-Fi gate. On the next turn it rechecks the association, ownership,

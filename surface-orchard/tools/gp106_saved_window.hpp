@@ -70,6 +70,10 @@ inline int report(firmware::Bytes b,bool window,bool review) {
             extra("Direct table tail",g.words.table);
             extra("Direct script tail",g.words.script);
             extra("Staged table only",g.words.stagedOnly);
+            if (g.words.tags)
+                std::printf("DEVINIT host match: %u tags, %u instruction words (%u padding), %u initial data words.\n",
+                            g.words.tags,g.words.instructionWords,g.words.zeroWords,g.words.dataWords);
+            else std::puts("No complete DEVINIT program comparison.");
             if (g.words.directCount)
                 std::printf("Direct table and script: %u host words matched the bounded source bytes.\n",g.words.directCount);
             else std::puts("No complete direct-word comparison.");

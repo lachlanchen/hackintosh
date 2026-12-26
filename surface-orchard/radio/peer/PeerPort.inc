@@ -7,10 +7,18 @@ OrchardPeerPort::Turn::Turn(OrchardPeerPort &p,bool wait) {
     else held=&p;
 }
 
+#ifdef ORCHARD_PEER_BIND_GUARD
+OrchardPeerPort::Turn::~Turn() { release(); }
+void OrchardPeerPort::Turn::release() {
+#else
 OrchardPeerPort::Turn::~Turn() {
+#endif
     if (!held) return;
     __atomic_store_n(&held->busy,false,__ATOMIC_RELEASE);
     IORecursiveLockUnlock(held->turnLock);
+#ifdef ORCHARD_PEER_BIND_GUARD
+    held=nullptr;
+#endif
 }
 
 bool OrchardPeerPort::configure(OrchardPeerInterface *p,IO80211SkywalkInterface *sta) {
@@ -182,7 +190,9 @@ IOReturn OrchardPeerPort::gated(Step step) {
     auto operation=[](OSObject *obj,void *context,void *,void *,void *) -> IOReturn {
         auto self=static_cast<OrchardPeerPort *>(obj);
         auto p=self->peer;
+#ifndef ORCHARD_PEER_BIND_GUARD
         auto fn=self->getIfnet();
+#endif
         if (!p || !p->queue || !p->queue->inGate()) return kIOReturnNotReady;
 #ifdef ORCHARD_PEER_BIND_GUARD
         const auto &request=*static_cast<const Request *>(context);
@@ -195,6 +205,9 @@ IOReturn OrchardPeerPort::gated(Step step) {
         if (requested==Step::withdraw) {
             if (!self->prepared) return kIOReturnNotReady;
             if (p->getBSDInterface()) {
+#ifdef ORCHARD_PEER_BIND_GUARD
+                auto fn=self->getIfnet();
+#endif
                 if (!fn || p->getBSDInterface()!=fn) return kIOReturnNotReady;
                 p->finalizeBSDInterface(fn,0);
                 if (p->getBSDInterface()) return kIOReturnNotReady;
@@ -205,6 +218,14 @@ IOReturn OrchardPeerPort::gated(Step step) {
             __atomic_store_n(&self->attached,false,__ATOMIC_RELEASE);
             return kIOReturnSuccess;
         }
+#ifdef ORCHARD_PEER_BIND_GUARD
+        // The worker released the port before entering runAction. A detach
+        // takes precedence; never wait for it while holding the Wi-Fi gate.
+        Turn inner(*self);
+        if (!inner || !request.check->current() ||
+            __atomic_load_n(&self->closed,__ATOMIC_ACQUIRE)) return kIOReturnNotReady;
+        auto fn=self->getIfnet();
+#endif
         if (!self->eligible(fn,requested)) return kIOReturnNotReady;
         if (requested==Step::inspect) return kIOReturnSuccess;
         char name[IFNAMSIZ]{};
@@ -226,7 +247,8 @@ IOReturn OrchardPeerPort::gated(Step step) {
         orchard::wifi::PeerPortReport report{};
         if (result || !self->prepared || !p->inspect(self->station,report) ||
 #ifdef ORCHARD_PEER_BIND_GUARD
-            !self->sameChild(fn) ||
+            !self->sameChild(fn) || report.stationIndex!=self->mainIndex ||
+            memcmp(report.stationMac,self->checkedStation,6) ||
 #endif
 #ifdef ORCHARD_PEER_SUBTYPE
             self->getIfnet()!=fn || !orchardPeerRole(*self) ||
@@ -301,11 +323,36 @@ bool OrchardPeerPort::registered() const {
 // The port turn pins lifetime, not registration or the BSD identity.
 // Check the original index and unit after each external callback.
 bool OrchardPeerPort::sameChild(ifnet_t fn) const {
-    return fn && index && getIfnet()==fn && !isInactive() && registered() &&
-           __atomic_load_n(&baseAttached,__ATOMIC_ACQUIRE) &&
-           !__atomic_load_n(&closed,__ATOMIC_ACQUIRE) &&
-           ifnet_index(fn)==index && ifnet_unit(fn)==unit && ifnet_addrlen(fn)==6 &&
-           orchardPeerDown(fn);
+    if (!fn || !index || getIfnet()!=fn || isInactive() || !registered() ||
+        !__atomic_load_n(&baseAttached,__ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&closed,__ATOMIC_ACQUIRE)) return false;
+    const char *name=ifnet_name(fn);
+    return name && !strcmp(name,"awdl") && ifnet_index(fn)==index && ifnet_unit(fn)==unit &&
+           ifnet_addrlen(fn)==6 && orchardPeerDown(fn);
+}
+
+// The owner pins the port, not a borrowed ifnet. No port lock or BSD
+// pointer crosses the potentially sleeping runAction call in a bind turn.
+bool OrchardPeerPort::Turn::handoff(Step step,OrchardPeerBindCheck check,ifnet_t &fn) {
+    auto *port=held;
+    if (!port || !check.current() || !port->sameChild(fn)) return false;
+    const auto before=port->bindingStep;
+    fn=nullptr;
+    release();
+    if (port->gated(step,&check)) return false;
+    Turn next(*port);
+    if (!next || !check.current() || port->bindingStep!=before ||
+        __atomic_load_n(&port->closed,__ATOMIC_ACQUIRE)) return false;
+    auto current=port->getIfnet();
+    if (!port->sameChild(current) || port->peer->isInactive() || port->station->isInactive())
+        return false;
+#ifdef ORCHARD_PEER_SUBTYPE
+    if (step==Step::publish && !orchardPeerRole(*port)) return false;
+#endif
+    held=next.held;
+    next.held=nullptr;
+    fn=current;
+    return true;
 }
 #endif
 
@@ -341,7 +388,7 @@ bool OrchardPeerPort::bindRegistered(UInt32 &progress) {
     } else if (bindingStep==Bind::registered) {
         uint8_t original[6]{};
 #ifdef ORCHARD_PEER_BIND_GUARD
-        if (!sameChild(fn) || gated(Step::inspect,&check) || !sameChild(fn) ||
+        if (!turn.handoff(Step::inspect,check,fn) ||
             ifnet_lladdr_copy_bytes(fn,original,6) || !sameChild(fn) || !check.current()) return false;
 #else
         if (gated(Step::inspect) || fn!=getIfnet() || !registered() ||
@@ -365,7 +412,7 @@ bool OrchardPeerPort::bindRegistered(UInt32 &progress) {
         // registration may be lost while returning from the Wi-Fi gate.
         // Leave prepared set for withdrawal, but never publish that port.
         uint8_t current[6]{};
-        if (!sameChild(fn) || gated(Step::publish,&check) || !prepared || assigned!=fn ||
+        if (!turn.handoff(Step::publish,check,fn) || !prepared || assigned!=fn ||
             !sameChild(fn) || ifnet_lladdr_copy_bytes(fn,current,6) || memcmp(current,address,6) ||
             !sameChild(fn) || peer->isInactive() || station->isInactive() || !check.current()) return false;
         __atomic_store_n(&attached,true,__ATOMIC_RELEASE);

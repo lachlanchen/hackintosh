@@ -36,8 +36,9 @@ blocked thread was confirmed for that freeze.
 accompanied repeated Bluetooth crashes on plain macOS. Back up before
 repair. Do not boot [Relay](docs/FUSION.md#relay) or repeat firmware
 startup to address this. A powered controller is not a clean integrity
-check. Use `./orchard bluetooth --health` and review the
-[maintenance steps](docs/references/STALLS.md#recovery-route-on-the-original-surface).
+check. Use `./orchard bluetooth --health`. See the
+[short First Aid guide](docs/FIRST-AID.md) and
+[before/after boot checks](docs/references/STALLS.md#after-maintenance).
 One Instant Hotspot attempt
 timed out over Bluetooth before Wi-Fi authentication. The new
 [Orchard Hotspot app](docs/DAILY-USE.md#iphone-hotspot) offers a manual
@@ -47,8 +48,9 @@ profile was replaced.
 **December 22:** two matching physical GTX 1060 ROM reads completed
 and PCI was released. The [offline review](docs/NVIDIA-RESEARCH.md#surface-board-window)
 found nested NVIDIA records. The [December 26 comparison](docs/NVIDIA-RESEARCH.md#direct-word-comparison)
-verified 5,347 table and script words on the host, **not** execution on
-the GTX. Keep the image private. Relay replaces the
+verified 4,032 instruction words including padding, 324 initial data
+words and 5,347 table and script words on the host, **not** execution
+on the GTX. Keep the image private. Relay replaces the
 board reader with a [status-only check](docs/NVIDIA-RESEARCH.md#controller-status).
 The [GTX check](docs/NVIDIA-RESEARCH.md#controller-status),
 [passive IR still](docs/CAMERA.md#independent-passive-infrared) and

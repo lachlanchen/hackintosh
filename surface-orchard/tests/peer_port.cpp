@@ -84,12 +84,18 @@ struct Work {
 #ifdef ORCHARD_PEER_BIND_GUARD
     UInt32 *disableOnEntry=nullptr,*disableOnExit=nullptr;
     bool fresh=true,expireOnEntry=false,expireOnExit=false;
+    void *checkpoint=nullptr;
+    void (*beforeWait)(void *)=nullptr;
+    void (*afterWait)(void *)=nullptr;
 #endif
     bool inGate() const { return gated; }
     bool onThread() const { return thread; }
     template<class F> IOReturn runAction(F fn,OSObject *self,void *arg,void *,void *,void *) {
         assert(!gated);
         if (++actions==refuse) return kIOReturnNotReady;
+#ifdef ORCHARD_PEER_BIND_GUARD
+        if (beforeWait) beforeWait(checkpoint);
+#endif
         gated=true;
 #ifdef ORCHARD_PEER_BIND_GUARD
         if (disableOnEntry) *disableOnEntry|=kIONetworkInterfaceDisabledState;
@@ -100,6 +106,7 @@ struct Work {
 #ifdef ORCHARD_PEER_BIND_GUARD
         if (disableOnExit) *disableOnExit|=kIONetworkInterfaceDisabledState;
         if (expireOnExit) fresh=false;
+        if (afterWait) afterWait(checkpoint);
 #endif
         return rc;
     }
@@ -113,7 +120,9 @@ struct IO80211SkywalkInterface: IOService {
     ifnet_t getBSDInterface() const { return network; }
 };
 #include "peer_group_bsd.inc"
-namespace orchard::wifi { struct PeerPortReport {}; }
+namespace orchard::wifi {
+struct PeerPortReport { unsigned stationIndex; uint8_t stationMac[6]; };
+}
 struct OrchardPeerInterface: IO80211SkywalkInterface {
     struct {
         void *host=nullptr;
@@ -137,6 +146,7 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
 #ifdef ORCHARD_PEER_BIND_GUARD
     UInt32 *disableInPrepare=nullptr;
     bool expireInPrepare=false;
+    void (*inPrepare)(void *)=nullptr;
 #endif
     bool stationAddress(uint8_t (&out)[6]) const {
         assert(current());
@@ -145,8 +155,10 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
         return true;
     }
 #endif
-    bool inspect(IO80211SkywalkInterface *station,orchard::wifi::PeerPortReport &) {
+    bool inspect(IO80211SkywalkInterface *station,orchard::wifi::PeerPortReport &report) {
         assert(current() && network && station->network!=network);
+        report.stationIndex=station->network->index;
+        memcpy(report.stationMac,station->network->addr,6);
         return !stale && !memcmp(network->addr,binding.local[1],6);
     }
     IOReturn prepareBSDInterface(ifnet_t n,unsigned) {
@@ -156,6 +168,7 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
 #ifdef ORCHARD_PEER_BIND_GUARD
         if (disableInPrepare) *disableInPrepare|=kIONetworkInterfaceDisabledState;
         if (expireInPrepare) queue->fresh=false;
+        if (inPrepare) inPrepare(queue->checkpoint);
 #endif
 #ifdef ORCHARD_PEER_SUBTYPE
         if (!failed) n->extra=appleMask;
@@ -239,6 +252,10 @@ class OrchardPeerOwner {
 public:
 #ifdef ORCHARD_PEER_RELAY
 #ifdef ORCHARD_PEER_BIND_GUARD
+    static bool available(OrchardPeerPort &port) {
+        OrchardPeerPort::Turn turn(port);
+        return bool(turn);
+    }
     static bool advance(OrchardPeerPort &port,UInt32 &step) {
         return port.bindRegistered(step,{port.peer->queue,[](const void *context) {
             return static_cast<const Work *>(context)->fresh;
@@ -429,6 +446,90 @@ static void check_group_port() {
 
 #ifdef ORCHARD_PEER_RELAY
 #ifdef ORCHARD_PEER_BIND_GUARD
+static bool detachAcrossBind() {
+    unsigned blocked=0, stale=0, cases=0;
+    for (unsigned i=0;i<4;++i) {
+        Harness h;
+        h.bind();
+        assert(!h.port.attachToDataLinkLayer(0,nullptr));
+        h.port.state=kIONetworkInterfaceRegisteredState;
+        assert(h.advance() && h.step==1);
+        if (i>=2) assert(h.advance() && h.step==2);
+        struct Stack {
+            Harness &h;
+            bool entered=false,available=false;
+        } stack{h};
+        h.queue.checkpoint=&stack;
+        auto detach=[](void *ctx) {
+            auto &s=*static_cast<Stack *>(ctx);
+            assert(!s.entered && !s.h.queue.inGate());
+            s.entered=true;
+            s.h.queue.beforeWait=s.h.queue.afterWait=nullptr;
+            // Simulate the stack owning a resource needed for queue progress.
+            // Probe first: a regression must fail this test rather than hang it.
+            std::thread thread([&] {
+                auto &port=s.h.port;
+                s.available=OrchardPeerOwner::available(port);
+                if (s.available) port.detachFromDataLinkLayer(0,nullptr);
+            });
+            thread.join();
+        };
+        if (i%2) h.queue.afterWait=detach;
+        else h.queue.beforeWait=detach;
+        const auto before=h.step;
+        const bool advanced=h.advance();
+        assert(stack.entered);
+        ++cases;
+        if (!stack.available) ++blocked;
+        if (advanced || before!=h.step || h.port.published()) ++stale;
+        if (stack.available) {
+            assert(h.child.changes==unsigned(i>=2) && h.peer.prepares==unsigned(i==3));
+            assert(h.port.drained());
+        }
+        assert(h.port.quiesce());
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained() && h.port.leaves==1 && h.peer.prepares==h.peer.finalizes);
+        h.blocked();
+    }
+    std::printf("Peer bind: %u waits, %u blocked detaches, %u stale advances.\n",cases,blocked,stale);
+    return !blocked && !stale;
+}
+
+static void bindIdentity() {
+    for (unsigned i=0;i<5;++i) {
+        Harness h;
+        h.bind();
+        assert(!h.port.attachToDataLinkLayer(0,nullptr));
+        h.port.state=kIONetworkInterfaceRegisteredState;
+        assert(h.advance() && h.step==1);
+        if (i) assert(h.advance() && h.step==2);
+        h.queue.checkpoint=&h;
+        switch (i) {
+        case 0: h.queue.afterWait=[](void *ctx){ static_cast<Harness *>(ctx)->child.prefix="en"; }; break;
+        case 1: h.peer.inPrepare=[](void *ctx){ ++static_cast<Harness *>(ctx)->sta.index; }; break;
+        case 2: h.peer.inPrepare=[](void *ctx) {
+            auto &h=*static_cast<Harness *>(ctx);
+            h.peer.observed[3]=h.sta.addr[3]=5;
+        }; break;
+        case 3: h.queue.afterWait=[](void *ctx){ static_cast<Harness *>(ctx)->station.inactive=true; }; break;
+        case 4:
+#ifdef ORCHARD_PEER_SUBTYPE
+            h.queue.afterWait=[](void *ctx){ static_cast<Harness *>(ctx)->child.extra=0; };
+#else
+            h.queue.afterWait=[](void *ctx){ static_cast<Harness *>(ctx)->child.prefix=nullptr; };
+#endif
+            break;
+        }
+        const auto before=h.step;
+        assert(!h.advance() && h.step==before && !h.port.published() && h.child.changes==unsigned(i!=0));
+        h.queue.afterWait=nullptr;
+        assert(h.port.quiesce());
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained() && h.port.leaves==1 && h.peer.prepares==h.peer.finalizes);
+    }
+    puts("Peer bind: 5 stale station and peer identities refused.");
+}
+
 static bool bindGuardCases() {
     unsigned failed=0;
     for (unsigned i=0;i<15;++i) {
@@ -524,6 +625,8 @@ static void relayCases() {
 int main() {
 #ifdef ORCHARD_PEER_BIND_GUARD
     if (!bindGuardCases()) return 8;
+    if (!detachAcrossBind()) return 9;
+    bindIdentity();
 #endif
 #ifdef ORCHARD_PEER_RELAY
     relayCases();

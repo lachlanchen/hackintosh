@@ -15,6 +15,7 @@
 #include "Vbios.hpp"
 #if defined(ORCHARD_HOST_PREOS) && defined(ORCHARD_EFI_CACHE_SURVEY)
 #include "DirectWords.hpp"
+#include "ProgramWords.hpp"
 #endif
 #if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
 #include "BankReference.hpp"
@@ -578,7 +579,7 @@ bool surfaceCacheRecord(Bytes file) {
                 summary->check=Check::measured;
                 summary->conflicts=packingConflicts(reader);
 #ifdef ORCHARD_HOST_PREOS
-                if (summary->biosData) summary->words=compareSurfaceWords(reader,summary->conflicts);
+                if (summary->biosData) summary->words=compareSurfaceWords(reader,summary->conflicts,size.init);
 #endif
             }
         }

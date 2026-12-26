@@ -26,12 +26,18 @@ class OrchardPeerPort final : public IOEthernetInterface {
     // same-thread reentry even though the underlying mutex permits it.
     class Turn {
         OrchardPeerPort *held=nullptr;
+#ifdef ORCHARD_PEER_BIND_GUARD
+        void release();
+#endif
     public:
         explicit Turn(OrchardPeerPort &,bool wait=false);
         ~Turn();
         Turn(const Turn &)=delete;
         Turn &operator=(const Turn &)=delete;
         explicit operator bool() const { return held!=nullptr; }
+#ifdef ORCHARD_PEER_BIND_GUARD
+        bool handoff(Step,OrchardPeerBindCheck,ifnet_t &);
+#endif
     };
     bool attached=false,closed=false,busy=false,claimed=false,prepared=false,baseAttached=false;
     bool accepted=false;

@@ -4,6 +4,7 @@
 #endif
 #ifdef ORCHARD_SAVED_SHADOW
 #include "../tools/gp106_saved_window.hpp"
+#include "../gpu/gp106/ProgramWords.hpp"
 #endif
 #include <cassert>
 #include <cstdio>
@@ -676,6 +677,51 @@ static void checkWordBounds() {
     reject(bad);
 }
 
+static void checkProgramBounds() {
+    // Start on an odd byte. The final instruction word is immediately
+    // followed by data, which must not appear in the zero-filled block.
+    Buffer b(1+256+4+4,0xaa);
+    const orchard::firmware::Bytes file{b.data(),b.size()};
+    const Application app{{1,256},{257,4},{261,4},256,0,256,252};
+    const di::placement::Limits limits{768,256};
+    using di::Step;
+    std::vector<di::Operation> ops;
+    assert(di::programWords(file,app,limits,[&](Step s,uint32_t v) {
+        ops.push_back({s,v}); return true;
+    }));
+    assert(ops.size()==134);
+    for (unsigned i=0;i<ops.size();++i) {
+        const auto op=ops[i];
+        switch (i) {
+        case 0: assert(op.step==Step::instructionMode && op.value==0x01000100); break;
+        case 1: assert(op.step==Step::tag && op.value==1); break;
+        case 66: assert(op.step==Step::instructionMode && op.value==0x11000200); break;
+        case 67: assert(op.step==Step::tag && op.value==2); break;
+        case 132: assert(op.step==Step::dataMode && op.value==0x010000fc); break;
+        case 133: assert(op.step==Step::data && op.value==0xaaaaaaaa); break;
+        default: assert(op.step==Step::instruction && op.value==(i<=68 ? 0xaaaaaaaau : 0u));
+        }
+        unsigned count=0;
+        assert(!di::programWords(file,app,limits,[&](Step,uint32_t) { return count++!=i; }));
+        assert(count==i+1);
+    }
+    auto reject=[](orchard::firmware::Bytes input,const Application &a,di::placement::Limits lim) {
+        assert(!di::programWords(input,a,lim,[](Step,uint32_t) { assert(false); return false; }));
+    };
+    for (size_t n=0;n<b.size();++n) reject({b.data(),n},app,limits);
+    reject({nullptr,b.size()},app,limits);
+    for (unsigned bad:{0u,1u,256u,512u,767u,769u,65792u,UINT32_MAX}) reject(file,app,{bad,256});
+    for (unsigned bad:{0u,4u,255u,257u,65792u,UINT32_MAX}) reject(file,app,{768,bad});
+    for (unsigned i=0;i<4;++i) {
+        auto bad=app;
+        if (i==0) bad.boot.offset++;
+        if (i==1) bad.code.offset--;
+        if (i==2) bad.data.offset--;
+        if (i==3) bad.entry+=256;
+        reject(file,bad,limits);
+    }
+}
+
 static void checkNestedWords(const Buffer &base) {
     using namespace nested;
     CacheGeometry g{};
@@ -695,6 +741,7 @@ static void checkNestedWords(const Buffer &base) {
         assert(w.script.bytes==3 && w.script.nonzero==scriptSet && !w.script.claimed);
         assert(w.stagedOnly.bytes==60 && w.stagedOnly.nonzero==mask && !w.stagedOnly.claimed);
         assert(w.trailingZeros==40 && w.directCount==5347);
+        assert(w.tags==63 && w.instructionWords==4032 && w.zeroWords==1 && w.dataWords==324);
     }
     auto b=base;
     // The last legal table byte can end exactly at the primary boundary;
@@ -742,6 +789,7 @@ static void checkNestedWords(const Buffer &base) {
 static void checkNested() {
     const auto b=nested::record();
     checkWordBounds();
+    checkProgramBounds();
     checkNestedWords(b);
     CacheGeometry g{};
     assert(shadowRecord(b,g) && g.nested && g.opaquePreos && g.banks==2);

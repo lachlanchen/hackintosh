@@ -54,11 +54,12 @@ class PeerLayoutTests(unittest.TestCase):
         from build_peer_device import check_bind_symbols
         legacy = ("__ZN15OrchardPeerPort14bindRegisteredERj", "__ZN15OrchardPeerPort5gatedENS_4StepE")
         guarded = (legacy[0]+"20OrchardPeerBindCheck", legacy[1]+"PK20OrchardPeerBindCheck",
-                   "__ZNK15OrchardPeerPort9sameChildEP7__ifnet")
-        for mask in range(32):
+                   "__ZNK15OrchardPeerPort9sameChildEP7__ifnet",
+                   "__ZN15OrchardPeerPort4Turn7handoffENS_4StepE20OrchardPeerBindCheckRP7__ifnet")
+        for mask in range(64):
             symbols = {name for i, name in enumerate(legacy+guarded) if mask & (1 << i)}
             for relay, guard in ((False, False), (True, False), (True, True), (False, True)):
-                valid = (relay and mask == (28 if guard else 3)) or (not relay and not guard and mask in (0, 2))
+                valid = (relay and mask == (60 if guard else 3)) or (not relay and not guard and mask in (0, 2))
                 with self.subTest(mask=mask, relay=relay, guard=guard):
                     if valid:
                         check_bind_symbols(symbols, relay=relay, bind_guard=guard)

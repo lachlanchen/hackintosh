@@ -22,7 +22,8 @@ def check_bind_symbols(symbols, *, relay, bind_guard, hotspot=False):
     old = "__ZN15OrchardPeerPort14bindRegisteredERj"
     gate = "__ZN15OrchardPeerPort5gatedENS_4StepE"
     guarded = (old + "20OrchardPeerBindCheck", gate + "PK20OrchardPeerBindCheck",
-               "__ZNK15OrchardPeerPort9sameChildEP7__ifnet")
+               "__ZNK15OrchardPeerPort9sameChildEP7__ifnet",
+               "__ZN15OrchardPeerPort4Turn7handoffENS_4StepE20OrchardPeerBindCheckRP7__ifnet")
     require(not bind_guard or relay, "Guarded binding requires deferred binding")
     require(not hotspot or bind_guard, "Hotspot overlay requires guarded binding")
     parser = "__ZN7orchard4wifi18transitionPersonalEPKhm"

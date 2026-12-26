@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT
-#include "DevinitLayout.hpp"
+#include "ProgramWords.hpp"
 
 namespace orchard::vbios::devinit {
 namespace {
-using placement::block;
 constexpr uint32_t halt = 1u << 4, marker = 1u << 1;
-constexpr uint32_t increment = 1u << 24, secure = 1u << 28;
+constexpr uint32_t increment = 1u << 24;
 constexpr uint32_t timeoutUs = 2000000, pollUs = 100;
 
 Result prepare(firmware::Bytes rom, uint32_t hwcfg, bool preos, Layout &layout, Plan &out) {
@@ -26,7 +25,7 @@ bool plausible(Sample s) {
 }
 
 struct Replay {
-    const uint8_t *rom;
+    firmware::Bytes rom;
     Recorder &trace;
     Sample last;
     Result result = Result::interrupted;
@@ -58,16 +57,6 @@ struct Replay {
         return true;
     }
 
-    bool code(Extent src, uint32_t dst, bool protectedCode) {
-        if (!send(Step::instructionMode, increment | dst | (protectedCode ? secure : 0))) return false;
-        const uint32_t bytes = (src.bytes + block - 1) & ~(block - 1);
-        for (uint32_t i = 0; i < bytes; i += 4) {
-            if (!(i % block) && !send(Step::tag, (dst + i) / block)) return false;
-            if (!send(Step::instruction, i < src.bytes ? word(rom + src.offset + i) : 0)) return false;
-        }
-        return true;
-    }
-
     bool data(Extent src, uint32_t dst) {
         if (!send(Step::dataMode, increment | dst)) return false;
         for (uint32_t i = 0; i < src.bytes; i += 4) {
@@ -75,11 +64,11 @@ struct Replay {
             const uint32_t left=src.bytes-i;
             if (left<4) {
                 uint32_t value=0;
-                for (uint32_t n=0;n<left;++n) value|=uint32_t(rom[src.offset+i+n])<<(8*n);
+                for (uint32_t n=0;n<left;++n) value|=uint32_t(rom.p[src.offset+i+n])<<(8*n);
                 return send(Step::data,value);
             }
 #endif
-            if (!send(Step::data, word(rom + src.offset + i))) return false;
+            if (!send(Step::data, word(rom.p + src.offset + i))) return false;
         }
         return true;
     }
@@ -91,8 +80,8 @@ struct Replay {
             result = Result::badReceipt;
             return false;
         }
-        if (!code(app.boot, app.imem, false) || !code(app.code, app.imem + app.boot.bytes, true) ||
-            !data(app.data, app.dmem)) return false;
+        const placement::Limits limits{placement::limit(last.hwcfg), placement::limit(last.hwcfg >> 9)};
+        if (!programWords(rom,app,limits,[&](Step s,uint32_t v) { return send(s,v); })) return false;
         if (init && (!data(init->tables, init->tableBase) || !data(init->scripts, init->scriptBase)))
             return false;
         const auto began = last.us;
@@ -139,7 +128,7 @@ Result replay(firmware::Bytes rom, bool requirePreos, Sample initial, Recorder &
     Plan plan{};
     const auto fit = prepare(rom, initial.hwcfg, requirePreos, layout, plan);
     if (fit != Result::fits) return fit;
-    Replay pass{rom.p, trace, initial};
+    Replay pass{rom, trace, initial};
     if (!pass.run(layout.devinit, &layout) ||
         (requirePreos && !pass.run(layout.preos, nullptr))) return pass.result;
     return Result::traceComplete;

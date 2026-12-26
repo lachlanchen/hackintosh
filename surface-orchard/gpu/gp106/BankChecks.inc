@@ -161,10 +161,57 @@ static uint32_t packingConflicts(const Reader &r) {
 }
 
 #if defined(ORCHARD_HOST_PREOS) && defined(ORCHARD_EFI_CACHE_SURVEY)
+// The staged program is a contiguous prefix followed by zeroes. Independently
+// walk that prefix and the initial data area while consuming the replay's two
+// instruction modes and tags. No output buffer, register access or PRE_OS.
+static void compareSurfaceProgram(const Reader &r,uint32_t estimate,CacheGeometry::WordReview &out) {
+    using devinit::Step;
+    const auto &a=r.layout.devinit;
+    if (a.imem || a.dmem || (a.data.bytes&3u)) return;
+    const devinit::placement::Limits limits{(estimate>>16)*256,(estimate&65535)*256};
+    const auto bytes=a.boot.bytes+a.code.bytes;
+    uint32_t code=0,data=0,tags=0,phase=0;
+    auto compare=[&](Step op,uint32_t v) {
+        switch (op) {
+        case Step::instructionMode:
+            if (!phase && v==0x01000000u) { phase=1; return true; }
+            if (phase!=1 || code!=a.boot.bytes || v!=(0x11000000u|code)) return false;
+            phase=2;
+            return true;
+        case Step::tag:
+            if (!phase || phase>2 || code!=tags*256 || v!=tags) return false;
+            ++tags;
+            return true;
+        case Step::instruction:
+            if (!phase || phase>2 || code>=tags*256 || code>=limits.instructions ||
+                (phase==1)!=(code<a.boot.bytes)) return false;
+            for (unsigned j=0;j<4;++j)
+                if (uint8_t(v>>(8*j))!=(code+j<bytes ? r.file.p[a.boot.offset+code+j] : 0)) return false;
+            code+=4;
+            return true;
+        case Step::dataMode:
+            if (phase!=2 || code!=limits.instructions || code!=tags*256 ||
+                code!=((bytes+255u)&~255u) || v!=0x01000000u) return false;
+            phase=3;
+            return true;
+        case Step::data:
+            if (phase!=3 || data>=a.data.bytes || !r.file.is(a.data.offset+data,v)) return false;
+            data+=4;
+            return true;
+        default: return false;
+        }
+    };
+    if (!devinit::programWords(r.file,a,limits,compare) || phase!=3 || data!=a.data.bytes) return;
+    out.tags=tags;
+    out.instructionWords=code/4;
+    out.zeroWords=(code-bytes)/4;
+    out.dataWords=data/4;
+}
+
 // GP106 direct writes read the rest of the last *source* word.  The
 // staged packer copies the full distance to the script destination as
 // table bytes, then zero-pads the script.  Neither is the BIT length.
-static CacheGeometry::WordReview compareSurfaceWords(const Reader &r,uint32_t conflicts) {
+static CacheGeometry::WordReview compareSurfaceWords(const Reader &r,uint32_t conflicts,uint32_t estimate) {
     CacheGeometry::WordReview out{};
     const auto &l=r.layout;
     const auto &a=l.devinit;
@@ -208,6 +255,7 @@ static CacheGeometry::WordReview compareSurfaceWords(const Reader &r,uint32_t co
     out.stagedOnly=count(l.tables.offset+tableWords,span-tableWords);
     out.trailingZeros=((l.scriptBase+scriptWords+255u)&~255u)-(l.scriptBase+scriptWords);
     out.available=true;
+    compareSurfaceProgram(r,estimate,out);
     if (!out.table.claimed && !out.script.claimed && !out.table.overlapsToken && !out.script.overlapsToken) {
         // No device callback or output buffer. Compare with a separate
         // byte walk at the rounded minimum, not a claim about live HWCFG.

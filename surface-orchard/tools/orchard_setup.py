@@ -53,6 +53,10 @@ def main(argv=None):
     call.add_argument("--minutes", default=3, type=int, metavar="N", help="1 to 60, default 3")
     commands.add_parser("graphics", allow_abbrev=False,
                         help="observe live Intel graphics errors without using the GPU")
+    restart = commands.add_parser("after-restart", allow_abbrev=False,
+                                  help="read-only check after returning from Disk Utility to the daily boot")
+    restart.add_argument("--prepare", action="store_true",
+                         help="record only a private boot fingerprint before maintenance; do not restart")
     for action in checks:
         cmd = commands.add_parser(action, allow_abbrev=False, help=f"read-only {action} checks")
         if action == "gpu":
@@ -283,6 +287,9 @@ def main(argv=None):
             cmd.add_argument("--check", action="store_true",
                              help="check the archive, idle driver and installation prerequisites without installing")
     args = p.parse_args(argv)
+    if args.action == "after-restart":
+        from after_restart import check
+        return check(prepare=args.prepare)
     if args.action == "graphics":
         return graphics_health.report()
     if args.action == "camera-call":

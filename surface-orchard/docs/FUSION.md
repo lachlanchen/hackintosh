@@ -123,6 +123,22 @@ withdrew the attachment once in each of 15 interrupted binds. These
 are host checks, not an AWDL data path, file delivery or a successful
 Universal Clipboard paste.
 
+**December 26 follow-up.** Rebuilding the combined variant with the
+[split bind turn](NATIVE-WIFI.md#desktop-peer-startup) again produced
+byte-identical bundles from the two builds. The link checks now require
+the actual handoff method. Across those two builds, two earlier combined
+builds, one earlier guard-only build and Relay, only the two new combined
+images and original Relay passed their respective policies. All other
+21 image/option pairs were refused. These are private build outputs.
+No new CFG, changed USB payload or active driver.
+
+The unguarded build reproduced the original Relay driver bundle byte
+for byte. Readback of the Kingston matched Work and Relay. An in-memory
+comparison substituting the new executable kept 390 of 391 entries
+unchanged, including the automatic startup properties and other drivers.
+The imports matched; the existing profile policy rejected the different
+image as required. No test profile was created or authorized.
+
 ## Steady
 
 **Historical only. Do not repeat the Steady peer request.** The
