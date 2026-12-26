@@ -47,6 +47,8 @@ class PeerLayoutTests(unittest.TestCase):
         from check_peer_build import check
         with self.assertRaisesRegex(ValueError, "Guarded binding requires deferred binding"):
             check(None, None, None, bind_guard=True)
+        with self.assertRaisesRegex(ValueError, "Hotspot overlay requires guarded binding"):
+            check(None, None, None, hotspot=True)
 
     def test_linked_bind_variants_must_not_mix(self):
         from build_peer_device import check_bind_symbols
@@ -63,6 +65,12 @@ class PeerLayoutTests(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             check_bind_symbols(symbols, relay=relay, bind_guard=guard)
+        parser = "__ZN7orchard4wifi18transitionPersonalEPKhm"
+        check_bind_symbols({*guarded,parser}, relay=True, bind_guard=True, hotspot=True)
+        for symbols,guard,hotspot in ((guarded,True,True), ((*guarded,parser),True,False),
+                                      ((*legacy,parser),False,True)):
+            with self.assertRaisesRegex(ValueError, "[Hh]otspot"):
+                check_bind_symbols(symbols, relay=True, bind_guard=guard, hotspot=hotspot)
 
     def test_controller_reference_requires_subtype_and_serialized_claims(self):
         from check_peer_build import check

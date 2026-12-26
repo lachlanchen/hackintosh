@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // AP advertisements only. The client's RSN override is still checked with
 // ccmpPersonal, and the firmware must still send its single WPA2-PSK IE.
-inline bool transitionPersonal(const uint8_t *rsn, size_t n) {
+// Keep one inspectable parsing boundary in the private peer build.
+__attribute__((noinline)) inline bool transitionPersonal(const uint8_t *rsn, size_t n) {
     static const uint8_t prefix[]={1,0, 0,15,172,4, 1,0, 0,15,172,4, 2,0};
     static const uint8_t psk[]={0,15,172,2}, sae[]={0,15,172,8};
     static const uint8_t bip[]={0,15,172,6};

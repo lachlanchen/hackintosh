@@ -323,7 +323,7 @@ def warnings_from(log):
 
 
 def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=False, board=None, device=False,
-              independent=False, policy=False, channel_map=False, wireless_medium=False):
+              independent=False, policy=False, channel_map=False, wireless_medium=False, hotspot=False):
     """An MH_OBJECT, never a kext. No firmware, entry point, bundle or loader."""
     from stage_station import RADIO_12
     from stage_fusion import EXTRA, WIFI_BIN
@@ -450,6 +450,15 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         require(controller in changed and before.count(b"kIOMediumEthernetAuto")==2 and
                 b"kIOMediumEthernetAuto" not in body and body.count(b"kIOMediumIEEE80211Auto")==3,
                 "Expected one wireless auto medium at publication and link update")
+    if hotspot:
+        from peer_board import HOTSPOT, hotspot_inputs
+        require(device and independent and "-DORCHARD_PEER_BIND_GUARD" in flags,
+                "Hotspot parsing requires the guarded automatic station")
+        copy_checked(ROOT/"radio/personal/StationHotspot.inc", overlay/"orchard/StationHotspot.inc",
+                     HOTSPOT["StationHotspot.inc"])
+        subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/native-hotspot.patch"],
+                       cwd=overlay, stdin=subprocess.DEVNULL, check=True, timeout=10)
+        hotspot_inputs(overlay)
     outputs = []
     for path in changed:
         output = "owner-"+path.stem+".o"
@@ -459,7 +468,7 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
     if board:
         from peer_board import Board
         board.dependencies(overlay, [work/(o+".d") for o in outputs], device=device, independent=independent,
-                           policy=policy)
+                           policy=policy, hotspot=hotspot)
         require(Board.checked(board.root, reference, revision) == board, "Board changed during link")
         print(f"Verified {board.kind} policy, {len(board.policy)} active dependencies. No role survey linked.",
               flush=True)
@@ -503,7 +512,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False, defer_home=False,
           peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False,
           peer_start=False, late=False, home_receipts=False, single_visit=False, steady=False, relay=False,
-          bind_guard=False):
+          bind_guard=False, hotspot=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -529,6 +538,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not steady or single_visit, "Staged publication requires the short visit build")
     require(not relay or steady, "Deferred binding requires staged publication")
     require(not bind_guard or relay, "Guarded binding requires deferred binding")
+    require(not hotspot or bind_guard, "Hotspot overlay requires guarded binding")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -683,7 +693,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           f" {sum(trial.values())} experimental.", flush=True)
     if revision in CONTROLLERS:
         link_host(source, tmp, core, cpp, direct, trial, revision, slow_host=slow_host, board=board, device=device,
-                  independent=independent,policy=policy,channel_map=channel_map,wireless_medium=wireless_medium)
+                  independent=independent,policy=policy,channel_map=channel_map,wireless_medium=wireless_medium,
+                  hotspot=hotspot)
     if policy:
         direct.append("-DORCHARD_PEER_POLICY")
         if channel_map:
@@ -699,13 +710,18 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     if revision in CONTROLLERS:
         test_flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", ROOT/"radio/peer", *sanitize]
         if peer_start:
-            test = tmp/"peer-power"
-            clang([*test_flags, "-DORCHARD_PEER_START", "-D__IO80211_TARGET=150200", "-D__MAC_15_2=150200",
-                   "-I", tmp/"controller/orchard", "-I", source/"wcl/AirportItlwm",
-                   *["-DORCHARD_"+key for key in ("CONFIRM", "JOIN", "SINGLE_STATION", "PERSONAL",
-                                                 "CHANNEL", "SESSION", "RECOVERY", "TOGGLE")],
-                   ROOT/"tests/native_station.cpp", "-o", test], cxx=True)
-            subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
+            flags = [*test_flags, "-DORCHARD_PEER_START", "-D__IO80211_TARGET=150200", "-D__MAC_15_2=150200",
+                     "-I", tmp/"controller/orchard", "-I", source/"wcl/AirportItlwm",
+                     *["-DORCHARD_"+key for key in ("CONFIRM", "JOIN", "SINGLE_STATION", "PERSONAL",
+                                                   "CHANNEL", "SESSION", "RECOVERY", "TOGGLE")]]
+            fixtures = ["native_station"]
+            if hotspot:
+                flags.append("-DORCHARD_HOTSPOT_TEST")
+                fixtures.append("native_wifi")
+            for name in fixtures:
+                test = tmp/name
+                clang([*flags, ROOT/"tests"/(name+".cpp"), "-o", test], cxx=True)
+                subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
         if private_station:
             test = tmp/"peer-station"
             clang([*test_flags, *direct, "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897", "-DSTA_SUPPORT",

@@ -51,6 +51,7 @@ class BoardTests(unittest.TestCase):
         for case, inputs in (
             ("different policy", [*active, self.root/MAPPER[0]]),
             ("Incomplete", active[:-1]),
+            ("Unexpected hotspot", [*active, self.root/"StationHotspot.inc"]),
             ("cannot share", [*active, self.root/"RoleLink.h"]),
             ("cannot share", [*active, self.root/"RoleOwner.inc"]),
             ("cannot share", [*active, self.root/"RoleSurvey.h"]),
@@ -80,6 +81,32 @@ class BoardTests(unittest.TestCase):
             gate.write_bytes(invalid)
             with self.assertRaisesRegex(ValueError,"retained peer gate"):
                 board.dependencies(self.owner,reports)
+
+    def test_hotspot_checks_content_and_refuses_aliases(self):
+        from hashlib import sha256
+        from unittest.mock import patch
+        from peer_board import HOTSPOT, hotspot_inputs
+
+        headers = {name: self.owner/"orchard"/name for name in
+                   ("StationPolicy.inc", "StationBss.inc", "StationHotspot.inc")}
+        self.assertEqual(set(headers), set(HOTSPOT))
+        for name, path in headers.items():
+            path.write_bytes(name.encode())
+        fixture = {name: sha256(path.read_bytes()).hexdigest() for name, path in headers.items()}
+        with patch.dict(HOTSPOT, fixture):
+            self.assertEqual(hotspot_inputs(self.owner), headers)
+            for name, path in headers.items():
+                path.write_bytes(b"stale")
+                with self.assertRaisesRegex(ValueError, "Unexpected hotspot input"):
+                    hotspot_inputs(self.owner)
+                original = self.root/name
+                original.write_bytes(name.encode())
+                path.unlink()
+                path.symlink_to(original)
+                with self.assertRaisesRegex(ValueError, "Not a plain board artifact"):
+                    hotspot_inputs(self.owner)
+                path.unlink()
+                path.write_bytes(original.read_bytes())
 
     def test_only_the_reviewed_dock_headers_are_shared(self):
         from check_peer_build import MLAN,ROOT

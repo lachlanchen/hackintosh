@@ -2039,6 +2039,14 @@ It stops before building a kext. This is not firmware interoperability,
 an iPhone connection, traffic, or WPA3 support. A future attended trial
 needs its own build identity and independent recovery verification.
 
+The [combined guarded station](FUSION.md#guarded-station-with-hotspot-support)
+now builds with that same advertisement policy. Its final policy, BSS
+and parser headers are verified before and after controller compilation.
+The builder checks where each dependency came from and verifies the
+linked parser separately from the shared driver marker. The hotspot
+option is rejected without guarded peer startup. This does not add
+WPA3 to the radio or change a saved Wi-Fi network.
+
 ### Reference comparisons
 
 * [Pectin's join worker](https://github.com/Cosmo/pectin/blob/8faf196ddf4d60434f0ef2403995947db90f4729/drivers/wifi/wifi_native_join_worker.cpp)

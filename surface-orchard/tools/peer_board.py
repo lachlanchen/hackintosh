@@ -17,6 +17,13 @@ PMU = (Path("orchard/BootLimits.h"), Path("orchard/PmuReport.h"))
 HANDOFF = (Path("orchard/RadioPhase.hpp"),)
 SELECTION = (Path("orchard/StationOwnership.hpp"),Path("orchard/StationSelection.hpp"))
 BARS = (Path("orchard/StationBars.hpp"),)
+# Digests of the final controller headers, after the session, recovery
+# and hotspot overlays. The client selection path must stay unchanged.
+HOTSPOT = {
+    "StationHotspot.inc": "0891b34fe2c30947ca3471023749f701bad81f109eb26bd26396c3b6ddaffe0e",
+    "StationPolicy.inc": "466afad3801482a7b4d5538399c583b67ab8d1b40b2d1f8c2c21b10dc426609b",
+    "StationBss.inc": "138ddd7b68a3035f3d501f8cff594a2b99d3bb52d6817fd9d2335a38b49f411d",
+}
 HOSTS = {
     "76dde57a7df7b1dc9af34baf98b379cd525d3dcdb1fa64cd164d0ad501af2ccc": "dock",
     "b07b0ea2d25d567ea8c12348513f38fe792ea61ca75f56862f54beda202c58ec": "bridge",
@@ -34,6 +41,13 @@ HOSTS = {
 def regular(path):
     require(path.is_file() and path.resolve(strict=True) == path, "Not a plain board artifact")
     return path.read_bytes()
+
+
+def hotspot_inputs(owner):
+    headers = {name: owner/"orchard"/name for name in HOTSPOT}
+    for name, path in headers.items():
+        require(sha256(regular(path)).hexdigest() == HOTSPOT[name], f"Unexpected hotspot input: {name}")
+    return headers
 
 
 @dataclass(frozen=True)
@@ -162,10 +176,13 @@ class Board:
             with dest.open("xb") as f:
                 f.write(data)
 
-    def dependencies(self, owner, reports, *, device=False, independent=False, policy=False):
+    def dependencies(self, owner, reports, *, device=False, independent=False, policy=False, hotspot=False):
         # A stale sibling reached via a quoted include can compile and link
         # successfully. Require the actual header paths from every object.
         expected = {name.name: (owner/name).resolve(strict=True) for name in self.policy}
+        if hotspot:
+            require(device and independent and policy, "Hotspot parser requires the independent peer driver")
+            expected.update(hotspot_inputs(owner))
         if independent:
             require(device and self.kind=="dock","Automatic station must be a separate peer device build")
             source=Path(__file__).resolve().parents[1]/"radio/fusion"
@@ -228,6 +245,7 @@ class Board:
                     "Missing controller dependencies")
             for raw in shlex.split(files):
                 path = Path(raw)
+                require(hotspot or path.name != "StationHotspot.inc", "Unexpected hotspot policy")
                 if path.name in expected:
                     require((report.parent/path).resolve(strict=True) == expected[path.name],
                             "Controller or mapper used a different policy header")

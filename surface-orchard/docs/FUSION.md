@@ -104,6 +104,25 @@ Both real binaries rejected the opposite signature policy. The build
 does not change the installed plain-boot radio, USB files or startup jobs.
 It has not been loaded or tested with Apple devices.
 
+### Guarded station with hotspot support
+
+**December 26, host only.** For the combined experiment append both
+`--bind-guard --hotspot` to the Relay device build commands above.
+Stop at `station-hotspot-guard.*`. This is a separate private artifact,
+not Relay, an installed Wi-Fi update or a boot selection. The work
+preserves the independent station startup and requires both the guarded
+peer worker and [strict advertisement parser](NATIVE-WIFI.md#hotspot-compatibility).
+It does not change the iPhone Bluetooth wake request.
+
+ASan/UBSan and TSan host runs produced byte-identical driver bundles.
+Both contained the expected worker, gate and parser. Comparisons with
+the original Relay and guard-only binaries rejected all 12 mismatched
+combinations. The 10 compiler dependency reports used the three reviewed
+hotspot headers, byte-identical to the separate station test. Both runs
+withdrew the attachment once in each of 15 interrupted binds. These
+are host checks, not an AWDL data path, file delivery or a successful
+Universal Clipboard paste.
+
 ## Steady
 
 **Historical only. Do not repeat the Steady peer request.** The
