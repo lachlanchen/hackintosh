@@ -78,8 +78,11 @@ def check():
 
 def trial_check(session):
     """Only attended requests use the existing private, per-boot trial stop."""
+    import bluetooth_health
     from check_stall import observe
     from trial_fusion import stopped
+    if not bluetooth_health.check(session):
+        raise ValueError("System file integrity not confirmed. No hardware trial.")
     try:
         check()
     except RecoveryFault:

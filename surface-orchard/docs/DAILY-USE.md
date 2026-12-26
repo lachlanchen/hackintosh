@@ -79,6 +79,7 @@ For this installation with its existing, verified daily radio job:
 
 ```sh
 python3 -B tools/bluetooth_startup.py check
+./orchard bluetooth --health
 ./orchard bluetooth --controller
 ./orchard bluetooth --seconds 45
 ./orchard audio
@@ -93,6 +94,30 @@ previous script. This never deletes variables or changes current pairings.
 The [USB log notes](references/STALLS.md#auto) distinguish this result from
 One T's later HCI failure. AirDrop **receiving** and Universal Clipboard
 are separate tests.
+
+## iPhone hotspot
+
+Separate [Instant Hotspot](https://support.apple.com/en-gb/guide/mac-help/mchl7403f0ee/mac)
+discovery (needs Wi-Fi and Bluetooth) from an ordinary Wi-Fi join.
+If `./orchard bluetooth --health` reports [read errors](references/STALLS.md#bluetooth-system-file),
+save work and verify a backup first. Do not restart the driver.
+
+On iPhone, open **Settings > Personal Hotspot**, enable **Allow Others
+to Join** and keep that page open. If available, temporarily try
+**Maximize Compatibility**. [Apple documents](https://support.apple.com/guide/security/secfd166f620/web)
+the default WPA2/WPA3 mode and the 2.4 GHz WPA2 alternative. It may
+[reduce speed and security](https://support.apple.com/en-us/119837).
+Restore the original setting after comparison. Enter credentials only
+in Apple's local Wi-Fi prompt.
+
+Run `./orchard wifi-link --watch`, then choose the phone once in the
+Apple menu. The 60-second comparison counts driver scans, selections,
+submissions and associations across the same controller and port. It
+does not scan, join, read passwords, identify the phone or send traffic.
+Background joins can affect the counts. No fresh selection means there
+is no new driver decision to diagnose. An active link without usable
+IPv4 is distinct from association failure. Exit 0 does not prove cellular
+internet access. See [the offline driver test](NATIVE-WIFI.md#hotspot-compatibility).
 
 ## Continuity
 
@@ -115,6 +140,11 @@ picks a recipient, or changes visibility. Missing preferences or events
 are inconclusive. Exit 77 means a local prerequisite wasn't confirmed;
 it does **not** rule out other Continuity features. Even exit 0 is not a
 transfer or a paste.
+
+Both checks include Bluetooth system file health. The full check now
+requires a stable peer owner, completed binding and, on late desktop
+profiles, a confirmed discovery filter release. A published name alone
+does not pass. Handoff-only mode does not require an AirDrop peer.
 
 With an active native link, `--events` also compares the Wi-Fi addition
 and peer-service rejection for that port in the first minute of this

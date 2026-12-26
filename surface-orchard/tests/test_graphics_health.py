@@ -86,9 +86,14 @@ class Graphics(unittest.TestCase):
         session = str(UUID(int=1))
         with (tempfile.TemporaryDirectory() as tmp, patch.object(trial_fusion, "ROOT", Path(tmp).resolve()),
               patch("check_stall.observe", return_value=0) as thermal,
-              patch.object(health, "check") as observe, redirect_stdout(StringIO())):
+              patch.object(health, "check") as observe, patch("bluetooth_health.check",return_value=False) as integrity,
+              redirect_stdout(StringIO())):
             records = trial_fusion.ROOT / "private"
             records.mkdir()
+            self.assertRaisesRegex(ValueError, "integrity", health.trial_check, session)
+            observe.assert_not_called()
+            thermal.assert_not_called()
+            integrity.return_value = True
             health.trial_check(session)
             thermal.assert_called_once_with(2)
             for status in (1, 2):

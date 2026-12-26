@@ -21,6 +21,50 @@ NATIVE = dict(CTRL, OrchardNativeController=True, OrchardNativePort=True, Marvel
 
 
 class StationTests(unittest.TestCase):
+    @patch("check_station.time.sleep")
+    @patch("check_station.ipv4", return_value="private-address")
+    @patch("check_station.station_sample")
+    def test_watch_menu_join_is_one_fresh_attempt(self, sample, address, sleep):
+        port = check.port_identity([NATIVE])
+        def state(selected=2, submitted=2, connected=2, step="readback", rc=0, *, link=False, gate=1):
+            counts = (30, 1, 1, 1, 0, selected, submitted, connected, step, rc)
+            return ((gate, "binding-12", port), counts, port if link else None,
+                    dict(OrchardScanTotals=struct.pack("<9I", 1, 4, 0, 0, 7, 6, 5, 5, 4)))
+        active = state(3, 3, 3, "associated", link=True)
+        def watch(*observations, result=77):
+            sample.side_effect = observations
+            with patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(check.watch_join(), result)
+            self.assertNotIn("private-address", output.getvalue())
+            return output.getvalue()
+        watch(None)
+        watch(state(3, 3, step="pending"))
+        sleep.assert_not_called()
+        self.assertIn("No new selection", watch(state(), state(link=True)))
+        self.assertIn("expired", watch(state(), state(3, step="stale", rc=1)))
+        self.assertIn("password error", watch(state(), state(3, 3, step="rejected", rc=1)))
+        self.assertIn("No completed join", watch(state(), state(3, 3, step="readback")))
+        self.assertIn("no longer active", watch(state(), state(3, 3, 3)))
+        self.assertIn("multiple selections", watch(state(), state(5, 4, 3)))
+        self.assertIn("counters reset", watch(state(), state(1, 1, 1)))
+        self.assertIn("Station changed", watch(state(), state(gate=2)))
+        address.assert_not_called()
+        self.assertIn("Link or request changed", watch(state(), active, state(4, 3, 3, link=True)))
+        self.assertIn("usable IPv4", watch(state(), active, active, result=0))
+        address.assert_called_with("en7")
+        address.return_value = None
+        self.assertIn("no usable IPv4", watch(state(), active, active))
+        sleep.assert_called_with(60)
+
+    @patch("check_station.watch_join", return_value=77)
+    def test_watch_cli_never_requests_https(self, watch):
+        self.assertEqual(orchard_setup.main(["wifi-link", "--watch"]), 77)
+        with patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(orchard_setup.main(["wifi-link", "--watch", "--sustain"]), 77)
+        with patch("sys.stderr", new_callable=io.StringIO):
+            self.assertRaises(SystemExit, orchard_setup.main, ["wifi-link", "--watch", "--https"])
+        watch.assert_called_once_with()
+
     @patch("check_station.report")
     @patch("check_station.registry")
     def test_mapped_station_requires_complete_fusion_observation(self,registry,report):

@@ -24,6 +24,12 @@ mapped_proof=false
 mapped_step=false
 mapped_bridge=false
 mapped_dock=false
+hotspot_test=false
+if [[ ${1:-} == native-hotspot-test ]]; then
+  [[ $# == 1 ]] || exit 2
+  hotspot_test=true
+  set -- native-recovery
+fi
 if [[ ${1:-} == native-board-dock ]]; then
   [[ $# == 1 ]] || exit 2
   mapped_dock=true
@@ -121,7 +127,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles|native-board-lease|native-board-pmu|native-board-audit|native-board-handoff|native-board-owner|native-board-mirror|native-board-span|native-board-proof|native-board-step|native-board-bridge|native-board-dock]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-hotspot-test|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles|native-board-lease|native-board-pmu|native-board-audit|native-board-handoff|native-board-owner|native-board-mirror|native-board-span|native-board-proof|native-board-step|native-board-bridge|native-board-dock]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -227,6 +233,11 @@ if [[ ${1:-baseline} == native* ]]; then
       cp "$root"/radio/personal/Station{Retry.hpp,Association.inc} orchard/
       /usr/bin/patch -F 0 -p1 < "$root/trials/native-recovery.patch"
       join_flags+=(-DORCHARD_RECOVERY)
+      if [[ $hotspot_test == true ]]; then
+        cp "$root/radio/personal/StationHotspot.inc" orchard/
+        /usr/bin/patch -F 0 -p1 < "$root/trials/native-hotspot.patch"
+        join_flags+=(-DORCHARD_HOTSPOT_TEST)
+      fi
     fi
     if [[ $toggle == true ]]; then
       cp "$root/radio/personal/StationToggle.inc" orchard/
@@ -343,6 +354,10 @@ if [[ ${1:-baseline} == native* ]]; then
       "${join_flags[@]}" -DORCHARD_START -DORCHARD_RELEASE \
       "$root/tests/native_confirm.cpp" native_{confirm,release}_io.o mlan_cmdevt.o "${units[@]/%/.o}" -o native_confirm
     ./native_confirm
+  fi
+  if [[ $hotspot_test == true ]]; then
+    echo "Hotspot host tests only. No kext built, installed or loaded."
+    exit 0
   fi
   # Use the real vendor cache and radio command/response routines. LTO keeps
   # unused transport functions out of this host-side sanitizer binary.

@@ -1,5 +1,44 @@
 # Intermittent stalls on Surface Book 2
 
+## Bluetooth system file
+
+**December 26, 2026, macOS 24G720.** The running station matched the
+plain boot marker and binding-12, not Relay. The Marvell USB controller
+was present while launchd reported repeated bus errors restarting
+`bluetoothd`. Of 15 distinct current-boot SIGBUS reports, 14 contained
+APFS compressed page-in failures and 13 contained data hash mismatches
+(overlapping counts). Strict verification of Apple's system
+`/usr/sbin/bluetoothd` repeatedly failed for x86_64. The same check
+passed for `airportd`, `sharingd`, `rapportd`, `WiFiAgent`, `WindowServer`
+and `ControlCenter`. The Bluetooth service recovered
+and controller power returned without changing firmware, but verification
+still failed. This does not establish SSD failure, tampering, a driver
+fault or the cause of the earlier blackout.
+
+The prior session's power log contains display-off and display-on events
+without a matching system sleep transition in the inspected interval.
+A panel can be black while macOS is still awake. Neither the user's
+reported Relay attempt nor a black panel proves a particular boot path.
+
+1. Save work. Confirm an independent, readable backup of important files.
+   An EFI recovery stick is not a backup of user data.
+2. Run `./orchard bluetooth --health` as the desktop user. It checks the
+   Apple signature and counts matching incidents among at most 64 recent
+   reports, without printing identities or raw logs. Missing reports do
+   not prove health. Exit 77 stops trial readiness, not the daily services.
+   `--controller` checks power separately. A timed-out profiler probe
+   terminates its own process group, not the Bluetooth daemon.
+3. If verification fails or APFS faults recur, pause experiments. Plan
+   [Disk Utility First Aid](https://support.apple.com/en-us/102611)
+   from a known compatible recovery environment after backup. A clean
+   filesystem check does not restore a damaged signed executable.
+   If needed, plan a [macOS repair installation](https://support.apple.com/en-us/102655)
+   compatible with this bootloader and the pinned build. Do not replace,
+   re-sign or exempt the daemon or assume a newer build supports these drivers.
+4. Verify the installed system, recovery pair and fresh boot again
+   before considering attended checks. Do not treat clearing crash
+   history, a changed boot UUID or a working audio session as repair.
+
 ## Steady desktop
 
 **December 22, 2026, 24G720.** The operator reported a stall, followed

@@ -31,15 +31,14 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
-**Next attended trial:** [Relay](docs/FUSION.md#relay). On the original,
-verified Kingston only, require a passing
-`./orchard check-defaults --usb "$KINGSTON" --relay` first. At GRUB use
-`configfile /relay.cfg` with **no A or T**. The five-second macOS picker
-and independent AC startup are preserved. The peer worker now waits for
-BSD registration before binding. Ordinary Wi-Fi, Bluetooth,
-color cameras and touch don't wait for this test. Automatic availability
-never means automatic camera capture. No firmware reader runs in GRUB.
-Relay has not yet been tested on the physical Surface.
+**December 26: hardware trials paused on the original Surface.** A
+[system file verification failure](docs/references/STALLS.md#bluetooth-system-file)
+accompanied repeated Bluetooth crashes on plain macOS. Back up before
+repair. Do not boot [Relay](docs/FUSION.md#relay) or repeat firmware
+startup to address this. A powered controller is not a clean integrity
+check. Use `./orchard bluetooth --health` and see the
+[iPhone hotspot notes](docs/DAILY-USE.md#iphone-hotspot) for a separate
+compatibility issue. No daily driver or USB profile was replaced.
 
 **December 22:** two matching physical GTX 1060 ROM reads completed
 and PCI was released. The [offline review](docs/NVIDIA-RESEARCH.md#surface-board-window)

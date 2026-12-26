@@ -228,7 +228,7 @@ class DiagnosticsTests(unittest.TestCase):
                 self.assertEqual("./orchard gpu" in output.getvalue(),phase!=waiting)
 
     def test_automatic_station_audits_only_the_matching_marker(self):
-        data={"marvell_build":"native-binding-trial"}
+        data={"marvell_build":"native-binding-trial", "boot_session":"current"}
         with patch.object(app,"report",return_value=data), \
                 patch.object(app.platform,"system",return_value="Darwin"), \
                 patch.object(app.platform,"machine",return_value="x86_64"), \
@@ -236,8 +236,9 @@ class DiagnosticsTests(unittest.TestCase):
                 patch.object(app,"active_extension",return_value="11"), \
                 patch.object(app,"VIEWER") as viewer, patch.object(app.plistlib,"loads",return_value={"CFBundleVersion":"11"}), \
                 patch("check_native_startup.startup_profile") as profile, \
+                patch("bluetooth_health.check",return_value=True) as health, \
                 patch("check_native_startup.startup",return_value=True) as audit, \
-                contextlib.redirect_stdout(io.StringIO()):
+                contextlib.redirect_stdout(io.StringIO()) as out:
             viewer.__truediv__.return_value.is_file.return_value=True
             profile.return_value=None
             self.assertEqual(app.main(["--check-startup"]),77)
@@ -246,8 +247,23 @@ class DiagnosticsTests(unittest.TestCase):
                 profile.return_value=label
                 self.assertEqual(app.main(["--check-startup"]),0)
                 audit.assert_called_with(normal=label=="normal")
+            self.assertIn("Boot profile: plain", out.getvalue())
+            self.assertIn("Boot profile: native.cfg", out.getvalue())
+            health.return_value=False
+            self.assertEqual(app.main(["--check-startup"]),77)
+            health.assert_called_with("current")
+            health.return_value=True
             audit.return_value=None
             self.assertEqual(app.main(["--check-startup"]),77)
+            data["fusion_trial"] = "auto"
+            with patch("check_defaults.check",return_value=0), patch("camera_runtime.registry"), \
+                    patch("check_airdrop.station_status",return_value=True), \
+                    patch("check_airdrop.powered_controller",return_value=10), \
+                    patch("typing_status.check",return_value=0), \
+                    patch.object(app,"color_release",return_value=True),patch.object(app,"describe"):
+                self.assertEqual(app.main(["--check-startup"]),0)
+                health.return_value=False
+                self.assertEqual(app.main(["--check-startup"]),77)
 
     def test_only_one_activated_build_counts(self):
         old=f"TEAM {app.IDENTIFIER} (0.1/1) Orchard Front Camera [terminated waiting to uninstall on reboot]"

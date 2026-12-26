@@ -29,11 +29,13 @@ def parse(text):
         return found[0] if found else ""
 
     state,runs,pid,code=map(field,("state","runs","pid","last exit code"))
+    terminated=field("last terminating signal")
     if (not state or not re.fullmatch(r"[0-9]{1,10}",runs) or
             (pid and not re.fullmatch(r"[1-9][0-9]{0,9}",pid)) or
             (state=="running" and (not pid or not int(runs)))):
         raise ValueError("Incomplete Bluetooth service counters")
-    return Service(int(runs),int(pid or 0),state=="running",bool(re.fullmatch(r"-?[1-9][0-9]*",code)))
+    failed = bool(re.fullmatch(r"-?[1-9][0-9]*",code) or re.search(r": [1-9][0-9]*$",terminated))
+    return Service(int(runs),int(pid or 0),state=="running",failed)
 
 
 @dataclass(frozen=True)
@@ -104,7 +106,7 @@ def observe(seconds):
         print("Boot or service changed. Cannot compare.")
         return 77
     launches=after.runs-service.runs
-    print("Additional launches:",launches,"last exit nonzero:",after.failed)
+    print("Additional launches:",launches,"prior nonzero exit or signal:",after.failed)
     if launches>=2:
         print("Repeated Bluetooth service launches observed. Cause and effect on lag are unconfirmed.")
         return 2

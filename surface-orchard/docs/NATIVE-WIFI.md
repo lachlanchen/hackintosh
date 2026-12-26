@@ -1980,6 +1980,65 @@ firmware defaults, Apple trust settings, the existing radio startup job or
 the original recovery entries. The GTX remains off as on normal boot;
 [GPU memory qualification](NVIDIA-RESEARCH.md) is separate.
 
+## Hotspot compatibility
+
+**December 26, 2026, plain 24G720.** CoreWLAN reported the Marvell
+radio powered and its service active. The port had no active link.
+Completed scan batches increased from 19 to 34, with the same one
+failure. Selections, submissions and completed associations remained
+at 2 each. Two one-minute watches saw no new selection. There is
+no identified phone advertisement, rejection code or password failure
+from these observations. Separately, [Bluetooth had crashed repeatedly](references/STALLS.md#bluetooth-system-file).
+Use the [manual hotspot comparison](DAILY-USE.md#iphone-hotspot) before
+assuming that the station received an Instant Hotspot request.
+
+The binding-12 advertisement parser expects exactly one RSN key
+management suite, PSK. A CCMP network advertising both PSK and SAE
+does not match that layout, even when macOS asks to use WPA2. This is
+a reproducible limitation, not a determination of the phone's mode.
+
+With the [pinned build inputs](#rebuild), run:
+
+```sh
+bash scripts/build_marvell.sh native-hotspot-test
+```
+
+This host-only [overlay](../trials/native-hotspot.patch) follows the
+recovery patches in a fresh source tree. It accepts the two advertised
+suite orders with CCMP, optional (not mandatory) management frame
+protection, no PMKID list and no companion WPA element. It preserves
+the full advertisement for Apple's extended BSS query. The distinct
+Apple request must already allow WPA2-PSK. No SAE request, mixed client
+override, WPA1-only selection, automatic retry or open fallback is added.
+The actual association command must still contain exactly one WPA2 IE.
+There is no change to the shipped driver, station revision or USB pins.
+
+The sanitizer run exercised all 16-bit authentication masks in both
+orders, truncated records and altered capabilities. The vendor MLAN
+fixture made 16 simulated links and rejected 32 changed confirmations
+on channels 6 and 36, including menu history after a partial scan.
+It stops before building a kext. This is not firmware interoperability,
+an iPhone connection, traffic, or WPA3 support. A future attended trial
+needs its own build identity and independent recovery verification.
+
+### Reference comparisons
+
+* [Pectin's join worker](https://github.com/Cosmo/pectin/blob/8faf196ddf4d60434f0ef2403995947db90f4729/drivers/wifi/wifi_native_join_worker.cpp)
+  keeps request authentication and the selected beacon distinct. Its
+  CYW43455 backend can request SAE. That is not a capability of this
+  Marvell path. Keep the client's strict override separate from the AP's
+  advertisement and recheck the selected row before releasing the port.
+* [OnePlus station](https://github.com/yzddmr6/onepluspad-2pro-macos/blob/99d7077fe9ae0889d7c428395dc91a27b5b6fb83/drivers/soc/wifi/Sm8750Wifi/Sm8750Wifi80211.h)
+  tracks the outcome of a join separately from submission. Orchard's
+  watch compares fresh selections, submissions, completions, active link
+  and IPv4. Do not add a blocking wait inside the Marvell work queue.
+* [OnePlus peer activation](https://github.com/yzddmr6/onepluspad-2pro-macos/blob/99d7077fe9ae0889d7c428395dc91a27b5b6fb83/drivers/soc/wifi/Sm8750AirLink/Sm8750AirLinkController.cpp)
+  schedules interface creation outside the control request. Its
+  [action and data queues](https://github.com/yzddmr6/onepluspad-2pro-macos/blob/99d7077fe9ae0889d7c428395dc91a27b5b6fb83/drivers/soc/wifi/Sm8750Wifi/WifiAwdlBridge.h)
+  are separate from service publication. Verify Relay binding and filter
+  cleanup independently of Finder visibility. Do not infer an AirDrop
+  transfer from either. These are design references, not imported drivers.
+
 ## Verify station traffic
 
 After joining an authorized network in Apple's menu:

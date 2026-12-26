@@ -7,6 +7,10 @@
 #define main baseline
 #include "native_host.cpp"
 #undef main
+#ifdef ORCHARD_HOTSPOT_TEST
+#include "native_hotspot.hpp"
+static bool hotspot;
+#endif
 #ifdef ORCHARD_RELEASE
 #undef mlan_ioctl
 #endif
@@ -163,8 +167,16 @@ static void reply(unsigned row,unsigned channel,bool secure,ScanWire::OrchardInf
 #endif
     if (secure) {
         body[10]|=0x10;
-        memcpy(body+n,rsn,sizeof(rsn));
-        n+=sizeof(rsn);
+#ifdef ORCHARD_HOTSPOT_TEST
+        if (hotspot) {
+            memcpy(body+n,dualPersonal,sizeof(dualPersonal));
+            n+=sizeof(dualPersonal);
+        } else
+#endif
+        {
+            memcpy(body+n,rsn,sizeof(rsn));
+            n+=sizeof(rsn);
+        }
     }
 #ifdef ORCHARD_PERSONAL
     const uint8_t rates[]={1,3,12,24,48};
@@ -454,6 +466,18 @@ int main() {
     }
     failure=nullptr;
     puts("Recovery: passive single-channel confirmations, 20 vendor association failures, no false link.");
+#ifdef ORCHARD_HOTSPOT_TEST
+    mixed=false;
+    hotspot=true;
+    for (unsigned mode=0;mode<16;++mode) {
+        partial=mode&1;
+        for (auto fault:changed) {
+            const auto ok=confirm(2,mode&2 ? 36 : 6,true,mode&4,mode&8,fault);
+            checkHost(ok==(fault==Change::none));
+        }
+    }
+    puts("Hotspot: 16 simulated WPA2 links on dual advertisements, 32 changed confirmations rejected.");
+#endif
 #endif
 #endif
 #endif

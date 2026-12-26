@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Drive the production gated station code, with no radio or kernel dependencies.
 #include "NativeScan.hpp"
+#ifdef ORCHARD_HOTSPOT_TEST
+#include "native_hotspot.hpp"
+#endif
 #include <cassert>
 #include <cstdio>
 #include <vector>
@@ -296,6 +299,13 @@ static void linkUpdates() {
     append(security,sizeof(security));
     b.meta.capability|=16;
     assert(!s.getWCL_EXTENDED_BSS_INFO(&out.value) && !memcmp(p+221,security,sizeof(security)));
+#ifdef ORCHARD_HOTSPOT_TEST
+    b.meta.ieLength-=sizeof(security);
+    append(dualPersonal,sizeof(dualPersonal));
+    assert(!s.getWCL_EXTENDED_BSS_INFO(&out.value) && !memcmp(p+221,dualPersonal,sizeof(dualPersonal)));
+    b.meta.ieLength-=sizeof(dualPersonal);
+    append(security,sizeof(security));
+#endif
     const unsigned size=b.meta.ieLength;
     for (unsigned i=1;i<=sizeof(security);++i) {
         b.meta.ieLength=size-i;

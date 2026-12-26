@@ -55,6 +55,8 @@ class BluetoothServiceTests(unittest.TestCase):
         raw=("system/com.apple.bluetoothd = {\n\tstate = running\n\truns = 12\n"
              "\tpid = 9123\n\tlast exit code = 1\n\tchild = {\n\t\truns = 58\n\t}\n}")
         self.assertEqual(bt.parse(raw),bt.Service(12,9123,True,True))
+        self.assertTrue(bt.parse(raw.replace("last exit code = 1","last terminating signal = Bus error: 10")).failed)
+        self.assertFalse(bt.parse(raw.replace("last exit code = 1","last exit code = 0")).failed)
         self.assertEqual(bt.parse(raw.replace("running","waiting").replace("\tpid = 9123\n","")),
                          bt.Service(12,0,False,True))
         for field,bad in (("bluetoothd","other"),("runs = 12","runs = -1"),("runs = 12","runs = 0"),

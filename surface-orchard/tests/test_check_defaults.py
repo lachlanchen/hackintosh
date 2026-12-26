@@ -269,7 +269,8 @@ class DefaultTests(unittest.TestCase):
             stack.enter_context(patch.object(defaults.os.path, "lexists", return_value=False))
             stack.enter_context(patch.object(defaults, "startup_profile", return_value="normal"))
             stack.enter_context(patch.object(defaults, "report",
-                                             return_value={"macos_build": "24G720", "ac_power": True}))
+                                             return_value={"macos_build": "24G720", "ac_power": True, "boot_session":"current"}))
+            health = stack.enter_context(patch.object(defaults.bluetooth_health, "check", return_value=True))
             route = stack.enter_context(patch.object(check_restart, "route_present", return_value=True))
             regular = stack.enter_context(patch.object(defaults, "check_usb"))
             preflight = stack.enter_context(patch.object(defaults, "run_inputs"))
@@ -295,6 +296,13 @@ class DefaultTests(unittest.TestCase):
                     self.assertEqual(orchard_setup.main(cli + ["--relay"]), 0 if ok else 77)
                     preflight.assert_called_with(usb, "relay.cfg")
                     self.assertEqual("configfile /relay.cfg" in out.getvalue(), ok)
+            route.return_value = True
+            preflight.side_effect = None
+            health.return_value = False
+            with redirect_stdout(StringIO()) as out:
+                self.assertEqual(orchard_setup.main(cli + ["--relay"]), 77)
+                self.assertNotIn("configfile /relay.cfg", out.getvalue())
+                health.assert_called_with("current")
             regular.assert_called_once_with(usb)
 
     def test_visit_requires_matching_menu_and_preflight(self):

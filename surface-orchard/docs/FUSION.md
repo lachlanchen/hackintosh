@@ -2,6 +2,15 @@
 
 ## Relay
 
+**Paused December 26.** A Relay boot and blackout were reported. The
+subsequent live desktop was plain macOS. All 391 Relay files on the
+Kingston still matched, including 389 shared with Steady. The internal
+Ubuntu volume was writable, so the recovery pair was not requalified.
+No volumes were remounted or edited. Resolve the
+[system integrity failure](references/STALLS.md#bluetooth-system-file)
+before using the historical instructions below. Relay preflight and
+attended peer, infrared and GPU checks now require a clean result.
+
 **December 22, 2026. Original Surface Book 2, macOS 24G720.** This
 optional trial changes only the Marvell and GTX executables in the
 previous 391-file profile. On AC, Wi-Fi startup and Bluetooth firmware

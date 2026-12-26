@@ -229,7 +229,7 @@ class AirDropTests(unittest.TestCase):
             self.assertIsNone(inspect(*bad))
 
     @patch("check_airdrop.registry")
-    @patch("check_airdrop.subprocess.check_output")
+    @patch("check_airdrop.system_profile")
     def test_bluetooth_needs_connected_and_powered(self, profile, registry):
         hci = {"BluetoothTransportConnected": True, "Built-In": True, "IORegistryEntryID":31}
         for controllers in ([], [hci, hci], [hci | {"Built-In": 1}],

@@ -10,6 +10,7 @@ import re
 import subprocess
 from uuid import UUID
 
+import bluetooth_health
 import check_airdrop as peer
 import check_bluetooth as bt
 from apple_preference import boolean
@@ -379,12 +380,21 @@ def observe(*, events=False, handoff_only=False):
         nodes = peer.registry("-c", "MarvellW8897Controller", 6)
         link, pair = peer.linked_port(nodes), peer.peer_identity(nodes)
         claim = peer.claimed_history(nodes[0]) if link and pair and pair[1] == "OrchardPeerPort" else None
-        return link, pair, claim
+        # Apple can claim a published name before the BSD port finishes binding.
+        # A Handoff-only check does not need or establish peer transport.
+        if handoff_only or claim is None:
+            return link, pair, None, None
+        data = peer.report()
+        owner = peer.peer_boot(data, nodes)
+        if not owner or owner[0] != boot or not peer.binding_complete(data, nodes[0]):
+            return link, pair, None, None
+        return link, pair, (claim, owner, data.get("auto_late") is True), nodes[0]
 
     def usb():
         return selection(peer.registry("-c", "AppleUSBHostPort", 2))
 
     boot, _, visible, service = bt.sample()
+    healthy = bool(boot) and bluetooth_health.check(boot)
     original = station()
     port = usb()
     powered = peer.powered_controller() if visible and port in ("original", "selected") else None
@@ -410,13 +420,16 @@ def observe(*, events=False, handoff_only=False):
                   "; ".join(f"{key}: {history[key]}" for key in TOKENS))
         else:
             print("No matching events confirmed. Silence is not failure.")
-    link, paired, claim = original
-    last_link, last_pair, last_claim = station()
+    link, paired, claim, node = original
+    last_link, last_pair, last_claim, current_node = station()
     same = bool(boot and boot == later and link and link == last_link)
     if events and not handoff_only:
         print("Peer Wi-Fi, first boot minute:", early if same and early else "Unavailable. Decision unknown.")
-    awdl = bool(same and paired and paired == last_pair and claim is not None and claim == last_claim)
-    print("Marvell link present:", same, "paired AWDL interface and Apple claim recorded:", awdl)
+    awdl = bool(same and paired and paired == last_pair and claim is not None and claim == last_claim
+                and peer.discovery_closed(node, current_node, required=claim[2]))
+    print("Marvell link present:", same)
+    if not handoff_only:
+        print("Stable AWDL pair, Apple claim and binding confirmed:", awdl)
     print("No clipboard access or transfer. Test Universal Clipboard separately on both devices.")
     relevant = slice(None,-1) if handoff_only else slice(None)
     if settings[relevant] != preferences()[relevant]:
@@ -437,7 +450,7 @@ def observe(*, events=False, handoff_only=False):
                   "(not copies or receipt; missing records are inconclusive)")
         print("Local AirDrop service listener:", airdrop, "(not transport)")
         print("Local prerequisites only. Apple Account, peer reception and paste not checked.")
-        return 0 if all((stable, same, all(processes), enabled, advertising, scanning, activity)) else 77
+        return 0 if all((healthy, stable, same, all(processes), enabled, advertising, scanning, activity)) else 77
     if not awdl:
         print("AirDrop transport not confirmed. Finder discovery alone is insufficient.")
-    return 0 if stable and awdl and all(processes) and enabled else 77
+    return 0 if healthy and stable and awdl and all(processes) and enabled else 77

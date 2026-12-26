@@ -6,6 +6,7 @@ import plistlib
 import subprocess
 
 from apple_preference import boolean
+import bluetooth_health
 from camera_runtime import PASSIVE_RELEASES, verify_stream_release
 from check_native_startup import startup_profile
 from check_restart import BOOT_FILES
@@ -272,6 +273,9 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         "Matching camera viewer and active extension": lambda: bool(verify_stream_release(PASSIVE_RELEASES)),
         "Surface touch agent": touch,
     }
+    if relay:
+        checks["System Bluetooth file and current boot read errors"] = (
+            lambda: bool(data.get("boot_session")) and bluetooth_health.check(data["boot_session"]))
     if esp is not None:
         checks["Internal EFI, five-second picker, native station, Bluetooth support and dual video"] = (
             lambda: verify_efi(esp))

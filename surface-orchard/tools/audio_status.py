@@ -1,6 +1,6 @@
 """Observe the AirPods link and Core Audio separately without printing peer identifiers."""
 import json
-import subprocess
+from bluetooth_health import system_profile
 
 
 def report(data):
@@ -20,8 +20,7 @@ def report(data):
 
 
 def observe():
-    data = subprocess.check_output(["/usr/sbin/system_profiler", "-json", "SPBluetoothDataType",
-                                    "SPAudioDataType"], timeout=25)
+    data = system_profile("SPBluetoothDataType", "SPAudioDataType", timeout=25)
     print(json.dumps(report(json.loads(data)), indent=2))
 
 

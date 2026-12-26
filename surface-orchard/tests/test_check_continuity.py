@@ -243,6 +243,9 @@ class Continuity(unittest.TestCase):
             return p.start()
         sample = ("boot", None, True, c.bt.Service(1, 23, True, False))
         svc = mock(c.bt, "sample", return_value=sample)
+        health = mock(c.bluetooth_health, "check", return_value=True)
+        report = mock(c.peer, "report", return_value={})
+        owner = mock(c.peer, "peer_boot", return_value=("boot", 1))
         mock(c.os, "getuid", return_value=501)
         mock(c, "selection", return_value="original")
         mock(c, "single_instance", return_value="single requested")
@@ -262,6 +265,10 @@ class Continuity(unittest.TestCase):
             self.assertEqual(c.observe(), 77)
             listeners.assert_not_called()
             self.assertEqual(c.observe(handoff_only=True), 0)
+            health.return_value = False
+            self.assertEqual(c.observe(handoff_only=True), 77)
+            health.return_value = True
+            report.assert_not_called()
             startup.assert_not_called()
             self.assertIn("paste not checked",output.getvalue())
             on = ("enabled",)*5
@@ -296,6 +303,22 @@ class Continuity(unittest.TestCase):
                 self.assertEqual(c.observe(), 77)
             registry.return_value = [dict(OrchardPeerCreateHistory=259)]
             self.assertEqual(c.observe(), 0)
+            health.return_value = False
+            self.assertEqual(c.observe(), 77)
+            health.return_value = True
+            owner.side_effect = [("boot", 1), ("boot", 2)]
+            self.assertEqual(c.observe(), 77)
+            owner.side_effect = None
+            report.return_value = dict(fusion_trial="auto", **{"auto_"+name: True for name in
+                ("late","peer","ready","share","wireless","home36","map","policy","passive","relay")})
+            registry.return_value = [dict(OrchardPeerCreateHistory=259, OrchardPeerStartHistory=11)]
+            with patch.object(c.peer, "discovery_closed", return_value=True):
+                self.assertEqual(c.observe(), 77)
+                registry.return_value[0]["OrchardPeerBindHistory"] = 3
+                self.assertEqual(c.observe(), 0)
+            self.assertEqual(c.observe(), 77)  # Relay needs a discovery filter release.
+            report.return_value = {}
+            registry.return_value = [dict(OrchardPeerCreateHistory=259)]
             with patch.object(c.peer, "claimed_history", side_effect=[259, 263]):
                 self.assertEqual(c.observe(), 77)
             with patch.object(c, "preferences", return_value=on[:4]+("disabled",)):

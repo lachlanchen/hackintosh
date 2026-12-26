@@ -140,13 +140,16 @@ def main(argv=None):
     mode=bt.add_mutually_exclusive_group()
     mode.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")
     mode.add_argument("--controller",action="store_true",help="check the internal USB match and Bluetooth power")
+    mode.add_argument("--health", action="store_true", help="verify Apple's Bluetooth service and inspect current boot crash counts")
     display = commands.add_parser("panel", allow_abbrev=False, help="check internal panel recovery modes")
     display.add_argument("--restore", action="store_true", help="briefly refresh a black panel once after wake")
     wifi = commands.add_parser("wifi", help="check native Marvell registration and Apple Wi-Fi without scanning or joining")
     wifi.add_argument("--review-service", action="store_true",
                       help="compare saved fields with Apple's unsaved Wi-Fi service defaults")
     link = commands.add_parser("wifi-link", help="check an existing native Wi-Fi connection without joining")
-    link.add_argument("--https", action="store_true", help="also test Apple HTTPS through the connected Marvell port")
+    link_mode = link.add_mutually_exclusive_group()
+    link_mode.add_argument("--https", action="store_true", help="also test Apple HTTPS through the connected Marvell port")
+    link_mode.add_argument("--watch", action="store_true", help="watch one Apple menu selection for 60 seconds without sending traffic")
     link.add_argument("--sustain", action="store_true",
                       help="with --https, sample the same station join six times over two minutes")
     scan = commands.add_parser("wifi-scan", allow_abbrev=False,
@@ -398,7 +401,9 @@ def main(argv=None):
         from check_airdrop import observe
         return observe(station_only=True, review_service=args.review_service)
     if args.action == "wifi-link":
-        from check_station import connection
+        from check_station import connection, watch_join
+        if args.watch and not args.sustain:
+            return watch_join()
         return connection(https=args.https, sustain=args.sustain)
     if args.action == "wifi-scan":
         from check_airdrop import corewlan_scan
@@ -418,6 +423,10 @@ def main(argv=None):
         from share_test import run
         return run(args.method, paired=args.round_trip, return_word=args.return_word)
     if args.action == "bluetooth":
+        if args.health:
+            from bluetooth_health import check
+            boot = subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], text=True, timeout=5)
+            return 0 if check(boot.strip()) else 77
         from check_bluetooth import controller, observe
         return controller() if args.controller else observe(args.seconds)
     if args.action == "panel":

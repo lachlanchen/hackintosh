@@ -1,0 +1,29 @@
+--- a/orchard/StationPolicy.inc
++++ b/orchard/StationPolicy.inc
+@@ -22,4 +22,5 @@
++#include "StationHotspot.inc"
+ inline Security advertised(const BeaconMetadata &meta,const uint8_t (&ies)[MaxIE]) {
+     if (meta.ieLength>sizeof(ies)) return Security::unknown;
+-    bool legacy=false,rsn=false;
++    bool legacy=false,rsn=false,transition=false;
+     for (size_t i=0;i<meta.ieLength;) {
+@@ -30,3 +31,4 @@
+         if (type==48) {
+-            if (rsn || !ccmpPersonal(ies+i,n)) return Security::unknown;
++            transition=transitionPersonal(ies+i,n);
++            if (rsn || (!transition && !ccmpPersonal(ies+i,n))) return Security::unknown;
+             rsn=true;
+@@ -39,3 +41,4 @@
+     if (!(meta.capability&0x10)) return !legacy && !rsn ? Security::open : Security::unknown;
++    if (legacy && transition) return Security::unknown;
+     return rsn ? Security::wpa2 : Security::unknown;
+ }
+--- a/orchard/StationBss.inc
++++ b/orchard/StationBss.inc
+@@ -53,3 +53,5 @@
+         case 48:
+-            if (rsn || !orchard::wifi::ccmpPersonal(data,n)) return false;
++            if (rsn || (!orchard::wifi::ccmpPersonal(data,n) &&
++                        !orchard::wifi::transitionPersonal(data,n))) return false;
++            // Preserve the full AP advertisement for macOS.
+             memcpy(bytes+221,data-2,n+2);

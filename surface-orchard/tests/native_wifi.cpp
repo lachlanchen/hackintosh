@@ -330,10 +330,65 @@ static void testPeerWindow() {
 #include "native_personal.inc"
 #endif
 
+#ifdef ORCHARD_HOTSPOT_TEST
+#include "native_hotspot.hpp"
+static void testHotspot() {
+    uint8_t frame[80]{};
+    memcpy(frame,body,21);
+    frame[10]=0x11;
+    auto ie=frame+21;
+    memcpy(ie,dualPersonal,sizeof(dualPersonal));
+    AirportWCL::JoinRequest j{};
+    j.lowerAuth=1; j.upperAuth=8; j.keyLength=32; j.keyCipher=6;
+    j.ssidLength=sizeof(name);
+    memcpy(j.ssid,name,sizeof(name));
+    memcpy(j.bssid,addr,sizeof(addr));
+    Beacon b{};
+    auto accepted=[&]() {
+        return parse(b,addr,name,sizeof(name),36,-47,frame,23+ie[1]) && b.selected(j);
+    };
+    for (unsigned order=0;order<2;++order) {
+        ie[19]=order ? 8 : 2;
+        ie[23]=order ? 2 : 8;
+        for (unsigned n=0;n<=30;++n) {
+            ie[1]=n;
+            assert(accepted()==(n==24 || n==26 || n==30));
+        }
+        for (unsigned i=2;i<sizeof(dualPersonal);++i) {
+            if (i==25) continue;
+            const uint8_t change=i==24 ? 0x40 : 1;
+            ie[i]^=change;
+            assert(!accepted());
+            ie[i]^=change;
+        }
+        assert(accepted());
+        for (unsigned auth=0;auth<=0xffff;++auth) {
+            j.upperAuth=auth;
+            assert(b.selected(j)==(auth==8 || auth==10));
+        }
+        j.upperAuth=8;
+        memcpy(j.rsn,dualPersonal,sizeof(dualPersonal));
+        j.rsnLength=sizeof(dualPersonal);
+        assert(!b.selected(j));  // A dual advertisement is NOT a client override.
+        memcpy(j.rsn,body+21,22);
+        j.rsnLength=22;
+        assert(b.selected(j));
+        j.rsnLength=0;
+    }
+    memcpy(ie,body+21,22);
+    ie[19]=8; ie[20]=0x80;
+    assert(!accepted()); // SAE only
+    puts("Hotspot: both advertised suite orders; WPA2 requests only, no SAE or mixed client override.");
+}
+#endif
+
 int main() {
     testBeacons();
 #ifdef ORCHARD_PERSONAL
     testPersonal();
+#endif
+#ifdef ORCHARD_HOTSPOT_TEST
+    testHotspot();
 #endif
     testChannels();
     testSeries();

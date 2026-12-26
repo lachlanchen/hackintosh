@@ -283,6 +283,7 @@ def main(argv=None):
         return check_cameras(data, version, active)
     describe(data,version,"awdl0" in links,active)
     if args.check_startup:
+        import bluetooth_health
         if "fusion_trial" in data:
             if data["fusion_trial"] == "auto":
                 from check_defaults import check
@@ -290,12 +291,13 @@ def main(argv=None):
                 from camera_runtime import registry as query
                 from typing_status import check as typing
                 inputs = check() == 0
+                healthy = bool(data.get("boot_session")) and bluetooth_health.check(data["boot_session"])
                 station = station_status(data, query("-c", "MarvellW8897Controller", 6))
                 bt = bool(powered_controller())
                 video = bool(color_release(data) and version == active and version in PASSIVE_RELEASES)
                 print("Bluetooth powered:", bt, "Color driver and extension present:", video)
                 guard = typing() == 0
-                return 0 if inputs and station and bt and video and guard else 77
+                return 0 if healthy and inputs and station and bt and video and guard else 77
             if data["fusion_trial"]=="stopped":
                 from check_gpu import stopped_board
                 detail=stopped_board(data)
@@ -312,11 +314,14 @@ def main(argv=None):
         if data.get("marvell_build") == "native-binding-trial":
             from check_native_startup import startup, startup_profile
             profile = startup_profile(data)
+            if profile:
+                print("Boot profile:", "plain (normal station)" if profile == "normal" else "native.cfg")
+            healthy = bool(data.get("boot_session")) and bluetooth_health.check(data["boot_session"])
             if not profile or version not in PASSIVE_RELEASES or active != version or not startup(normal=profile=="normal"):
-                print("Automatic station and camera startup not confirmed. Check the boot profile.")
+                print("One or more startup checks failed. See individual results above.")
                 return 77
             print(f"{profile.capitalize()} station and camera jobs verified. Use check-{profile}-boot for the link.")
-            return 0
+            return 0 if healthy else 77
         from check_startup import audit
         return audit(data, version, active, dual=data["front_camera_trial"].get("scene_build")==DUAL_VIDEO)
     if args.check_video_boot:

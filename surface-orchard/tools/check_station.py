@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import time
 
-from check_airdrop import join_totals, linked_port, observe, port_identity
+from check_airdrop import join_hint, join_totals, linked_port, observe, port_identity, scan_interval
 from orchard_postboot import gate_state, registry, report
 from fusion_state import station_matches, RELEASED, WIFI
 
@@ -40,8 +40,8 @@ def ipv4(name):
     return addr
 
 
-def join_generation(expected):
-    """Registry IDs alone survive a disconnect and reconnect to the same AP."""
+def station_sample():
+    """Keep the gate, controller, port and counts together, including while disconnected."""
     gates = registry("-c", "OrchardNativeGate", 1)
     if len(gates)!=1 or not isinstance(gates[0],dict):
         return None
@@ -58,12 +58,67 @@ def join_generation(expected):
     elif gate_state(gates,revision)!="matching":
         return None
     nodes = registry("-c","MarvellW8897Controller",2)
-    if not expected or linked_port(nodes)!=expected or (revision=="binding-18" and not station_matches(report(),nodes)):
+    port = port_identity(nodes)
+    if not port or port[2] != "OrchardPort" or (revision=="binding-18" and not station_matches(report(),nodes)):
         return None
     counts = join_totals(nodes[0],revision=revision)
-    if not counts or counts[4] or not counts[7] or counts[2]!=counts[3]:
+    if not counts or counts[4] or counts[2]!=counts[3]:
         return None
+    return (identity, revision, port), counts, linked_port(nodes), nodes[0]
+
+
+def join_generation(expected):
+    """Registry IDs alone survive a disconnect and reconnect to the same AP."""
+    sample = station_sample()
+    if not expected or not sample or sample[2] != expected or not sample[1][7]:
+        return None
+    (identity, revision, _), counts, _, _ = sample
     return identity, revision, counts[2], counts[6], counts[7]
+
+
+def watch_join():
+    """Watch one Apple menu selection. Never scan, join, read credentials or name networks."""
+    first = station_sample()
+    if not first or first[1][8] == "pending":
+        print("Need a stable native station with join counters and no pending request.")
+        return 77
+    print("Select the hotspot once in Apple's Wi-Fi menu now. Watching for 60 seconds.", flush=True)
+    time.sleep(60)
+    last = station_sample()
+    if not last or first[0] != last[0] or any(a > b for a, b in zip(first[1][:8], last[1][:8])):
+        print("Station changed or counters reset. No join result.")
+        return 77
+    scans = scan_interval(first[3], last[3])
+    if scans is not None:
+        print("New scan batches:", scans[0], "failed:", scans[1], "result posts:", scans[6])
+    else:
+        print("Scan interval unavailable.")
+    counts = last[1]
+    selected, submitted, connected = (b-a for a,b in zip(first[1][5:8], counts[5:8]))
+    print("New selections:", selected, "submitted:", submitted, "driver connections:", connected)
+    if not connected <= submitted <= selected or selected > 1:
+        print("Overlapping requests or multiple selections. Cannot isolate one attempt.")
+    elif not selected:
+        print("No new selection reached the station. Scan results alone do not start a join.")
+    elif not connected:
+        detail = join_hint(counts)
+        if detail and ((counts[8] in ("pending", "rejected")) == bool(submitted)):
+            print(detail)
+        else:
+            print("No completed join recorded." if submitted else "Not submitted to firmware.")
+    elif not last[2]:
+        print("A new association completed but the link is no longer active.")
+    else:
+        address = ipv4(last[2][0])
+        end = station_sample()
+        if not end or end[0] != last[0] or end[2] != last[2] or end[1][1:8] != counts[1:8]:
+            print("Link or request changed during the IPv4 check.")
+        elif not address:
+            print("New active Wi-Fi link, no usable IPv4 address yet.")
+        else:
+            print("New active Wi-Fi link with usable IPv4. Network identity and internet access not checked.")
+            return 0
+    return 77
 
 
 def connection(*, https=False, sustain=False, expected=None, direct=False):

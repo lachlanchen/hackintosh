@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 
+from bluetooth_health import system_profile
 from orchard_postboot import COMPUTE_REVISIONS, STATION_REVISIONS, marvell_interface, registry, report
 from fusion_state import ROLE_RESULT, automatic_profile, profile_name, role_note, station_matches, wifi_status
 
@@ -207,8 +208,7 @@ def powered_controller():
         return None
     # Never echo the profiler response: it may also contain paired device names.
     try:
-        raw = subprocess.check_output(["/usr/sbin/system_profiler", "SPBluetoothDataType", "-json"],
-                                      timeout=15, stderr=subprocess.DEVNULL)
+        raw = system_profile("SPBluetoothDataType", timeout=15)
         entries = json.loads(raw)["SPBluetoothDataType"]
         if not isinstance(entries, list) or len(entries) != 1:
             return None
