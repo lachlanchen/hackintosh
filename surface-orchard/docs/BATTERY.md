@@ -14,7 +14,7 @@ checkable readings; do not publish an estimate as a system battery.
 Reads three IORegistry classes. It does not send a controller request,
 poll in the background or change how either pack charges. Apple service
 numbers are not physical slot identifiers. On this Surface the current
-service reports one fully charged pack, not a combined measurement.
+service exposes one pack, not a combined measurement.
 
 - **Charge** is remaining capacity divided by last full capacity.
 - **Full/design** compares last full capacity with nominal capacity. It
@@ -29,6 +29,16 @@ can substitute a fixed SP7 sample after a failed battery query. After
 this matches 5,706 mAh for remaining, full and design, 7,570 mV and one
 cycle. Under BigSurface the reader withholds this exact combination as
 ambiguous. This is a heuristic, not proof a specific EC request failed.
+
+**December 26, plain boot.** The published remaining and full fields
+both matched 5,706 mAh, with 7,570 mV, one cycle, external power,
+charging and zero current. Design capacity still read 3,064 mAh. The
+old reader printed 100% charge and a 186.2% full/design ratio. For
+one BigSurface battery the reader now also recognizes the combination
+of the fallback capacity, voltage and cycle fields with its zero-rate
+AC charging state, independently of design capacity. It withholds the
+ambiguous pack values. It does not change the macOS gauge, infer the
+base charge or substitute old Windows readings.
 
 The [BigSurface adapter key](https://github.com/Xiashangning/BigSurface/blob/a7f87e343e431304b741c096e677bc72aabd2bc7/BigSurface/BigSurface/SurfaceBattery/KeyImplementations.cpp#L11-L29)
 also has a fixed external-power record. On the 2026-12-15 compute boot,

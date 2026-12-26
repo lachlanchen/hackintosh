@@ -85,6 +85,31 @@ class BatteryTests(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "registry data"):
                 battery_status.read_mac()
 
+    def test_bigsurface_fallback_with_retained_design_capacity(self):
+        driver = dict(CFBundleIdentifier="com.xavier.BigSurface", BatteryCount=1)
+        raw = dict(AppleRawCurrentCapacity=5706, AppleRawMaxCapacity=5706, DesignCapacity=3064,
+                   CycleCount=1, Voltage=7570, Amperage=0, BatteryInstalled=True,
+                   ExternalConnected=True, IsCharging=True, FullyCharged=False)
+        report = mac_report([raw], [driver])
+        pack, = report["visible_packs"]
+        self.assertTrue(pack.get("possible_placeholder"))
+        self.assertIsNone(pack["reported_charge_pct"])
+        self.assertIsNone(pack["reported_full_to_design_pct"])
+        self.assertIsNone(pack["cycle_count"])
+        self.assertIsNone(pack["IsCharging"])
+        with patch.object(battery_status, "read_mac", return_value=report), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(battery_status.check(), 77)
+        self.assertIn("fallback", output.getvalue())
+        self.assertNotIn("%", output.getvalue())
+        for changed in (dict(Voltage=7571), dict(CycleCount=2), dict(Amperage=1),
+                        dict(Amperage=False), dict(IsCharging=1), dict(ExternalConnected=False),
+                        dict(AppleRawMaxCapacity=5707), dict(AppleRawCurrentCapacity=5705)):
+            result = mac_report([raw | changed], [driver])
+            self.assertNotIn("possible_placeholder", result["visible_packs"][0])
+        for drivers in ([], [{}], [driver, driver], [driver | {"BatteryCount": 2}]):
+            self.assertNotIn("possible_placeholder", mac_report([raw], drivers)["visible_packs"][0])
+
     def test_separate_historical_energy_only(self):
         now = datetime(2025, 1, 4, tzinfo=timezone.utc)
         def record(day, full):

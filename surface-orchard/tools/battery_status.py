@@ -132,10 +132,15 @@ def mac_report(rows, drivers, hubs=(), uptime_ns=None):
         now, full, design, cycles = (number(node.get(k), smbus=True) for k in (
             "AppleRawCurrentCapacity", "AppleRawMaxCapacity", "DesignCapacity", "CycleCount"))
         # BigSurface's missing-battery path supplies a fixed SP7 sample.
-        # Matching numbers are ambiguous. Don't present them as measured.
+        # AppleSmartBattery can still show the earlier design capacity.
+        # In that case require the fallback's zero-rate AC charging state too.
         dummy = 43200 * 1000 // 7570
+        fallback_state = (number(driver.get("BatteryCount")) == 1 and
+                          node.get("ExternalConnected") is True and node.get("IsCharging") is True and
+                          number(node.get("Amperage")) == 0)
         if (driver.get("CFBundleIdentifier") == "com.xavier.BigSurface" and
-                (now, full, design, cycles, number(node.get("Voltage"))) == (dummy, dummy, dummy, 1, 7570)):
+                (now, full, cycles, number(node.get("Voltage"))) == (dummy, dummy, 1, 7570) and
+                (design == dummy or fallback_state)):
             packs.append({"possible_placeholder": True, "reported_charge_pct": None,
                           "reported_full_to_design_pct": None, "cycle_count": None,
                           "ExternalConnected": None, "IsCharging": None, "FullyCharged": None})
