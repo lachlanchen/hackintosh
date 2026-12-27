@@ -55,9 +55,13 @@ before mapping. Neither the Wi-Fi port nor the Bluetooth USB device
 appeared, so this boot could not test the new controller match.
 Bluetooth on this machine depends on the combo card's firmware.
 The color camera service, touchscreen client and typing guard remained
-available. The [Start trial](docs/FUSION.md#start) adds a bounded
-wait for stable AC before the first claim and checks that the original
-peer interface survives the bind. It is not a verified connection fix.
+available. On [Start](docs/FUSION.md#start), native Wi-Fi joined
+automatically and passed Marvell-bound HTTPS, but Bluetooth stayed off.
+The Surface stalled during preflight. After the plain restart the card
+stopped before firmware and the Kingston failed its filesystem check.
+**Do not boot this stick or retry the radio.** See the [recovery
+findings](docs/references/STALLS.md#start-and-plain-restart) and the
+[uninstalled startup fix](docs/NATIVE-WIFI.md#station-readiness).
 
 On the [Work boot](docs/NATIVE-WIFI.md#early-usb-startup), Wi-Fi
 published at 103 seconds and passed a bound HTTPS request. The owner

@@ -1,13 +1,17 @@
 from contextlib import redirect_stdout
 from io import StringIO
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import stage_daily as daily
+import stage_front_id as profiles
 import stage_station as station
 
 
@@ -43,6 +47,72 @@ class DailyTests(unittest.TestCase):
         (self.video/"config.plist").write_bytes(b"same configuration")
         (self.kit/"recovery").write_bytes(b"rescue")
         self.files = daily.inventory(self.video) | daily.inventory(self.names)
+
+    def publish_fixture(self, mode):
+        trial = SimpleNamespace(profile=self.video, slug="fixture", shortcut=b"boot")
+        part = {"DeviceNode": str(self.root/"fake-node")}
+        device = SimpleNamespace(st_rdev=self.usb.stat().st_dev)
+        real_stat = os.stat
+        expected = daily.inventory(self.video)
+
+        def stat(path, *args, **kwargs):
+            return device if path == part["DeviceNode"] else real_stat(path, *args, **kwargs)
+
+        def publish(source, target, *, exclusive):
+            self.assertTrue(exclusive)
+            self.assertEqual(source.parent, self.kit)
+            self.assertEqual(target, self.kit/"fixture")
+            self.assertFalse((self.usb/"fixture.cfg").exists())
+            if mode == "race":
+                target.mkdir()
+                raise FileExistsError
+            source.rename(target)
+            if mode == "corrupt":
+                (target/"config.plist").write_bytes(b"changed")
+
+        with patch.object(profiles, "disk", return_value=part), patch.object(os, "stat", stat), \
+             patch.object(profiles.subprocess, "run"), patch.object(profiles, "exchange", publish):
+            profiles.publish_verified(self.usb, part, {}, trial, expected)
+
+    def test_publish_keeps_fat_parent_and_verifies_before_shortcut(self):
+        self.publish_fixture("ok")
+        self.assertEqual(daily.inventory(self.kit/"fixture"), daily.inventory(self.video))
+        self.assertEqual((self.usb/"fixture.cfg").read_bytes(), b"boot")
+
+    def test_publish_keeps_competing_folder_and_cleans_only_its_staging_tree(self):
+        with self.assertRaises(FileExistsError):
+            self.publish_fixture("race")
+        self.assertEqual(set(self.kit.iterdir()), {self.kit/"recovery", self.kit/"fixture"})
+        self.assertEqual(list((self.kit/"fixture").iterdir()), [])
+        self.assertFalse((self.usb/"fixture.cfg").exists())
+
+    def test_changed_tree_has_no_boot_shortcut(self):
+        with self.assertRaisesRegex(ValueError, "Published directory changed"):
+            self.publish_fixture("corrupt")
+        self.assertFalse((self.usb/"fixture.cfg").exists())
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("ORCHARD_FAT_FIXTURE") == "1",
+                         "opt-in disposable macOS FAT32 image")
+    def test_fat32_parent_on_disk(self):
+        image = self.root/"fixture.dmg"
+        mount = self.root/"scratch"
+        mount.mkdir()
+        subprocess.run(["/usr/bin/hdiutil", "create", "-size", "128m", "-layout", "NONE",
+                        "-fs", "MS-DOS FAT32", "-volname", "ORCHARDTEST", image], check=True)
+        subprocess.run(["/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", mount, image],
+                       check=True)
+        try:
+            part = profiles.disk(mount)
+            self.assertEqual(part["MountPoint"], str(mount))
+            self.assertEqual(part["FilesystemType"], "msdos")
+            self.assertEqual(part["VolumeName"], "ORCHARDTEST")
+            (mount/"SB2").mkdir()
+            trial = SimpleNamespace(profile=self.video, slug="fixture", shortcut=b"boot")
+            profiles.publish_verified(mount, part, {}, trial, daily.inventory(self.video))
+            self.assertEqual((mount/"fixture.cfg").read_bytes(), b"boot")
+        finally:
+            subprocess.run(["/usr/bin/hdiutil", "detach", "-quiet", mount], check=True)
+        subprocess.run(["/sbin/fsck_msdos", "-n", image], check=True)
 
     def test_prepare_never_overwrites_or_repairs_unknown_target(self):
         dest = self.root/"daily"

@@ -13,6 +13,43 @@ import station_update as update
 
 
 class RefusalTests(unittest.TestCase):
+    def test_resampling_requires_terminal_prelogin_configuration_stop(self):
+        claim = b"Orchard normal: claim, console=system, uptime=27s\n"
+        end = b"Orchard normal: stopped: configuration. No retry., console=system, uptime=29s\n"
+        self.assertTrue(update.configuration_stop(claim+end))
+        for bad in (claim, end, claim+end[:-1], claim+end+b"extra\n",
+                    claim.replace(b"system", b"user")+end, claim+end.replace(b"system", b"user"),
+                    claim+end.replace(b"29s", b"26s"), claim+end.replace(b"29s", b"208s"),
+                    claim+end.replace(b"configuration", b"route"),
+                    claim+b"Orchard normal: firmware request, console=system, uptime=28s\n"+end):
+            self.assertFalse(update.configuration_stop(bad))
+
+    def test_resampling_refuses_unverified_service_before_accessing_media(self):
+        data = dict(ac_power=True, marvell_controller_attached=True, marvell_interface_published=False,
+                    marvell_bluetooth_usb=False)
+        with patch.object(update, "report", return_value=data), \
+             patch.object(update, "startup_profile", return_value="normal"), \
+             patch("bluetooth_health.profiler_ready", return_value=False), \
+             patch.object(update, "claim_tail") as log:
+            self.assertRaisesRegex(ValueError, "healthy plain boot", update.configuration_guard)
+            log.assert_not_called()
+
+    def test_configuration_gap_needs_stable_sample_and_publication(self):
+        claim = b"Orchard normal: claim, console=system, uptime=27s\n"
+        wait = b"Orchard normal: waiting before firmware: configuration, console=system, uptime=29s\n"
+        stop = b"Orchard normal: stopped: configuration. No retry., console=system, uptime=29s\n"
+        stable = b"Orchard normal: stable before firmware, console=system, uptime=31s\n"
+        done = (b"Orchard normal: firmware request, console=system, uptime=32s\n"
+                b"Orchard normal: native port published, console=system, uptime=35s\n")
+        for cause in (b"configuration", b"registryChanged"):
+            start = claim + wait.replace(b"configuration", cause)
+            self.assertEqual(update.startup_reason(start + stop.replace(b"configuration", cause)), cause.decode())
+            self.assertIsNone(update.publication_timing(start + done))
+            for usb, label in ((False, b"normal"), (True, b"USB")):
+                log = (start + stable + done).replace(b"normal", label)
+                self.assertEqual(update.publication_timing(log, usb=usb), (27, 32, 35))
+                self.assertIsNone(update.publication_timing(log.replace(cause, b"route"), usb=usb))
+
     def test_system_to_user_usb_deadline_only(self):
         claim = b"Orchard USB: claim, console=system, uptime=47s\n"
         stop = b"Orchard USB: stopped: deadline. No retry., console=user, uptime=94s\n"
@@ -186,6 +223,31 @@ class UpdateTests(unittest.TestCase):
                 self.assertEqual(files[name+"-v2"],check.SECOND_EARLY[name])
             update.restore(update.REGISTRY)
             update.installed()
+
+    def test_resample_pair_preserves_registry_and_restores_after_failure(self):
+        update.install(self.sources, lambda: None)
+        for name, path in self.sources.items():
+            path.write_bytes(name.encode()+b"registry")
+        registry = {name: update.digest(path) for name, path in self.sources.items()}
+        with patch.dict(check.REGISTRY_PINS, registry):
+            update.install(self.sources, lambda: None, update.REGISTRY)
+            for name, path in self.sources.items():
+                path.write_bytes(name.encode()+b"resample")
+            pins = {name: update.digest(path) for name, path in self.sources.items()}
+            with patch.dict(check.RESAMPLE_PINS, pins):
+                self.assertRaises(ValueError, update.install, self.sources,
+                                  Mock(side_effect=[None, ValueError()]), update.RESAMPLE)
+                update.installed(update.REGISTRY)
+                update.install(self.sources, lambda: None, update.RESAMPLE)
+                update.installed(update.RESAMPLE)
+                for name in pins:
+                    files = check.early_files(usb=name == "native-boot")
+                    self.assertEqual(files[name], pins[name])
+                    self.assertEqual(files[name+"-v4"], registry[name])
+                    self.assertEqual(files[name+"-v3"], check.SETTLED_PINS[name])
+                    self.assertEqual(files[name+"-v2"], check.SECOND_EARLY[name])
+                update.restore(update.RESAMPLE)
+                update.installed(update.REGISTRY)
 
     def test_offline_receipt_requires_newer_pair_and_verified_backups(self):
         update.install(self.sources, lambda: None)

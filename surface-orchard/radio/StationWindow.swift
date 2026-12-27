@@ -1,14 +1,19 @@
 import Foundation
 
-// Observe a single boot attempt. Only a missing power/console sample can
-// settle once the port is claimed. No attach, status or upload callback here.
+// Observe a single boot attempt. Missing samples may settle, but an actual
+// policy disagreement or I/O failure must not be retried.
 enum StationWindow {
     typealias Owner = StationBoot.Owner
     enum Block: String, Error, CaseIterable {
-        case power, console, configuration, route, platform, accelerator, mapper
+        case power, console, configuration, registryChanged, route, platform, accelerator, mapper
         case profile, cover, cameraClient, cameraState, media, deadline
 
-        var transient: Bool { self == .power || self == .console }
+        var transient: Bool {
+            switch self {
+            case .power, .console, .configuration, .registryChanged: return true
+            default: return false
+            }
+        }
     }
 
     // Do not forget an observed gate across a gap in power. The registry

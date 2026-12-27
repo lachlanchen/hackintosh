@@ -38,7 +38,7 @@ extension NativeBoot {
 #if ORCHARD_REGISTRY
         let sample: StationRegistry
         do { sample = try StationRegistry() }
-        catch StationRegistry.Failure.changed { return .configuration }
+        catch StationRegistry.Failure.changed { return .registryChanged }
         func rows(_ name: String) throws -> [Node] { sample[name] }
 #else
         func rows(_ name: String) throws -> [Node] { try nodes("-c", name) }

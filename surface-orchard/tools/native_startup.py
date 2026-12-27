@@ -9,7 +9,8 @@ from uuid import uuid4
 
 from check_restart import route_present
 from check_startup import (COMBO_SCRIPT, EARLY_PINS, EARLY_USB_PINS, FIRST_EARLY, LEGACY_SCRIPT, NATIVE_PINS, NATIVE_SCRIPT,
-                           NORMAL_PINS, NORMAL_SCRIPT, RADIO, RADIO_JOB, ROOT, SECOND_EARLY, SETTLED_PINS, radio_job)
+                           NORMAL_PINS, NORMAL_SCRIPT, RADIO, RADIO_JOB, REGISTRY_PINS, ROOT, SECOND_EARLY,
+                           SETTLED_PINS, radio_job)
 from check_station import ipv4, join_generation, station
 from orchard_postboot import report
 from stage_native import run as review
@@ -45,10 +46,11 @@ def replace(source, name, pin, old):
     target = RADIO/name
     tmp = RADIO/(".stage-" + uuid4().hex)
     early = {**EARLY_PINS, **EARLY_USB_PINS, **{k+"-v1": v for k,v in FIRST_EARLY.items()},
-             **{k+"-v2": v for k,v in SECOND_EARLY.items()}, **{k+"-v3": v for k,v in SETTLED_PINS.items()}}
+             **{k+"-v2": v for k,v in SECOND_EARLY.items()}, **{k+"-v3": v for k,v in SETTLED_PINS.items()},
+             **{k+"-v4": v for k,v in REGISTRY_PINS.items()}}
     if name not in (SCRIPT, *NATIVE_PINS, *early) or source.is_symlink() or digest(source) != pin:
         raise ValueError("Unexpected input")
-    if name.endswith(("-login", "-v1", "-v2", "-v3")) and (old is not None or pin != early[name]):
+    if name.endswith(("-login", "-v1", "-v2", "-v3", "-v4")) and (old is not None or pin != early[name]):
         raise ValueError("A startup backup can only be created once from the original helper")
     def unchanged():
         if old is None:

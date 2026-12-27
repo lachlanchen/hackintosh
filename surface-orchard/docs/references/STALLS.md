@@ -221,6 +221,52 @@ zero in the next; live verification failed again after unmount. No recent
 current-boot SIGBUS or APFS page-in fault was found. A transient good
 result is not repair. Leave live hardware trials paused and recheck on Clean.
 
+### Start and plain restart
+
+December 27, 24G720. On Start, both the USB selection and internal HCI
+match were present. The Marvell device was initially unconfigured.
+One non-seizing configuration request published HCI and audio. A single
+Read Local Version request encountered a status event before completion.
+The [probe](../../tools/marvell_hci.c) can now receive a pending reply
+without submitting another command. It observed a credit event (opcode
+zero) and a queued completion showing HCI 8, LMP 8, manufacturer 72.
+This identifies the queued event, not its sender. The reader still stops
+on malformed input or a failed version status and limits the wait to four
+events within two seconds. This is not a startup task.
+
+The Apple service verified on Start. After one service restart, USB was
+selected but the boot script timed out after 30 seconds. The owner
+reported a freeze during the subsequent graphics observation in peer
+preflight. No peer confirmation or GPU request was sent. Timing alone
+does not attribute a freeze to a driver.
+
+On plain restart the Bluetooth executable failed strict verification.
+No current-boot SIGBUS or compressed page-in failure was reported by
+the health check. The station stopped at configuration before firmware.
+Both color formats were advertised and one touch client was present.
+No radio retry, camera activation, EFI or startup replacement.
+
+The unmounted 62 GB Kingston retained its MBR and matching FAT32 layout
+fields in the main and backup boot sectors. Read-only `fsck_msdos -n`
+reported incorrect parent clusters in `/SB2/START` and `/SB2/HCI`
+(exit 206). All 1,042 recovery files **on the installed Ubuntu volume**
+matched its own manifest. That does not verify the USB rollback helpers
+or prove the stick will boot. Do not initialize it. Image the physical
+stick before repair, then check the filesystem, recovery pair and
+boot payloads before using it again.
+
+The previous copy into a temporary subdirectory followed by a move
+to its parent reproduced the same error on a disposable macOS FAT32
+image. The [publisher](../../tools/stage_front_id.py) now stages and
+renames within the same parent, refuses replacement and checks the final
+tree before writing the shortcut. The new image passed all three check
+phases. This prevents that move, not a repair of existing entries.
+To run the opt-in test from the project root on macOS:
+
+```sh
+ORCHARD_FAT_FIXTURE=1 PYTHONPATH=tools:tests python3 -B -m unittest test_daily_profile.DailyTests.test_fat32_parent_on_disk
+```
+
 ### After maintenance
 
 **December 27:** after the owner reported completing First Aid, the

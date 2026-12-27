@@ -1322,6 +1322,33 @@ Neither action reloads the job.
 
 ### Station readiness
 
+**December 27, after Start.** The plain helper waited on configuration
+at 21 seconds, claimed at 27 and stopped at 29, before requesting
+firmware. The installed version used the same label for an unavailable
+dynamic store and an invalidated IORegistry traversal. It cannot tell
+which occurred. Neither the Apple Wi-Fi port nor Bluetooth USB appeared.
+
+The new source distinguishes these conditions (`configuration` and
+`registryChanged`). Both use the existing bounded wait and require two
+consecutive good samples and unchanged PCI, gate and controller identity.
+An I/O error, active camera, changed owner or failed route is still a
+hard stop after claim. No second attachment or firmware request.
+Two independent builds per mode matched; the policy tests exercised
+384 timing windows and 48 owner changes per build. **Not installed.**
+The [current integrity and recovery failures](references/STALLS.md#start-and-plain-restart)
+block deployment.
+
+For maintainers: build twice each with `sh scripts/build_native_boot.sh registry`
+and `sh scripts/build_native_boot.sh registry-usb`. These now produce
+the resampling candidates, not the original registry hashes. Pass the
+four output paths in that order to `python3 -B tools/station_update.py --resample review`.
+This requires the exact stopped normal job, valid Apple service,
+independent link and verified recovery kit. Only `enable` replaces
+the next-boot pair. `--resample rollback` restores the pinned `-v4`
+backups. Neither operation clears pending guards or starts the radio.
+
+#### Previous startup helpers
+
 **December 27, 24G720.** On the internal binding-12 boot the previous
 helper started at uptime 17 s, claimed at 23 s and stopped with
 `environment`. The controller was attached but idle. No firmware bands,

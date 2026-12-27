@@ -2,6 +2,20 @@
 
 ## Start
 
+**Physical result and hold, December 27.** The new gate matched. Native
+Wi-Fi joined automatically on channel 36 with one selection, one driver
+connection and no reported join faults. An HTTPS check bound to the
+Marvell interface returned 200 while the independent route stayed primary.
+The two enhanced color formats, touch client and 400 ms typing guard
+were present. Bluetooth did not power up. No IR capture was attempted.
+
+The owner reported a stall during the peer preflight. No peer confirmation
+was sent, no new progress file was found and no GTX request was made.
+There is no new AWDL, AirDrop, clipboard, GTX compute or CUDA result.
+The following procedure is historical: **do not use this Kingston**
+until its [filesystem and recovery path](references/STALLS.md#start-and-plain-restart)
+are repaired and verified. The cause of the stall is unknown.
+
 **December 27, 24G720.** The reported HCI boot loaded the Mesh/HCI
 station, passive camera and fenced GTX binaries. The station stopped at
 `startup-blocked` with `automatic-pending`, before the mapping check.

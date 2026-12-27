@@ -14,6 +14,7 @@ from usb_gpu_visibility import inventory, verify_inputs
 from verify_recovery import digest
 from prepare_live_check import disk
 from front_camera_identity import verify as verify_extension, verify_release
+from update_camera_app import exchange
 import gp106_aperture as gpu
 
 BASE = ROOT/"private/normal-radio-verified"
@@ -215,19 +216,30 @@ def publish_verified(usb,part,protected,trial,expected):
         if not final.is_dir() or inventory(final)!=expected or shortcut.read_bytes()!=trial.shortcut:
             raise FileExistsError("USB trial differs; no overwrite")
         return
-    with tempfile.TemporaryDirectory(dir=final.parent) as tmp:
-        dest=Path(tmp)/"profile"
-        shutil.copytree(trial.profile,dest,copy_function=shutil.copyfile)
+    # Keep the FAT32 parent cluster invariant. Moving a nested staging
+    # directory out of a disposable parent can leave '..' pointing at it.
+    dest = Path(tempfile.mkdtemp(dir=final.parent))
+    created = dest.lstat()
+    published = False
+    try:
+        shutil.copytree(trial.profile,dest,copy_function=shutil.copyfile,dirs_exist_ok=True)
         subprocess.run(["/bin/sync"],check=True)
         if inventory(dest)!=expected: raise ValueError("USB readback failed")
         identity()
-        if final.exists() or shortcut.exists(): raise FileExistsError("Destination appeared")
-        dest.rename(final)
-        with shortcut.open("xb") as f:
-            f.write(trial.shortcut); f.flush(); os.fsync(f.fileno())
-        subprocess.run(["/bin/sync"],check=True)
-        identity()
-        if inventory(final)!=expected or shortcut.read_bytes()!=trial.shortcut: raise ValueError("Final readback failed")
+        if not os.path.samestat(created, dest.lstat()) or shortcut.exists() or shortcut.is_symlink():
+            raise FileExistsError("Staging directory changed or shortcut appeared")
+        exchange(dest, final, exclusive=True)
+        published = True
+    finally:
+        if not published and dest.exists() and os.path.samestat(created, dest.lstat()):
+            shutil.rmtree(dest)
+    identity()
+    if inventory(final)!=expected: raise ValueError("Published directory changed")
+    with shortcut.open("xb") as f:
+        f.write(trial.shortcut); f.flush(); os.fsync(f.fileno())
+    subprocess.run(["/bin/sync"],check=True)
+    identity()
+    if inventory(final)!=expected or shortcut.read_bytes()!=trial.shortcut: raise ValueError("Final readback failed")
 
 
 def stage_scene(extension, mounts):

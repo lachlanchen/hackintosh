@@ -46,6 +46,10 @@ REGISTRY_PINS = {
     "normal-boot": "22f583d0b565de7dd2c659377b52fc835a82a98f975a4c19e96ba382a092da50",
     "native-boot": "12440185de8ae5fd24dc6345d2b58f698f1400b2f143b7ff8022e3c44d657653",
 }
+RESAMPLE_PINS = {
+    "normal-boot": "a6255cfa3cb14033c1bcf1daf9eb438bd3f5d84ac890ddd36e6b184e0b1c100e",
+    "native-boot": "d3dc8ab79a77d2e743f53c90359af838a878c117f8863ad555b2f4e28edcf67c",
+}
 RADIO_PINS = {
     "marvell_fwupload": "3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
     "orchard_scan_reader": "3b0fb204be75bc69b02dc22509659f127a565d4dcd69c5440703f664cfaa8f0d",
@@ -105,9 +109,11 @@ def early_files(*, usb=False):
     if path.is_symlink() or not path.is_file():
         return {}
     current = digest(path)
-    if current == REGISTRY_PINS[path.name]:
-        return pins | {path.name: current, path.name+"-v2": SECOND_EARLY[path.name],
-                       path.name+"-v3": SETTLED_PINS[path.name]}
+    if current in (REGISTRY_PINS[path.name], RESAMPLE_PINS[path.name]):
+        backups = {path.name+"-v2": SECOND_EARLY[path.name], path.name+"-v3": SETTLED_PINS[path.name]}
+        if current == RESAMPLE_PINS[path.name]:
+            backups[path.name+"-v4"] = REGISTRY_PINS[path.name]
+        return pins | {path.name: current} | backups
     if current == FIRST_EARLY[path.name]:
         return pins | {path.name: current}
     if current == SETTLED_PINS[path.name]:
@@ -141,7 +147,7 @@ def radio_files():
             return False
         if (not path.is_file() or digest(path) != sha or
                 (path.name in (*NATIVE_PINS, *EARLY_PINS, *EARLY_USB_PINS, "native-boot-v2", "normal-boot-v2",
-                               "native-boot-v3", "normal-boot-v3") and
+                               "native-boot-v3", "normal-boot-v3", "native-boot-v4", "normal-boot-v4") and
                  (not os.access(path, os.X_OK) or path.stat().st_nlink != 1))):
             return False
     return True

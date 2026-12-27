@@ -176,6 +176,15 @@ static int versionStatus(const uint8_t *data, size_t size) {
     return data[2];
 }
 
+static bool beforeVersion(const uint8_t *data, size_t size) {
+    if (!data || size < 2 || size != 2u + data[1]) return false;
+    if (data[0] == 0xff) return true;
+    if (data[0] != 0x0f || size != 6) return false;
+    // USB can have a command-credit notice or an earlier command status
+    // queued at enumeration. Neither is a Read Local Version result.
+    return versionStatus(data, size) <= 0;
+}
+
 struct Event {
     uint8_t bytes[256];
     size_t length;
@@ -188,7 +197,7 @@ static void received(void *ref, IOReturn result, void *length) {
     event->done = true;
 }
 
-static bool version(io_service_t usb) {
+static bool version(io_service_t usb, bool pending) {
     if (!recordedBuild() || !internal(usb)) return false;
     io_service_t service = unusedHCI(usb);
     if (!service) return false;
@@ -231,7 +240,7 @@ static bool version(io_service_t usb) {
     for (unsigned i = 0; i < 4; i++) {
         event = (struct Event){0};
         if ((*hci)->ReadPipeAsync(hci, pipe, event.bytes, sizeof(event.bytes), received, &event)) break;
-        if (!i) {
+        if (!pending && !i) {
             IOReturn sent = (*hci)->ControlRequestTO(hci, 0, &req);
             printf("Version request 0x%08x, bytes=%u\n", (unsigned)sent, (unsigned)req.wLenDone);
             if (sent) {
@@ -253,13 +262,17 @@ static bool version(io_service_t usb) {
         if (event.length != 2u + event.bytes[1]) break;
         if (versionReply(event.bytes, event.length)) {
             ok = true;
-            printf("Read Local Version complete: HCI %u LMP %u manufacturer %u\n",
+            printf("%s: HCI %u LMP %u manufacturer %u\n",
+                   pending ? "Queued version event only" : "Read Local Version complete",
                    event.bytes[6], event.bytes[9], event.bytes[10] | (event.bytes[11] << 8));
             break;
         }
         int status = versionStatus(event.bytes, event.length);
         if (status >= 0) printf("Read Local Version command status: 0x%02x\n", status);
-        if (event.bytes[0] != 0xff && status != 0) break;
+        if (event.bytes[0] == 0x0f && event.length == 6 && status < 0)
+            printf("Unrelated status: opcode=0x%04x status=0x%02x credits=%u\n",
+                   event.bytes[4] | (event.bytes[5] << 8), event.bytes[2], event.bytes[3]);
+        if (!beforeVersion(event.bytes, event.length)) break;
     }
     CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
     CFRelease(source);
@@ -297,12 +310,13 @@ static bool describe(io_service_t usb, IOUSBDeviceInterface650 **device, const c
     if (!strcmp(mode, "--inspect")) return match;
     if (!match) return false;
     if (!strcmp(mode, "--configure")) return current == 0 && configure(usb, device);
-    return !strcmp(mode, "--read-version") && current == 1 && version(usb);
+    bool pending = !strcmp(mode, "--pending-version");
+    return (pending || !strcmp(mode, "--read-version")) && current == 1 && version(usb, pending);
 }
 
 int main(int argc, const char **argv) {
     if (argc != 2 || (strcmp(argv[1], "--inspect") && strcmp(argv[1], "--configure") &&
-                      strcmp(argv[1], "--read-version"))) return 64;
+                      strcmp(argv[1], "--read-version") && strcmp(argv[1], "--pending-version"))) return 64;
     io_service_t usb = target();
     if (!usb) return 77;
     IOCFPlugInInterface **plugin = NULL;

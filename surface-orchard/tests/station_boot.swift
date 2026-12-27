@@ -269,7 +269,8 @@ import Foundation
         // Reproduce the short post-attach gap at all three check boundaries.
         // No new claim, reattachment or upload, regardless of delay.
         var cases = 0
-        for block in [Block.power, .console] {
+        let gaps: [Block] = [.power, .console, .configuration, .registryChanged]
+        for block in gaps {
             for at in 1...3 {
                 for missing in 0...31 {
                     var stage = 0, claims = 0, attaches = 0, starts = 0, reads = 0
@@ -306,12 +307,14 @@ import Foundation
         }
         for changed in [pending, Owner(pci: 4, gate: 2, controller: 3),
                         Owner(pci: 1, gate: 4, controller: 3), Owner(pci: 1, gate: 2, controller: 4)] {
-            for at in 1...3 {
-                var i = 0
-                let result = try? StationWindow.settle(idle, deadline: 180, now: { 0 }, pause: {},
-                    ready: { i == 0 ? .power : nil }, owner: { i += 1; return i == at ? changed : idle },
-                    note: { _ in })
-                precondition(result == nil && i == at)
+            for gap in gaps {
+                for at in 1...3 {
+                    var i = 0
+                    let result = try? StationWindow.settle(idle, deadline: 180, now: { 0 }, pause: {},
+                        ready: { i == 0 ? gap : nil }, owner: { i += 1; return i == at ? changed : idle },
+                        note: { _ in })
+                    precondition(result == nil && i == at)
+                }
             }
         }
         var clock = 19.0
@@ -322,7 +325,7 @@ import Foundation
         let stuck = try? StationWindow.settle(idle, deadline: 20, now: { 1 }, pause: {},
             ready: { polls += 1; return .power }, owner: { idle }, note: { _ in })
         precondition(stuck == nil && polls == 31)
-        print("Readiness: \(cases) power/console windows, 12 owner changes, hard stops and deadlines passed.")
+        print("Readiness: \(cases) sample windows, 48 owner changes, hard stops and deadlines passed.")
     }
 #endif
 

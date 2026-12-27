@@ -13,7 +13,7 @@ from check_defaults import check_usb
 from check_native_startup import startup_profile, token
 from check_restart import route_present
 from check_startup import (COMBO_SCRIPT, EARLY_PENDING, EARLY_USB_PENDING, RADIO, RADIO_JOB, ROOT,
-                           REGISTRY_PINS, SECOND_EARLY, SETTLED_PINS, camera_job, radio_job)
+                           REGISTRY_PINS, RESAMPLE_PINS, SECOND_EARLY, SETTLED_PINS, camera_job, radio_job)
 from early_station import detected_paths, mounted_identity, signed, verify_inputs, verify_kit
 from fusion_state import require
 from native_startup import SCRIPT, replace, trusted
@@ -57,7 +57,7 @@ def startup_reason(tail):
         return None
     stop = re.fullmatch(rb"Orchard normal: stopped: ([a-zA-Z]+)\. No retry\., "
                         rb"console=(?:system|user|unknown), uptime=([0-9]{1,9})s", lines[-2])
-    if not stop or stop[1] not in (b"power", b"console", b"configuration", b"route", b"platform",
+    if not stop or stop[1] not in (b"power", b"console", b"configuration", b"registryChanged", b"route", b"platform",
                                    b"accelerator", b"mapper", b"profile", b"cover", b"cameraClient",
                                    b"cameraState", b"media", b"deadline"):
         return None
@@ -66,7 +66,8 @@ def startup_reason(tail):
         start = CLAIM.fullmatch(line)
         if start:
             return stop[1].decode("ascii") if int(start[2]) <= previous else None
-        change = re.fullmatch(rb"Orchard normal: (?:waiting before (?:attachment|firmware): (?:power|console)"
+        change = re.fullmatch(rb"Orchard normal: (?:waiting before (?:attachment|firmware): "
+                              rb"(?:power|console|configuration|registryChanged)"
                               rb"|stable before (?:attachment|firmware)), console=(?:system|user|unknown), "
                               rb"uptime=([0-9]{1,9})s", line)
         if not change or int(change[1]) > previous:
@@ -106,7 +107,7 @@ def publication_timing(tail, *, usb=False):
         elif pending and event == b"stable before " + pending:
             pending = None
         else:
-            wait = re.fullmatch(rb"waiting before (attachment|firmware): (power|console)", event)
+            wait = re.fullmatch(rb"waiting before (attachment|firmware): (power|console|configuration|registryChanged)", event)
             if not wait or (pending and pending != wait[1]) or (before_firmware and wait[1] == b"attachment"):
                 return None
             pending = wait[1]
@@ -141,6 +142,41 @@ class Upgrade(NamedTuple):
 
 SETTLED = Upgrade(SECOND_EARLY, SETTLED_PINS, "-v2")
 REGISTRY = Upgrade(SETTLED_PINS, REGISTRY_PINS, "-v3")
+RESAMPLE = Upgrade(REGISTRY_PINS, RESAMPLE_PINS, "-v4")
+
+
+def configuration_stop(tail):
+    # Only the original pre-login stop, immediately after the claim. A
+    # diagnostic string by itself must never authorize an installation.
+    lines = tail.split(b"\n")
+    if len(lines) < 3 or lines[-1]:
+        return False
+    claim = CLAIM.fullmatch(lines[-3])
+    stop = re.fullmatch(rb"Orchard normal: stopped: configuration\. No retry\., console=system, "
+                        rb"uptime=([0-9]{1,9})s", lines[-2])
+    return bool(claim and claim[1] == b"system" and stop and 0 <= int(stop[1]) - int(claim[2]) <= 180)
+
+
+def configuration_guard():
+    import bluetooth_health
+    data = report()
+    require(startup_profile(data) == "normal" and data.get("ac_power") is True
+            and data.get("marvell_controller_attached") is True and data.get("marvell_interface_published") is False
+            and data.get("marvell_bluetooth_usb") is False and not data.get("compute_trial")
+            and bluetooth_health.profiler_ready(), "Require healthy plain boot with idle attached station")
+    require(trusted(RADIO / SCRIPT, COMBO_SCRIPT) and radio_job(stopped=True) and camera_job() and route_present(),
+            "Need stopped combo job, camera policy and independent en1")
+    markers = []
+    for name in (EARLY_PENDING, EARLY_USB_PENDING):
+        if name == EARLY_USB_PENDING and not os.path.lexists(RADIO / name):
+            continue
+        info = (RADIO / name).lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700,
+                "Unexpected startup guard")
+        markers.append((name, info.st_dev, info.st_ino))
+    tail, identity = claim_tail(data["boot_session"])
+    require(configuration_stop(tail), "No recorded pre-firmware configuration stop")
+    return identity, tuple(markers)
 
 
 def usb_deadline(tail):
@@ -259,9 +295,14 @@ def install(sources, recheck, revision=SETTLED):
         raise
 
 
-def run(action, builds, *, registry=False):
-    revision = REGISTRY if registry else SETTLED
-    current = deadline_guard if registry else guard
+def run(action, builds, *, registry=False, resample=False):
+    require(not (registry and resample), "Select one startup revision")
+    if resample:
+        revision, current = RESAMPLE, configuration_guard
+    elif registry:
+        revision, current = REGISTRY, deadline_guard
+    else:
+        revision, current = SETTLED, guard
     require(os.getuid() == os.geteuid() != 0 and os.stat("/dev/console").st_uid == os.getuid(),
             "Use the signed-in desktop account")
     require(not RADIO_JOB.is_symlink() and RADIO_JOB.stat().st_uid == 0, "Unexpected radio job")
@@ -305,9 +346,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("action", choices=("review", "enable", "verify", "rollback"))
     parser.add_argument("builds", nargs="*", type=Path)
-    parser.add_argument("--registry", action="store_true", help="One-pass helpers after a recorded Clean timeout")
+    version = parser.add_mutually_exclusive_group()
+    version.add_argument("--registry", action="store_true", help="One-pass helpers after a recorded Clean timeout")
+    version.add_argument("--resample", action="store_true", help="Bounded sampling after a plain configuration stop")
     args = parser.parse_args()
     try:
-        run(args.action, args.builds, registry=args.registry)
+        run(args.action, args.builds, registry=args.registry, resample=args.resample)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         raise SystemExit("Stopped: " + str(exc))

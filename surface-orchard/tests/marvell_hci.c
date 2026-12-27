@@ -47,10 +47,23 @@ int main(void) {
     uint8_t status[] = {0x0f, 4, 0, 1, 1, 0x10};
     assert(!versionReply(status, sizeof(status)));
     assert(versionStatus(status, sizeof(status)) == 0);
+    assert(beforeVersion(status, sizeof(status)));
     status[2] = 12;
     assert(versionStatus(status, sizeof(status)) == 12);
+    assert(!beforeVersion(status, sizeof(status)));
     status[4] = 3;
     assert(versionStatus(status, sizeof(status)) == -1);
+    assert(beforeVersion(status, sizeof(status)));
+    uint8_t credit[] = {0x0f, 4, 0, 1, 0, 0};
+    assert(beforeVersion(credit, sizeof(credit)) && !versionReply(credit, sizeof(credit)));
+    assert(!beforeVersion(NULL, 0) && !beforeVersion(reply, sizeof(reply)));
+    for (size_t n = 0; n < sizeof(status); ++n) assert(!beforeVersion(status, n));
+    status[0] = 0x10;
+    assert(!beforeVersion(status, sizeof(status)));
+    status[0] = 0xff;
+    assert(beforeVersion(status, sizeof(status)));
+    status[1] = 3;
+    assert(!beforeVersion(status, sizeof(status)));
     puts("Marvell USB configuration and version fixtures passed.");
     return 0;
 }
