@@ -27,13 +27,18 @@ def payload():
                                IOKitPersonalities={"Surface Book 2 internal HCI":personality}))
 
 
-def extend(data):
+def extend(data, *, mesh=False):
     cfg=plistlib.loads(data)
     entries=cfg["Kernel"]["Add"]
     names=[item["BundlePath"] for item in entries]
-    if (BUNDLE in names or any(names.count(name)!=1 or not entries[names.index(name)]["Enabled"]
-                               for name in ("USBPorts.kext","BlueToolFixup.kext"))):
-        raise ValueError("Need the original Bluetooth and port map, without a second HCI entry")
+    expected = {"USBPorts.kext":True, "BlueToolFixup.kext":not mesh}
+    if (BUNDLE in names or any(names.count(name)!=1 or entries[names.index(name)]["Enabled"] is not flag
+                               for name, flag in expected.items())):
+        raise ValueError("Need the recorded Bluetooth and port map, without a second HCI entry")
+    if mesh:
+        from stage_mesh import APPLE, TRANSPORT
+        if cfg["NVRAM"]["Add"][APPLE]["boot-args"].split().count(TRANSPORT) != 1:
+            raise ValueError("Need Mesh USB transport")
     entries.append(dict(Arch="x86_64", BundlePath=BUNDLE, Comment="Internal Marvell USB HCI, HS06 only",
                         Enabled=True, ExecutablePath="", MinKernel="24.6.0", MaxKernel="24.6.0",
                         PlistPath="Contents/Info.plist"))
@@ -60,3 +65,26 @@ def selection(ports):
     if node.get("USB Product Name")==HCI and node.get(MARKER)=="hs06-v1":
         return "selected"
     return "unconfirmed"
+
+
+def interfaces(ports):
+    """Distinguish USB setup from Apple's controller selection and actual power."""
+    if selection(ports) not in ("original", "selected"):
+        return "unconfirmed"
+    device, = [n for p in ports for n in p.get("IORegistryEntryChildren", [])
+               if n.get("idVendor") == MATCH["idVendor"] and n.get("idProduct") == MATCH["idProduct"]]
+    config = device.get("kUSBCurrentConfiguration")
+    children = [n for n in device.get("IORegistryEntryChildren", [])
+                if n.get("IOObjectClass") == "IOUSBHostInterface"]
+    if not children and config is None:
+        return "not published"
+    if type(config) is not int or config != 1 or len(children) != 2:
+        return "unconfirmed"
+    expected = {"bConfigurationValue":1, "bInterfaceClass":224, "bInterfaceSubClass":1,
+                "bInterfaceProtocol":1}
+    if any(type(n.get("bInterfaceNumber")) is not int or
+           any(type(n.get(k)) is not int or n[k] != v for k,v in expected.items()) for n in children):
+        return "unconfirmed"
+    if {n["bInterfaceNumber"] for n in children} != {0,1}:
+        return "unconfirmed"
+    return "configuration 1, HCI and audio present"

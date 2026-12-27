@@ -81,16 +81,19 @@ def hci_connected():
 def controller():
     """Explicit power check. Never start firmware or toggle a Bluetooth device."""
     from check_airdrop import powered_controller, registry
-    from surface_bluetooth import selection
-    ports=lambda: registry("-c","AppleUSBHostPort",2)
-    before=selection(ports())
+    from surface_bluetooth import interfaces, selection
+    ports=lambda: registry("-c","AppleUSBHostPort",3)
+    snapshot=ports()
+    before=selection(snapshot)
     print("Surface USB HCI match:",before)
     if before not in ("original","selected"):
         return 77
     power=powered_controller(diagnostic=True)
-    if selection(ports())!=before:
+    after=ports()
+    if selection(after)!=before:
         print("USB match changed during the power check.")
         return 77
+    print("Marvell USB interfaces:",interfaces(after))
     print("Built-in Bluetooth USB powered:", "yes" if power else "not confirmed")
     return 0 if power else 77
 

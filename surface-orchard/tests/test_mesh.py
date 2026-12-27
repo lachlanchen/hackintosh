@@ -35,6 +35,52 @@ class MeshProfile(unittest.TestCase):
         self.assertEqual(stage_daily.direct_profiles()["mesh"], (mesh.MESH, mesh.TREE, mesh.check))
         self.assertEqual(mesh.defaults.MESH_MENU, mesh.review.HELPERS["OrchardWiFi"])
 
+    def test_hci_only_adds_the_internal_match(self):
+        raw = mesh.config(plistlib.dumps(self.cfg))
+        src = {str(i): "pin" for i in range(390)}
+        src["config.plist"] = sha256(raw).hexdigest()
+        changed = mesh.bt.extend(raw, mesh=True)
+        cfg = plistlib.loads(changed)
+        rule = cfg["Kernel"]["Add"].pop()
+        self.assertEqual(cfg, plistlib.loads(raw))
+        self.assertEqual(rule["ExecutablePath"], "")
+        self.assertEqual(rule["BundlePath"], mesh.bt.BUNDLE)
+        result = src | {"config.plist":sha256(changed).hexdigest(),
+                        mesh.bt.PLIST:sha256(mesh.bt.payload()).hexdigest()}
+        with patch.object(mesh, "TREE", mesh.fingerprint(src)), \
+             patch.object(mesh, "HCI_TREE", mesh.fingerprint(result)):
+            self.assertEqual(mesh.hci_project(src, raw)[0], result)
+            self.assertRaises(ValueError, mesh.hci_project, src, raw+b" ")
+            self.assertRaises(ValueError, mesh.hci_project, src | {"0":"changed"}, raw)
+        self.assertRaises(ValueError, mesh.bt.extend, changed, mesh=True)
+        self.assertRaises(ValueError, mesh.bt.extend, plistlib.dumps(self.cfg), mesh=True)
+        cfg["NVRAM"]["Add"][mesh.APPLE]["boot-args"] = "retained"
+        self.assertRaises(ValueError, mesh.bt.extend, plistlib.dumps(cfg), mesh=True)
+        self.assertEqual(mesh.HCI.shortcut, b"if chainloader /SB2/hci/OpenCore.efi; then\n  boot\nfi\n")
+        self.assertEqual(stage_wireless.desktop("hci.cfg"), (mesh.HCI, mesh.check_hci))
+        self.assertEqual(stage_daily.direct_profiles()["hci"], (mesh.HCI, mesh.HCI_TREE, mesh.check_hci))
+
+    def test_hci_requires_mesh_fallback(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            usb = Path(tmp)
+            (usb/"hci.cfg").touch()
+            self.assertRaises(ValueError, mesh.defaults.direct_entries, usb)
+            (usb/"mesh.cfg").touch()
+            self.assertEqual(mesh.defaults.direct_entries(usb),
+                             [(mesh.MESH,391,mesh.TREE), (mesh.HCI,392,mesh.HCI_TREE)])
+
+    def test_live_hci_requires_matching_entry(self):
+        variant = [(mesh.HCI,392,mesh.HCI_TREE)]
+        with patch("camera_runtime.registry", return_value=[]), patch("surface_bluetooth.selection") as match:
+            match.return_value = "selected"
+            self.assertRaises(ValueError,mesh.defaults.mesh_variant,[])
+            self.assertEqual(mesh.defaults.mesh_variant(variant),variant)
+            match.return_value = "original"
+            self.assertEqual(mesh.defaults.mesh_variant([]),[])
+            match.return_value = "ambiguous"
+            self.assertRaises(ValueError,mesh.defaults.mesh_variant,variant)
+
     def test_refuse_flash_or_ambiguous_controls(self):
         for section, override in (
             (self.nvram, {"WriteFlash":True}), (self.nvram, {"Delete":{mesh.APPLE:["boot-args"]}}),

@@ -12,6 +12,7 @@ import check_defaults as defaults
 import independent_devices as devices
 import rehearse_station as review
 import stage_clean
+import surface_bluetooth as bt
 import update_menu
 from fusion_state import require
 from stage_compute import APPLE, VARIABLE
@@ -22,6 +23,8 @@ from update_camera_app import exchange
 from usb_gpu_visibility import inventory
 
 MESH = Trial("mesh", RELAY.driver, "Guarded peer, native USB Bluetooth and fenced power status", "-1")
+HCI = Trial("hci", MESH.driver, "Mesh with HS06 internal Bluetooth matching", "-1")
+HCI_TREE = "a1c36e1bc2fcfcb3731ea6d8bcddd8ceb9398f471d66a3a2014b7f5f70ab4bd1"
 TREE = "0cf51e1c4ba192f4b8d18cc94e825c04403f98d8bf9be54877ffbaf73c9086c7"
 TRANSPORT = "bt-transport-override=0"
 
@@ -113,13 +116,68 @@ def prepare(kit, files, data):
     check(target, files)
 
 
-def main(action):
+def hci_project(original, raw):
+    require(len(original) == 391 and fingerprint(original) == TREE and bt.PLIST not in original and
+            sha256(raw).hexdigest() == original["config.plist"], "Need the complete reviewed Mesh source")
+    changes = {"config.plist": bt.extend(raw, mesh=True), bt.PLIST: bt.payload()}
+    result = original | {k: sha256(v).hexdigest() for k, v in changes.items()}
+    require(fingerprint(result) == HCI_TREE, "Unexpected HCI projection")
+    return result, changes
+
+
+def check_hci(folder, files):
+    require(folder.resolve(strict=True) == folder and len(files) == 392 and
+            fingerprint(files) == HCI_TREE and inventory(folder) == files, "Unexpected HCI payload")
+
+
+def hci_trial(action, original):
+    # The radio, GTX and camera executables are identical to Mesh. Do not
+    # allow a new plugin or an unreviewed driver into this codeless test.
+    source, target = MESH.profile, HCI.profile
+    files, changes = hci_project(original, (source/"config.plist").read_bytes())
+    require(not target.is_symlink(), "Refuse linked HCI directory")
+    if action == "prepare" and not target.exists():
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            dest = Path(tmp)/"OC"
+            for key in files:
+                path = dest/key
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if key in changes:
+                    path.write_bytes(changes[key])
+                else:
+                    shutil.copyfile(source/key, path, follow_symlinks=False)
+            check_hci(dest, files)
+            lease.base.validation(dest)
+            exchange(dest, target, exclusive=True)
+    check_hci(target, files)
+    lease.base.validation(target)
+    if action == "prepare":
+        print("Private HCI profile: Mesh plus the HS06 personality. No USB write.")
+        return
+    require(action in ("publish", "check") and defaults.menu(mesh=True), "Need Mesh menu")
+    identity = stage_clean.paired()
+    mounts = identity[0]
+    usb = mounts[0]
+    require(defaults.check(usb=usb, mesh=True) == 0 and stage_clean.paired() == identity,
+            "Verify Mesh, recovery and current system first")
+    if action == "publish":
+        add_profile(*mounts, HCI, files, check_hci)
+        require(defaults.check(usb=usb, mesh=True) == 0, "USB verification failed")
+    lease.checked_entry(usb, HCI, files, check_hci)
+    require(stage_clean.paired() == identity, "Recovery media changed")
+    print("HCI readback passed. No reboot or hardware activation.")
+
+
+def main(action, *, hci=False):
     lease.platform()
     source = inventory(RELAY.profile)
     check_relay(RELAY.profile, source)
     files, data = project(source, (RELAY.profile/"config.plist").read_bytes())
     kit = review.private_folder()/review.KIT
     review.check_kit(kit, review.projection(source, review.STATION_DIGEST))
+    if hci:
+        verify(MESH.profile, files)
+        return hci_trial(action, files)
     if action == "prepare":
         prepare(kit, files, data)
         print("Private Mesh profile ready. No boot or startup changes.")
@@ -148,7 +206,9 @@ def main(action):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("action", choices=("prepare", "menu", "publish", "check"))
+    parser.add_argument("--hci", action="store_true", help="Separate USB HCI matching trial on the Mesh driver set")
     try:
-        main(parser.parse_args().action)
+        args = parser.parse_args()
+        main(args.action, hci=args.hci)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, plistlib.InvalidFileException) as exc:
         raise SystemExit("Stopped: " + str(exc))

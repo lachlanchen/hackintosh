@@ -1,8 +1,47 @@
 # One boot for three attended tests
 
+## HCI
+
+**December 27, 24G720, prepared offline only.** The [Mesh result](references/STALLS.md#mesh-and-plain-restart)
+isolated two different Bluetooth startup failures. The optional HCI variant
+tests the internal controller label on HS06 without the plugin that was
+present during the signature failures. It is not the old One T configuration.
+One T reached device open but later failed initialization. Matching a USB
+name does not demonstrate transport, power or audio.
+
+The 392-file tree changes only the OpenCore plist and adds a codeless
+personality for the recorded internal Marvell function. No other port,
+USB device ID, camera, station or GPU executable changes. Mesh and HCI
+report the **same driver family**. Check the active USB match with
+`./orchard bluetooth --controller` after a successful integrity check.
+A selected match proves only that the property rule applied.
+
+The private build passed the OpenCore comparison, and
+`tools/check_mapper_vm.py --hci` passed seven synthetic GRUB/firmware
+cases with the stored test arguments unchanged. This does not boot macOS.
+The blackout interrupted work before publication. Do not select an
+unverified shortcut. With the original workspace and independently
+verified recovery volumes, the maintainer procedure is:
+
+1. Use the verified Clean entry for maintenance. Check
+   `./orchard bluetooth --health` first. Stop on signature failures,
+   page-in errors or panel instability.
+2. Review `python3 -B tools/stage_mesh.py prepare --hci`. Confirm
+   `./orchard check-defaults --usb "$KINGSTON" --mesh`. The existing
+   Mesh fallback and helper set must be present.
+3. Only after review, `python3 -B tools/stage_mesh.py publish --hci`
+   adds a separate entry. Repeat with `check --hci` before a physical
+   test. The command does not select the entry or change normal boot.
+4. On an attended boot, recheck integrity, USB match, controller power,
+   service lifetime, station traffic and audio separately. Stop on any
+   blackout. No automatic firmware exception, HCI command or service
+   restart is installed. Clean remains the maintenance fallback.
+
 ## Mesh
 
-**December 27, 2026, original 24G720 Surface only.** The
+**Historical setup. A blackout was reported on this boot; see the
+[physical results](references/STALLS.md#mesh-and-plain-restart) before
+considering another test.** The
 [Clean result](references/STALLS.md#clean-result) separated the integrity
 failure from Bluetooth power. Mesh keeps BlueToolFixup unselected. The
 OpenCore profile requests the USB transport at boot instead of trying

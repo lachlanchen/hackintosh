@@ -68,6 +68,21 @@ class BluetoothServiceTests(unittest.TestCase):
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(bt.controller(),rc)
 
+    def test_usb_configuration_is_not_power(self):
+        device = hci.MATCH | hci.PROPERTIES | {"IOObjectClass":"IOUSBHostDevice", "USB Product Name":hci.PRODUCT}
+        port = dict(IOObjectClass="AppleUSB20XHCIPort", IORegistryEntryName="HS06",
+                    UsbConnector=255, locationID=hci.PORT, IORegistryEntryChildren=[device])
+        self.assertEqual(hci.interfaces([port]), "not published")
+        child = dict(IOObjectClass="IOUSBHostInterface", bInterfaceNumber=0,
+                     bConfigurationValue=1, bInterfaceClass=224, bInterfaceSubClass=1, bInterfaceProtocol=1)
+        device.update(kUSBCurrentConfiguration=1, IORegistryEntryChildren=[child,child | {"bInterfaceNumber":1}])
+        self.assertEqual(hci.interfaces([port]), "configuration 1, HCI and audio present")
+        self.assertEqual(hci.interfaces([port,port]), "unconfirmed")
+        for bad in ({"bInterfaceNumber":0}, {"bInterfaceNumber":True}, {"bConfigurationValue":2},
+                    {"bInterfaceSubClass":None}, {"bInterfaceProtocol":True}, {"bInterfaceClass":255}):
+            device["IORegistryEntryChildren"][1] = child | {"bInterfaceNumber":1} | bad
+            self.assertEqual(hci.interfaces([port]), "unconfirmed")
+
     def test_no_other_efi_configuration_change(self):
         old={"Kernel":{"Add":[{"BundlePath":name,"Enabled":True}
                               for name in ("USBPorts.kext","BlueToolFixup.kext")]}}

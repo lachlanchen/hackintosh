@@ -92,6 +92,7 @@ def direct_profiles():
         (wireless.STEADY, wireless.STEADY_TREE, wireless.check_steady),
         (wireless.RELAY, wireless.RELAY_TREE, wireless.check_relay),
         (mesh.MESH, mesh.TREE, mesh.check),
+        (mesh.HCI, mesh.HCI_TREE, mesh.check_hci),
     )}
 
 

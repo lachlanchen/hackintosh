@@ -175,6 +175,52 @@ but a later decision still picked PCIe. No firmware retry or pairing reset.
 Strict verification continued to pass. Do not automate those service
 restarts or promote Clean to internal boot. See [Mesh](../FUSION.md#mesh).
 
+### Mesh and plain restart
+
+December 27, macOS 24G720. Mesh selected USB instead of PCIe and the
+Apple service verified. Native Wi-Fi joined once, selected an IEEE 802.11
+medium and passed six interface-bound HTTPS checks over two minutes.
+Both color formats were published; the touchscreen client and 400 ms
+typing guard were present. No live GTX, peer request, camera capture
+or infrared exposure was issued in this session.
+
+The Marvell USB device was initially unconfigured. The
+[USB probe](../../tools/marvell_hci.c) verified the internal port,
+revision and two-interface layout before a normal, non-seizing open.
+Configuration 1 published the HCI and synchronous audio interfaces.
+A subsequent Read Local Version returned HCI 8, LMP 8 and manufacturer
+72. This is physical communication with the controller, **not** a powered
+macOS transport. The probe is not a startup job. The diagnostic build is:
+
+```sh
+xcrun clang -std=c11 -Wall -Wextra -Werror -Wno-deprecated-declarations -O2 \
+  tools/marvell_hci.c -framework IOKit -framework CoreFoundation -o build/marvell-hci-inspect
+build/marvell-hci-inspect --inspect
+```
+
+Inspect reads the device layout. Configuration and version requests are
+separate maintenance operations, not appropriate on an in-use controller.
+The [parser tests](../../tests/marvell_hci.c) do not open hardware.
+
+The Apple boot script timed out. A temporary automatic firmware update
+opt-out let boot and init finish. Controller selection then explicitly
+rejected the Marvell vendor as an external dongle and could not locate
+the internal controller. The external-controller preference was read but
+did not change the outcome. Both previously absent settings were removed.
+The cached helper was restarted after repeated reason 114 failures.
+Zero additional launches in a 48-second window; Bluetooth remained off.
+Do not automate this experiment or overwrite pairing settings.
+
+The owner reported a blackout and restarted. A short log search did not
+identify the cause. Plain boot was identified by the normal station marker,
+binding-12 and the dual video driver. A bound HTTPS request succeeded.
+The Bluetooth daemon opened Marvell USB, but its live signature failed.
+A separate read-only mount of the sealed System volume verified at the
+same build, inode and length. One 4 KiB page differed in the first sample,
+zero in the next; live verification failed again after unmount. No recent
+current-boot SIGBUS or APFS page-in fault was found. A transient good
+result is not repair. Leave live hardware trials paused and recheck on Clean.
+
 ### After maintenance
 
 **December 27:** after the owner reported completing First Aid, the

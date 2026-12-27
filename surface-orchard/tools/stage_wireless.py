@@ -150,6 +150,9 @@ def check_relay(folder, files):
 
 
 def desktop(profile):
+    if profile == "hci.cfg":
+        from stage_mesh import HCI, check_hci
+        return HCI, check_hci
     if profile == "mesh.cfg":
         from stage_mesh import MESH, check as check_mesh
         return MESH, check_mesh

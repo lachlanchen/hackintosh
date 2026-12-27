@@ -114,8 +114,22 @@ def direct_entries(usb):
     for trial, expected, _ in direct_profiles().values():
         shortcut, folder = usb / (trial.slug + ".cfg"), usb / "SB2" / trial.slug
         if os.path.lexists(shortcut) or os.path.lexists(folder):
-            present.append((trial, 392 if isinstance(trial, PrimaryTrial) else 391, expected))
+            extra = isinstance(trial, PrimaryTrial) or trial.slug == "hci"
+            present.append((trial, 392 if extra else 391, expected))
+    slugs = {trial.slug for trial, _, _ in present}
+    if "hci" in slugs and "mesh" not in slugs:
+        raise ValueError("HCI requires the Mesh fallback")
     return present
+
+
+def mesh_variant(direct):
+    from camera_runtime import registry
+    from surface_bluetooth import selection
+    variant = [row for row in direct if row[0].slug == "hci"]
+    match = selection(registry("-c", "AppleUSBHostPort", 2))
+    if match not in ("selected", "original") or (match == "selected" and not variant):
+        raise ValueError("Cannot confirm the Mesh USB variant and matching recovery files")
+    return variant
 
 
 def check_usb(usb, *, recommend=True, live=None):
@@ -139,6 +153,9 @@ def check_usb(usb, *, recommend=True, live=None):
         from independent_devices import DESKTOP
         if live not in DESKTOP or len(selected) != 1 or recommend:
             raise ValueError("Need one matching desktop entry for a live check")
+        # The driver UUIDs cannot distinguish the optional codeless variant.
+        if live == "mesh.cfg":
+            selected.extend(mesh_variant(direct))
     has_cache_check = os.path.lexists(usb / "gpu")
 
     def isolation_present():
@@ -212,7 +229,9 @@ def check_usb(usb, *, recommend=True, live=None):
             print("Peer: macOS progress-bar stall reported. Do not retry that profile.")
         if direct[-1][0].slug in ("run", "visit", "steady"):
             print("Run, Visit and Steady: desktop stalls reported. Do not retry peer startup.")
-        if preferred and preferred.slug == "mesh":
+        if preferred and preferred.slug == "hci":
+            print("HCI is an optional Mesh variant. Verify with python3 -B tools/stage_mesh.py check --hci")
+        elif preferred and preferred.slug == "mesh":
             print('Mesh is an optional trial. Check helpers and recovery: ./orchard check-defaults --usb "$KINGSTON" --mesh')
         elif preferred and preferred.slug == "relay":
             print("Relay files matched. Check the installed helpers and recovery pair before boot:")
@@ -358,7 +377,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
     if desktop:
         if passed:
             if mesh:
-                print("Mesh inputs verified: configfile /mesh.cfg. Check Bluetooth transport after login.")
+                print("Mesh inputs verified. Previous blackout reported; not a boot recommendation.")
             elif relay:
                 print("Relay inputs verified: configfile /relay.cfg with no second hotkey. Recheck devices after login.")
             else:

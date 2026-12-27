@@ -25,8 +25,9 @@ was active but the Apple peer Wi-Fi interface was absent.
 No AirDrop transfer, Universal Clipboard,
 infrared video or GTX 1060 CUDA workload is confirmed.
 
-**Original Surface, macOS 24G720.** Use plain internal macOS for daily
-work. Do not retry Peer, Run, Visit or Steady. The last [Steady
+**Original Surface, macOS 24G720.** Plain boot retains the original
+drivers but has an intermittent [Bluetooth integrity problem](docs/references/STALLS.md#mesh-and-plain-restart).
+Use the verified Clean entry for maintenance. Do not retry Peer, Run, Visit or Steady. The last [Steady
 record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
@@ -46,9 +47,11 @@ and no new bus errors were found. Wi-Fi passed six HTTPS requests.
 Bluetooth did **not** power on: macOS selected PCIe despite a connected
 USB controller. Work and plain boot still select the suspect plugin.
 Do not interpret working audio there as a successful integrity check.
-The next [Mesh USB trial](docs/FUSION.md#mesh) tests earlier USB selection
-with the guarded peer station, passive infrared and GTX status driver.
-Not a daily replacement. Do not retry the earlier stalled profiles.
+[Mesh](docs/FUSION.md#mesh) selected USB and passed six Marvell HTTPS
+checks. A direct HCI command reached the real Bluetooth chip, but
+macOS left it powered off. The owner reported a subsequent blackout.
+The [HCI variant](docs/FUSION.md#hci) is a private build, not a
+verified physical fix or an installed boot entry.
 
 On the later [Work boot](docs/NATIVE-WIFI.md#early-usb-startup), Wi-Fi
 published at 103 seconds and passed a bound HTTPS request. The owner
