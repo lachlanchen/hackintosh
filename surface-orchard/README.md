@@ -31,13 +31,14 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
-**December 27: [startup update installed](docs/NATIVE-WIFI.md#station-readiness).**
-On the latest plain boot the station attached but stopped before the
-firmware request. Neither the native Wi-Fi interface nor the Bluetooth
-USB device appeared. The new plain and Work helpers tolerate a brief
-power or console transition without repeating hardware startup. Next
-boot not yet verified. Both color camera drivers and a single touchscreen
-client were present on this boot. These checks do not capture video.
+**December 27: [plain-boot radio startup verified](docs/NATIVE-WIFI.md#station-readiness).**
+The updated helper waited through a console change and published native
+Wi-Fi at 51 seconds. Apple's switch was on. Six of six HTTPS requests
+bound to the Marvell interface succeeded on one join over two minutes.
+The Bluetooth USB device and connected HCI transport appeared. This is
+not a pairing or audio test. Both color cameras were registered and
+one touchscreen client was active. This boot did not test USB Work,
+enhanced palm rejection or live video.
 
 **Hardware trials remain paused on the original Surface.** A
 [system file verification failure](docs/references/STALLS.md#bluetooth-system-file)
@@ -50,7 +51,8 @@ check. Use `./orchard bluetooth --health`. See the
 One Instant Hotspot attempt
 timed out over Bluetooth before Wi-Fi authentication. The new
 [Orchard Hotspot app](docs/DAILY-USE.md#iphone-hotspot) offers a manual
-WPA2 join, not a repair for Apple Continuity. No kernel driver or USB
+WPA2 join and an optional confirmed switch with an active backup route.
+It does not repair Apple Continuity. No kernel driver or USB
 profile was replaced by the startup update.
 
 **December 22:** two matching physical GTX 1060 ROM reads completed

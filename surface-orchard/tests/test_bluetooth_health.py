@@ -41,7 +41,7 @@ class ServiceHealth(unittest.TestCase):
                 self.assertIn("--all-architectures",run.call_args.args[0])
                 self.assertIn("-R=anchor apple",run.call_args.args[0])
             run.return_value = subprocess.CompletedProcess([], 0, stderr=b"")
-            for counts in ((1, 1, 0), (1, 0, 1)):
+            for counts in ((1, 1, 0), (1, 0, 1), (1, 0, 0)):
                 count.return_value = counts
                 self.assertFalse(health.check(str(UUID(int=1))))
             run.side_effect = subprocess.TimeoutExpired("private", 2)

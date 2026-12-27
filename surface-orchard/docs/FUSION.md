@@ -187,8 +187,12 @@ mapper, wrong OS or changed identity. The Apple power, AirPods and join
 policy tests do not pair or connect. Apple owns saved joins on native
 stations; the legacy Keychain worker is not the native join path.
 
-Both Wi-Fi builds matched, including 1,084 imports and 11 station events.
-The Terminal and button clients were each compiled twice, not run. Nothing from this
+After the [withdrawal fix](NATIVE-WIFI.md#desktop-peer-startup), both
+Wi-Fi builds matched, including 1,084 imports and 11 station events.
+The two power-fenced GTX builds matched the expected 325 boot imports.
+The temporary menu and request clients now target only the revised
+candidate in place of the earlier private build. The Terminal and button
+clients were each compiled twice, not run. Nothing from this
 directory is copied to USB or EFI. The installed login menu, live
 driver policies and the original Relay digests do not accept this
 experimental pair. [Queue and availability tests](NATIVE-WIFI.md#reference-comparisons)

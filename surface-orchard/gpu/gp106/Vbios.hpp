@@ -65,14 +65,16 @@ struct CacheGeometry {
     bool nested=false;
     bool opaquePreos=false;
     // Aggregate source/coverage differences only. No firmware words or offsets.
-    struct WordReview {
+    struct ProgramReview {
+        uint32_t tags=0, instructionWords=0, zeroWords=0, dataWords=0;
+    } preosProgram{};
+    struct WordReview : ProgramReview {
         struct Extra {
             uint32_t bytes=0, nonzero=0, claimed=0;
             bool overlapsToken=false;
         };
         Extra table{}, script{}, stagedOnly{};
         uint32_t trailingZeros=0, directCount=0;
-        uint32_t tags=0, instructionWords=0, zeroWords=0, dataWords=0;
         bool firstDevinit=false, available=false;
     } words{};
 #endif

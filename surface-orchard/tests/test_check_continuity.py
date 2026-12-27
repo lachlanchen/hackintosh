@@ -311,7 +311,12 @@ class Continuity(unittest.TestCase):
             self.assertEqual(c.observe(handoff_only=True), 0)
             health.return_value = False
             power.reset_mock()
-            self.assertEqual(c.observe(handoff_only=True), 77)
+            skipped = io.StringIO()
+            with contextlib.redirect_stdout(skipped), patch.object(c, "recent_offers", return_value=None):
+                self.assertEqual(c.observe(handoff_only=True, events=True), 77)
+            self.assertIn("Bluetooth power not queried: system service health", skipped.getvalue())
+            self.assertNotIn("Stable powered Surface Bluetooth:", skipped.getvalue())
+            log.assert_not_called()
             power.assert_not_called()
             health.return_value = True
             report.assert_not_called()

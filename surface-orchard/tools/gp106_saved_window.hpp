@@ -47,7 +47,7 @@ inline int report(firmware::Bytes b,bool window,bool review) {
     }
 #ifdef ORCHARD_HOST_PREOS
     if (g.nested) std::puts("PCI: primary and terminal EFI 1C20. Embedded NVIDIA E0 records 1C00.");
-    if (g.opaquePreos) std::puts("PRE_OS: no v1 interface. DEVINIT comparison only, not executable.");
+    if (g.opaquePreos) std::puts("PRE_OS: no v1 interface. No startup policy or execution.");
 #endif
     std::printf("E0 count: %u.\n",g.banks);
 #ifdef ORCHARD_EFI_PACKING
@@ -61,6 +61,11 @@ inline int report(firmware::Bytes b,bool window,bool review) {
         else for (unsigned bit=0;bit<sizeof(names)/sizeof(*names);++bit)
             if (g.conflicts&(1u<<bit)) std::printf("Packing concern: %s.\n",names[bit]);
 #ifdef ORCHARD_HOST_PREOS
+        const auto &pre=g.preosProgram;
+        if (pre.tags)
+            std::printf("PRE_OS host match: %u tags, %u instruction words (%u padding), %u initial data words.\n",
+                        pre.tags,pre.instructionWords,pre.zeroWords,pre.dataWords);
+        else if (g.nested && g.combined) std::puts("No complete PRE_OS program comparison.");
         if (g.nested && g.words.available) {
             auto extra=[](const char *kind, CacheGeometry::WordReview::Extra e) {
                 std::printf("%s: %u bytes beyond BIT length, %u nonzero, %u in other parsed ranges.\n",

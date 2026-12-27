@@ -13,6 +13,22 @@ import station_update as update
 
 
 class RefusalTests(unittest.TestCase):
+    def test_publication_requires_ordered_terminal_evidence(self):
+        claim = b"Orchard normal: claim, console=system, uptime=27s\n"
+        wait = b"Orchard normal: waiting before firmware: console, console=user, uptime=40s\n"
+        stable = b"Orchard normal: stable before firmware, console=system, uptime=46s\n"
+        request = b"Orchard normal: firmware request, console=system, uptime=48s\n"
+        port = b"Orchard normal: native port published, console=system, uptime=51s\n"
+        full = claim+wait+stable+request+port
+        for valid in (full, claim+request+port, b"old\n"+full, full+full):
+            self.assertEqual(update.publication_timing(valid), (27, 48, 51))
+            self.assertFalse(update.refusal(valid))
+        for bad in (port, full[:-1], full+claim, full+port, claim+stable+request+port,
+                    claim+wait+request+port, full.replace(b"51s", b"47s"), full.replace(b"51s", b"208s"),
+                    full.replace(b"system", b"private"), full.replace(b"console, ", b"unknown, "),
+                    claim+request+request+port, full.replace(stable,stable.replace(b"firmware",b"attachment"))):
+            self.assertIsNone(update.publication_timing(bad))
+
     def test_diagnostic_never_expands_installer_or_reports_an_arbitrary_log_line(self):
         claim = b"Orchard normal: claim, console=user, uptime=23s\n"
         wait = b"Orchard normal: waiting before firmware: console, console=unknown, uptime=25s\n"

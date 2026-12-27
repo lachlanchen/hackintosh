@@ -74,6 +74,45 @@ def startup_reason(tail):
     return None
 
 
+def publication_timing(tail):
+    """Only summarize a complete final attempt. Never use log text to authorize a driver."""
+    lines = tail.split(b"\n")
+    if len(lines) < 4 or lines[-1]:
+        return None
+    claim = next((i for i in range(len(lines)-2, -1, -1) if CLAIM.fullmatch(lines[i])), None)
+    if claim is None:
+        return None
+    start = previous = int(CLAIM.fullmatch(lines[claim])[2])
+    pending = None
+    requested = published = None
+    before_firmware = False
+    for line in lines[claim+1:-1]:
+        record = re.fullmatch(rb"Orchard normal: (.+), console=(?:system|user|unknown), uptime=([0-9]{1,9})s", line)
+        if not record or published is not None:
+            return None
+        event, tick = record[1], int(record[2])
+        if not previous <= tick <= start+180:
+            return None
+        previous = tick
+        if requested is not None:
+            if event != b"native port published":
+                return None
+            published = tick
+        elif event == b"firmware request" and pending is None:
+            requested = tick
+        elif pending and event == b"stable before " + pending:
+            pending = None
+        else:
+            wait = re.fullmatch(rb"waiting before (attachment|firmware): (power|console)", event)
+            if not wait or (pending and pending != wait[1]) or (before_firmware and wait[1] == b"attachment"):
+                return None
+            pending = wait[1]
+            before_firmware = pending == b"firmware"
+    if published is not None:
+        return start, requested, published
+    return None
+
+
 def stopped_attempt(data):
     session = data["boot_session"]
     require(startup_profile(data) == "normal" and data.get("marvell_controller_attached") is True and

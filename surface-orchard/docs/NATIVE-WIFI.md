@@ -1304,6 +1304,26 @@ Only `enable` instead of `review` replaces files. The guarded
 `python3 -B tools/station_update.py rollback` restores the immediate
 `-v2` predecessors, leaving the older `-v1` and `-login` backups intact.
 
+**First plain boot with the update.** The single claim was recorded
+at 27 seconds. The helper observed a console transition at 40 seconds,
+confirmed stability at 46 seconds, requested firmware at 48 seconds and
+published the port at 51 seconds. The older helper's generic stop does
+not establish that it saw the same transition. The post-boot check only
+reports timings from a complete, ordered final attempt in the trusted log.
+
+Apple Wi-Fi was powered and linked on channel 36. The driver showed one
+selection, one submission and one connection. Six HTTPS requests bound
+to that same Marvell join over two minutes returned 200 with a matching
+local address. The independent adapter stayed primary. No manual join
+was issued by the check. These requests were not a test of the phone.
+
+The iPhone owner reported seeing the Surface but not sending a file.
+In the first boot minute the Apple peer service ignored the station as
+non-Wi-Fi 337 ms after it was added. The BSD station role was Wi-Fi,
+but selected and active media were Ethernet. No AWDL pair was confirmed.
+Handoff listeners were present; no clipboard was read. Do not retry
+the firmware, rename the service or infer a transfer from discovery.
+
 ### Early normal startup
 
 **December 19 follow-up, normal and USB Work.** If the radio's PCI node
@@ -3322,6 +3342,19 @@ In both sanitizer configurations the four detaches finished, none of
 the interrupted binds advanced, and the five additional identity changes
 were refused. These tests cover the two bind waits, **not** every
 possible kernel lock order. They do not establish what froze the Surface.
+
+**December 27, guarded withdrawal, build only.** When both providers
+started returning the same replacement interface, the old guard accepted
+two of four replacement cases, including one after cancellation. Record
+the exact BSD handle as soon as preparation takes effect, even if the
+next check cancels publication. Only finalize that handle. Recheck the
+port after the finalizer returns; a replacement cannot complete the old
+withdrawal just by reusing its name, index and address.
+
+Both sanitizer configurations rejected all four substitutions. A fifth
+[test](../tests/peer_port.cpp) changes the port inside the finalizer.
+Restoring the original handle allows cleanup without a second finalizer
+call. This is a host test of cleanup, not a physical AirDrop session.
 
 Under `ORCHARD_PEER_STEADY`, the standby path in
 [PeerLifecycle](../radio/peer/PeerLifecycle.inc) prepares the port under

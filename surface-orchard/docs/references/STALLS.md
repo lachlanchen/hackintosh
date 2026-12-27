@@ -142,6 +142,16 @@ next launch. The stock cover had no enhanced guard marker. The USB
 controller was present but the service still failed verification.
 The same-boot comparison correctly refused a post-repair result.
 
+**December 27, next plain startup with the settled helpers.**
+The [station published](../NATIVE-WIFI.md#station-readiness) and both
+the Marvell USB function and Apple's HCI transport were present. The
+service launch count did not increase over 45 seconds. No new bus
+error was found, but strict verification of the installed Bluetooth
+executable still failed. The controller check reads the registry, not
+controller power, pairing or audio. Any current-boot SIGBUS now stops
+trial readiness even without an APFS diagnostic. The available full
+installers did not include 24G720. No system file was replaced.
+
 ## Steady desktop
 
 **December 22, 2026, 24G720.** The operator reported a stall, followed

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import re
 import time
 
-from orchard_postboot import report, run
+from orchard_postboot import registry, report, run
 from fusion_state import profile_name, UNKNOWN_PROFILE
 
 
@@ -67,6 +67,15 @@ def sample():
         profile=Combined(profile_name(row),row["fusion_trial"],row.get("fusion_next",""))
     return (row["boot_session"],profile,row["marvell_bluetooth_usb"],
             parse(run("/bin/launchctl","print","system/com.apple.bluetoothd").decode()))
+
+
+def hci_connected():
+    """IORegistry evidence only. Never query bluetoothd or infer controller power."""
+    nodes = registry("-c", "IOBluetoothHCIController", 1)
+    return (isinstance(nodes, list) and len(nodes) == 1 and isinstance(nodes[0], dict)
+            and nodes[0].get("IOObjectClass") == "IOBluetoothHCIController"
+            and nodes[0].get("CFBundleIdentifier") == "com.apple.iokit.IOBluetoothFamily"
+            and nodes[0].get("BluetoothTransportConnected") is True)
 
 
 def controller():

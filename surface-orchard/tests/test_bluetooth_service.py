@@ -12,6 +12,17 @@ import surface_bluetooth as hci
 
 
 class BluetoothServiceTests(unittest.TestCase):
+    def test_transport_requires_one_apple_controller_and_boolean(self):
+        hci = dict(IOObjectClass="IOBluetoothHCIController", CFBundleIdentifier="com.apple.iokit.IOBluetoothFamily",
+                   BluetoothTransportConnected=True)
+        with patch.object(bt,"registry") as read:
+            for invalid in ([], [None], [hci,hci], [hci | {"CFBundleIdentifier":"other"}],
+                            [hci | {"BluetoothTransportConnected":1}], [hci | {"BluetoothTransportConnected":False}]):
+                read.return_value = invalid
+                self.assertFalse(bt.hci_connected())
+            read.return_value = [hci]
+            self.assertTrue(bt.hci_connected())
+
     def test_only_observed_internal_port_can_be_labeled(self):
         match=plistlib.loads(hci.payload())
         self.assertNotIn("CFBundleExecutable",match)

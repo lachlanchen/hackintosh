@@ -4,7 +4,9 @@ import stat
 import subprocess
 from uuid import UUID
 
+from bluetooth_health import profiler_ready
 from check_airdrop import bluetooth_ready, linked_port
+from check_bluetooth import hci_connected
 from check_restart import route_present
 from check_startup import agent, camera_job, radio_job
 from check_station import connection, default_port, ipv4, join_generation
@@ -61,17 +63,24 @@ def startup(*, normal=False):
     claimed = token(data["boot_session"])
     dispatch = (trusted(RADIO/SCRIPT, COMBO_SCRIPT) or trusted(RADIO/SCRIPT, NORMAL_SCRIPT) or
                 (not normal and trusted(RADIO/SCRIPT, NATIVE_SCRIPT)))
+    usb = data.get("marvell_bluetooth_usb") is True
+    transport = usb and hci_connected()
+    power = transport and bluetooth_ready()
     checks = {
         "Native startup dispatch and successful job exit": dispatch and radio_job(),
         "This boot's one-shot claim recorded": claimed,
         "Firmware bands and matching Apple station": registered,
-        "Built-in Bluetooth USB and power": data.get("marvell_bluetooth_usb") and bluetooth_ready(),
+        "Marvell Bluetooth USB enumeration": usb,
+        "Apple Bluetooth HCI transport connected": transport,
+        "Built-in Bluetooth power verified": power,
         "Original camera startup policy": camera_job(),
         "Orchard menu and touch jobs": data.get("orchard_menu_running") and data.get("touch_agent_running"),
     }
     for name, ok in checks.items():
         print(("  OK: " if ok else "  CHECK: ") + name)
     if not all(checks.values()):
+        if transport and not power and not profiler_ready():
+            print("Bluetooth service health check failed. Power unknown, not necessarily off.")
         if not registered:
             if claimed:
                 print("Startup was claimed. Completion is not confirmed.")

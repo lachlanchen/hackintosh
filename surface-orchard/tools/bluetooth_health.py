@@ -58,7 +58,7 @@ def crash_count(boot, folder=REPORTS):
 def check(boot=None):
     status = signature()
     print("Apple bluetoothd signature:", status)
-    faults = False
+    crashes = pageins = mismatches = 0
     if boot is not None:
         try:
             crashes, pageins, mismatches = crash_count(UUID(str(boot)))
@@ -67,12 +67,13 @@ def check(boot=None):
             return False
         print(f"This boot, recent reports: SIGBUS={crashes}, APFS compressed page-in failures={pageins}, "
               f"data mismatches={mismatches}.")
-        faults = bool(pageins or mismatches)
     if status != "valid":
         print(UNVERIFIED)
-    if faults:
+    if pageins or mismatches:
         print("APFS read failure reported on this boot. Do not retry firmware or run hardware trials.")
-    return status == "valid" and not faults
+    elif crashes:
+        print("Bluetooth bus error on this boot. No APFS cause confirmed. Pause hardware trials.")
+    return status == "valid" and not (crashes or pageins or mismatches)
 
 
 def profiler_ready():

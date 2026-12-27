@@ -147,6 +147,7 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
     UInt32 *disableInPrepare=nullptr;
     bool expireInPrepare=false;
     void (*inPrepare)(void *)=nullptr;
+    void (*onFinalize)(void *)=nullptr;
 #endif
     bool stationAddress(uint8_t (&out)[6]) const {
         assert(current());
@@ -181,6 +182,9 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
         assert(queue->gated && n==network);
         ++finalizes;
         if (!hold) network=nullptr;
+#ifdef ORCHARD_PEER_BIND_GUARD
+        if (onFinalize) onFinalize(queue->checkpoint);
+#endif
     }
 };
 struct IOEthernetInterface: IOService {
@@ -446,6 +450,48 @@ static void check_group_port() {
 
 #ifdef ORCHARD_PEER_RELAY
 #ifdef ORCHARD_PEER_BIND_GUARD
+static bool withdrawalIdentity() {
+    unsigned wrong=0;
+    for (unsigned i=0;i<4;++i) {
+        Harness h;
+        h.bind();
+        assert(!h.port.attachToDataLinkLayer(0,nullptr));
+        h.port.state=kIONetworkInterfaceRegisteredState;
+        assert(h.advance() && h.advance() && h.step==2);
+        h.queue.expireOnExit=i&1;
+        assert(h.advance()==!(i&1));
+        assert(h.peer.prepares==1 && h.peer.network==&h.child);
+        Ifnet replacement=h.child; // even a reused index, unit and MAC are insufficient
+        h.port.fn=&replacement;
+        if (i&2) h.peer.network=&replacement;
+        const bool retired=h.port.quiesce();
+        wrong+=unsigned(retired || h.peer.finalizes!=0);
+        assert(!h.port.published() && !h.port.drained() && !h.port.leaves);
+        h.port.fn=&h.child;
+        if (!retired) h.peer.network=&h.child;
+        assert(h.port.quiesce());
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained() && h.port.leaves==1 && h.peer.finalizes==1);
+    }
+    // The finalizer can release its handle and change the port before returning.
+    Harness h;
+    h.bind();
+    assert(!h.attach());
+    h.queue.checkpoint=&h;
+    h.peer.onFinalize=[](void *ctx) {
+        auto &s=*static_cast<Harness *>(ctx);
+        s.port.fn=&s.sta;
+    };
+    assert(!h.port.quiesce() && !h.port.published() && !h.port.drained());
+    assert(h.peer.finalizes==1 && !h.peer.network && !h.port.leaves);
+    h.port.fn=&h.child;
+    assert(h.port.quiesce());
+    h.port.detachFromDataLinkLayer(0,nullptr);
+    assert(h.port.drained() && h.port.leaves==1 && h.peer.finalizes==1);
+    std::printf("Peer withdrawal: %u/4 incorrectly accepted replacements.\n",wrong);
+    return wrong==0;
+}
+
 static bool detachAcrossBind() {
     unsigned blocked=0, stale=0, cases=0;
     for (unsigned i=0;i<4;++i) {
@@ -626,6 +672,7 @@ int main() {
 #ifdef ORCHARD_PEER_BIND_GUARD
     if (!bindGuardCases()) return 8;
     if (!detachAcrossBind()) return 9;
+    if (!withdrawalIdentity()) return 10;
     bindIdentity();
 #endif
 #ifdef ORCHARD_PEER_RELAY

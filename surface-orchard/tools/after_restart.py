@@ -15,7 +15,7 @@ import check_startup as startup
 import check_station
 import touch_status
 import typing_status
-from check_bluetooth import controller
+from check_bluetooth import controller, hci_connected
 from orchard_postboot import report
 from review_normal_video import private_folder
 
@@ -125,6 +125,16 @@ def check(*, prepare=False):
         probe("Enhanced Type Cover guard marker", lambda: typing_status.check() == 0),
         probe("Marvell Bluetooth USB enumeration", lambda: data.get("marvell_bluetooth_usb") is True),
     ]
+    if data.get("marvell_bluetooth_usb") is True:
+        checks.append(probe("Apple Bluetooth HCI transport connected (not power or pairing)", hci_connected))
+    if data.get("marvell_interface_published") is True:
+        try:
+            from station_update import claim_tail, publication_timing
+            times = publication_timing(claim_tail(str(boot))[0])
+            if times:
+                print("Radio uptime: claim %ds, firmware request %ds, Wi-Fi published %ds." % times)
+        except ERRORS:
+            pass  # A missing timing record cannot negate a live port.
     if (data.get("marvell_controller_attached") is True and data.get("marvell_interface_published") is False
             and data.get("marvell_bluetooth_usb") is False):
         print("Controller attached without either radio function. Do not repeat firmware startup.")

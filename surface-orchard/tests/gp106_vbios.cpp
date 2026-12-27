@@ -793,8 +793,29 @@ static void checkNested() {
     checkNestedWords(b);
     CacheGeometry g{};
     assert(shadowRecord(b,g) && g.nested && g.opaquePreos && g.banks==2);
+    assert(g.preosProgram.tags==3 && g.preosProgram.instructionWords==192 &&
+           g.preosProgram.zeroWords==47 && g.preosProgram.dataWords==32);
     assert(g.biosData && g.init==0x3f0059 && g.combined==g.init &&
            g.check==CacheGeometry::Check::measured && g.conflicts==(tableTail|scriptTail|tableSpan));
+    // A second app is addressed independently. Changing its data base must
+    // not move DEVINIT or borrow the next byte to finish a partial word.
+    constexpr auto desc=nested::bank+preos+24576;
+    for (unsigned tail=0;tail<4;++tail) {
+        auto moved=b;
+        dword(moved,desc+40,256);
+        dword(moved,desc+44,128-tail);
+        checksum(moved,nested::bank,nested::second-nested::bank);
+        assert(shadowRecord(moved,g) && g.opaquePreos && g.words.tags==63);
+        assert(bool(g.conflicts&preosWord)==bool(tail));
+        assert(g.preosProgram.tags==(tail ? 0u : 3u));
+        assert(g.preosProgram.dataWords==(tail ? 0u : 32u));
+    }
+    for (unsigned field:{8u,16u,40u}) {
+        auto bad=b;
+        dword(bad,desc+field,field==8 ? 17*256+256 : field==16 ? 17*256+1 : 1);
+        checksum(bad,nested::bank,nested::second-nested::bank);
+        assert(shadowRecord(bad,g) && !g.combined && !g.preosProgram.tags);
+    }
 #ifdef ORCHARD_VBIOS_REFERENCE
     uint32_t ref[34]{};
     vbios_reference(b.data(),unsigned(b.size()),ref);

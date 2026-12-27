@@ -49,7 +49,9 @@ class NativeStartup(unittest.TestCase):
         with patch.object(audit, "report", return_value=data), patch.object(audit, "registry", return_value=[]), \
              patch.object(audit, "selected", return_value=True), patch.object(audit, "trusted", return_value=True), \
              patch.object(audit, "station_phase", return_value="station and port registered; traffic not tested"), \
-             patch.object(audit, "bluetooth_ready", return_value=True), patch.object(audit, "camera_job", return_value=True), \
+             patch.object(audit, "bluetooth_ready", return_value=True) as power, \
+             patch.object(audit, "hci_connected", return_value=True) as transport, \
+             patch.object(audit, "camera_job", return_value=True), \
              patch.object(audit, "radio_job", return_value=True) as job, patch.object(audit, "token") as token, \
              patch.object(audit, "connection") as link, patch("builtins.print"):
             token.return_value = False
@@ -59,6 +61,20 @@ class NativeStartup(unittest.TestCase):
             self.assertEqual(audit.check(), 77)
             link.assert_not_called()
             job.return_value = True
+            power.reset_mock()
+            transport.return_value = False
+            self.assertEqual(audit.check(), 77)
+            power.assert_not_called()
+            transport.return_value = True
+            power.return_value = False
+            with patch.object(audit, "profiler_ready", return_value=False), patch("builtins.print") as show:
+                self.assertEqual(audit.check(), 77)
+                show.assert_any_call("  OK: Marvell Bluetooth USB enumeration")
+                show.assert_any_call("  OK: Apple Bluetooth HCI transport connected")
+                show.assert_any_call("  CHECK: Built-in Bluetooth power verified")
+                show.assert_any_call("Bluetooth service health check failed. Power unknown, not necessarily off.")
+            link.assert_not_called()
+            power.return_value = True
             for result in (77, 0):
                 link.return_value = result
                 self.assertEqual(audit.check(), result)

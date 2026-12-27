@@ -42,7 +42,8 @@ also defaults to that loader. Pressing A selects manual diagnostics,
   usable in macOS for small regression workloads. It does not use the GTX
   1060 or support CUDA applications. The [attended GTX check](FUSION.md#extended-timed-menu)
   confirmed the private mapper and release of 12 direct host pages.
-  The board read did not confirm completion. No workload ran on the GTX.
+  Two later [board reads](NVIDIA-RESEARCH.md#surface-board-window)
+  matched. No workload ran on the GTX.
 - **Infrared:** The OV7251 returned its identity and a
   [640 x 480 RAW10 pattern](CAMERA.md#ir-vertical-pattern) on a lab build.
   This tested the receiver, not a scene, streaming or facial authentication.
@@ -54,11 +55,13 @@ also defaults to that loader. Pressing A selects manual diagnostics,
 must start for the original USB device to appear, macOS must select the
 right controller, and Apple's Bluetooth service must stay healthy. The
 [station update](NATIVE-WIFI.md#station-readiness) addresses startup
-timing only. On the observed plain boot neither radio appeared and
-the [system file](references/STALLS.md#after-maintenance) still failed
-verification. Do not change controller preferences to address either
-of these failures. A working separate network adapter does not verify
-the internal radio.
+timing only. After the update a plain boot showed the USB controller
+and a connected Apple HCI transport. The service had launched twice,
+with the same process for the next 45 seconds. The
+[system file](references/STALLS.md#after-maintenance) still failed
+verification. Do not change controller preferences to address this.
+The diagnostic skips Bluetooth power queries on a failed integrity check;
+this is not a report that the controller is off.
 
 **Surface Book 2, 24G720, 2026-12-20.** On Auto, macOS saw the original
 internal USB device `1286:204c`, but kept looking for a different internal
@@ -135,26 +138,40 @@ Xcode. It does not install a driver. **Find Networks** lists visible,
 uniquely named WPA2 Personal candidates, even while you are connected.
 It will not disconnect the current network.
 
-1. In build 6, type the exact iPhone name from **Settings > General >
+1. In build 8, type the exact iPhone name from **Settings > General >
    About > Name**, then click **Find Networks**. No password is needed
    for this check. The app checks that name even when other Wi-Fi
    networks appear. Missing, duplicate and mixed WPA2/WPA3 results are
    distinct. For mixed security, try the compatibility setting above and
    refresh. A matching entry is not a connection.
-2. Only after a match, disconnect just the current network in the
-   Apple Wi-Fi menu. Leave Wi-Fi on. **Do not do this over your only
-   remote connection.**
-3. Enter the iPhone's **Wi-Fi Password** in the secure field and click
-   **Join**.
+2. Enter the iPhone's **Wi-Fi Password** in the secure field and click
+   **Join**. If already connected, the app checks the hotspot and
+   backup adapter first. **Switch** explicitly releases the current Wi-Fi
+   connection. Cancel is the default. A failed join can leave Wi-Fi disconnected.
+3. If no backup route is available, the app will not disconnect Wi-Fi.
+   At the Surface, disconnect the old network in Apple's Wi-Fi menu
+   before trying Join. **Do not do this over your only remote connection.**
 
 Never put a password in chat, shell arguments or reports.
 macOS may request Location access
 for Wi-Fi identifiers. The app does not request coordinates, store
-credentials or automatically switch away from an active Wi-Fi link.
+credentials or switch away from an active Wi-Fi link without confirmation.
 
-Join never reuses a result from Find Networks. The helper rechecks
-the original Orchard station, requires it to stay unassociated through
-the final check, scans without a
+On this Surface switching requires the independent en1 link, primary
+IPv4 route and a usable address. This does not prove internet access.
+The approval expires in 30 seconds. The app checks the original access
+point again before leaving and requires two disconnected samples.
+It never disconnects twice. A rejoin, lost backup, changed access point
+or changed station stops the switch. Sleep cancels pending confirmation.
+To confirm the new connection the app checks the selected phone's
+access point again on association and after IPv4 appears. A different
+access point with the same name cannot confirm the switch.
+The backup route was observed on the live Mac. The switch and refusal
+cases were exercised with test inputs, not an actual phone join.
+
+Join never reuses a result from Find Networks or the switch confirmation.
+The helper rechecks the original Orchard station, requires it to stay
+unassociated through the final check, scans without a
 name filter, requires a single matching visible network and uses
 CoreWLAN for the join. The driver can perform its own directed
 confirmation during association. There is no fallback to an open

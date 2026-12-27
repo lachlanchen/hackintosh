@@ -1,6 +1,7 @@
 import CoreWLAN
 import Foundation
 import IOKit
+import SystemConfiguration
 
 // Only the existing Orchard station is eligible. Never toggle power, touch
 // the fallback adapter, change service order or ask a driver to load.
@@ -69,18 +70,62 @@ struct Station: Equatable {
         return Array(results)
     }
 
-    func join(_ name: Data, password: String) throws {
+    private func match(_ name: Data, for action: Action) throws -> CWNetwork {
+        let sites = try scan(for: action).compactMap { site in Choice(site).map { ($0, site) } }
+        return sites[try Choice.uniqueMatch(name, in: sites.map { $0.0 })].1
+    }
+
+    func backupReady() -> Bool {
+        guard port != "en1", let store = SCDynamicStoreCreate(nil, "OrchardHotspot" as CFString, nil, nil),
+              let route = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString)
+                as? [String: Any], route["PrimaryInterface"] as? String == "en1",
+              let link = SCDynamicStoreCopyValue(store, "State:/Network/Interface/en1/Link" as CFString)
+                as? [String: Any], link["Active"] as? Bool == true else { return false }
+        return Self.usableIPv4(on: "en1")
+    }
+
+    private func connected(_ wifi: CWInterface) throws -> AccessPoint? {
+        guard let state = Self.read(), state.station == self, wifi.interfaceName == port,
+              wifi.powerOn(), wifi.serviceActive() else { throw Issue.station }
+        guard backupReady() else { throw Issue.backup }
+        let ssid = wifi.ssidData(), bssid = wifi.bssid()
+        if !state.active && ssid == nil && bssid == nil { return nil }
+        guard state.active, let name = ssid, let address = bssid else { throw Issue.changed }
+        return try AccessPoint(name, address)
+    }
+
+    func prepareSwitch(to name: Data) throws -> HotspotSwitch {
+        let wifi = try interface(for: .browse)
+        guard let origin = try connected(wifi) else { throw Issue.changed }
+        guard origin.name != name else { throw Issue.already }
+        let site = try match(name, for: .browse)
+        guard try connected(wifi) == origin else { throw Issue.changed }
+        return try HotspotSwitch(origin, AccessPoint(name, site.bssid), now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func join(_ name: Data, password: String, switching plan: HotspotSwitch? = nil,
+              stillRequested: () -> Bool) throws {
         guard Choice.validName(name) else { throw Issue.name }
         guard Choice.validPassword(password) else { throw Issue.password }
+        if let plan {
+            let wifi = try interface(for: .browse)
+            try plan.release(to: name, now: { ProcessInfo.processInfo.systemUptime },
+                             current: { try connected(wifi) }, requested: stillRequested,
+                             leave: { wifi.disassociate() }, pause: { Thread.sleep(forTimeInterval: 0.25) })
+        }
+        guard stillRequested() else { throw Issue.cancelled }
         // Never submit a network from a browse scan, even if the old link just dropped.
-        let sites = try scan(for: .join).compactMap { site in Choice(site).map { ($0, site) } }
-        let index = try Choice.uniqueMatch(name, in: sites.map { $0.0 })
-        let site = sites[index].1
+        let site = try match(name, for: .join)
+        if let plan {
+            try plan.checkTarget(name, site.bssid)
+            guard backupReady() else { throw Issue.backup }
+        }
         let wifi = try interface(for: .join)
+        guard stillRequested() else { throw Issue.cancelled }
         try wifi.associate(to: site, password: password)
     }
 
-    private func usableIPv4() -> Bool {
+    private static func usableIPv4(on port: String) -> Bool {
         var first: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&first) == 0, let first else { return false }
         defer { freeifaddrs(first) }
@@ -105,16 +150,20 @@ struct Station: Equatable {
     }
 
     // Association can finish before DHCP. Never infer a link from another adapter.
-    func verify(_ name: Data) throws {
+    func verify(_ name: Data, switching plan: HotspotSwitch?) throws {
         guard let wifi = CWWiFiClient.shared().interface(withName: port) else { throw Issue.station }
         var matched = false
         for sample in 0...12 {
             guard let now = Self.read(), now.station == self, wifi.interfaceName == port else { throw Issue.station }
             if now.active, let connected = wifi.ssidData(), !connected.isEmpty {
                 guard connected == name else { throw Issue.changed }
+                try plan?.checkTarget(connected, wifi.bssid())
                 matched = true
-                if usableIPv4(), let final = Self.read(), final.station == self,
-                   final.active, wifi.ssidData() == name { return }
+                if Self.usableIPv4(on: port), let final = Self.read(), final.station == self,
+                   final.active, wifi.ssidData() == name {
+                    try plan?.checkTarget(name, wifi.bssid())
+                    return
+                }
             } else if matched { throw Issue.changed }
             if sample < 12 { Thread.sleep(forTimeInterval: 1) }
         }
@@ -122,7 +171,66 @@ struct Station: Equatable {
     }
 }
 
+struct AccessPoint: Equatable {
+    let name: Data
+    let address: String
+
+    init(_ name: Data, _ bssid: String?) throws {
+        guard Choice.validName(name), let id = bssid?.lowercased(), id.utf8.count == 17,
+              id.range(of: "^[0-9a-f][02468ace](:[0-9a-f]{2}){5}$", options: .regularExpression) != nil,
+              id != "00:00:00:00:00:00", id != "02:00:00:00:00:00" else { throw Issue.redacted }
+        self.name = name
+        address = id
+    }
+}
+
+// A user-confirmed switch may release only the exact link that was
+// present during the scan. Never disconnect a newly auto-joined network.
+struct HotspotSwitch {
+    let origin: AccessPoint
+    let target: AccessPoint
+    let observed: TimeInterval
+
+    init(_ origin: AccessPoint, _ target: AccessPoint, now: TimeInterval) throws {
+        guard origin.name != target.name && origin.address != target.address else { throw Issue.changed }
+        self.origin = origin
+        self.target = target
+        observed = now
+    }
+
+    func checkTarget(_ name: Data, _ bssid: String?) throws {
+        guard try AccessPoint(name, bssid) == target else { throw Issue.changed }
+    }
+
+    func release(to name: Data, now: () -> TimeInterval, current: () throws -> AccessPoint?,
+                 requested: () -> Bool, leave: () -> Void, pause: () -> Void) throws {
+        guard target.name == name, requested(), try current() == origin else { throw Issue.changed }
+        let start = now()
+        guard start >= observed, start - observed < 30, requested() else { throw Issue.cancelled }
+        leave()
+        var down = false, previous = start
+        for _ in 0..<16 {
+            pause()
+            let link = try current()
+            let tick = now()
+            guard requested(), tick >= previous, tick - start < 5 else { throw Issue.cancelled }
+            previous = tick
+            if let link {
+                guard !down, link == origin else { throw Issue.changed }
+            } else if down {
+                return
+            } else {
+                down = true
+            }
+        }
+        throw Issue.changed
+    }
+}
+
 enum Issue: String, Error {
+    case already = "Wi-Fi is already connected to this network."
+    case backup = "No active backup connection. Disconnect the current network in the Wi-Fi menu first."
+    case cancelled = "Switch cancelled or expired. No further request sent."
     case name = "Enter the name from Settings > General > About > Name."
     case changed = "The network changed. No further join attempted."
     case ip = "The Wi-Fi link is up. No usable IPv4 address yet."

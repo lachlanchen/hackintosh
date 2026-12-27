@@ -4771,6 +4771,17 @@ leave it unset for 1C35/36/37/75 and omit 1C20. Neither treating the
 missing table as definite firmware corruption nor skipping a board's
 thermal initialization is justified. No live transfer policy selected.
 
+**December 27, same saved Surface window.** The isolated program reader
+now checks the second application independently, including nonzero tag
+origins, partial use of the shared capacity and padding before the next
+record. PRE_OS matched 24 tags, 1,536 instruction words (40 padding)
+and 73 initial data words. This is a comparison of source bytes with
+the host-generated writes, not a comparison with device memory. The
+missing v1 interface and the DEVINIT table span and tail differences
+remain unresolved. The review still returns 77. No device layout or
+upload policy was changed. The GTX was absent from PCI on the next
+ordinary macOS boot.
+
 #### Controller status
 
 [Relay](FUSION.md#relay) replaces the capture payload with

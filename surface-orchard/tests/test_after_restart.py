@@ -30,6 +30,7 @@ class ReturnFromMaintenance(unittest.TestCase):
         self.signature = stub(audit.bluetooth_health, "signature", "valid")
         self.counts = stub(audit.bluetooth_health, "crash_count", (0, 0, 0))
         self.controller = stub(audit, "controller", 0)
+        self.transport = stub(audit, "hci_connected", True)
         self.touch = stub(audit.touch_status, "check", 0)
         self.guard = stub(audit.typing_status, "check", 0)
         self.files = stub(audit, "station_files", True)
@@ -143,6 +144,21 @@ class ReturnFromMaintenance(unittest.TestCase):
         self.guard.return_value = 77
         self.assertEqual(self.run_check(), 77)
         self.assertEqual(self.controller.call_count, 4)
+
+    def test_transport_not_power_and_timing_not_a_join(self):
+        self.restart()
+        self.signature.return_value = "invalid"
+        tail = (b"Orchard normal: claim, console=system, uptime=27s\n"
+                b"Orchard normal: firmware request, console=system, uptime=48s\n"
+                b"Orchard normal: native port published, console=system, uptime=51s\n")
+        with patch("station_update.claim_tail", return_value=(tail, None)), redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(audit.check(), 77)
+        self.assertIn("OK: Apple Bluetooth HCI transport connected", out.getvalue())
+        self.assertIn("claim 27s, firmware request 48s, Wi-Fi published 51s", out.getvalue())
+        self.controller.assert_not_called()
+        self.signature.return_value = "valid"
+        self.transport.return_value = False
+        self.assertEqual(self.run_check(), 77)
 
     def test_installed_files_do_not_certify_a_stopped_boot(self):
         self.restart()

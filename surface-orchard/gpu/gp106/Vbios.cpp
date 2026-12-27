@@ -580,6 +580,9 @@ bool surfaceCacheRecord(Bytes file) {
                 summary->conflicts=packingConflicts(reader);
 #ifdef ORCHARD_HOST_PREOS
                 if (summary->biosData) summary->words=compareSurfaceWords(reader,summary->conflicts,size.init);
+                if (summary->nested && summary->biosData && size.combined &&
+                    !(summary->conflicts&preosWord))
+                    compareSurfaceProgram(reader,l.preos,size.combined,summary->preosProgram);
 #endif
             }
         }

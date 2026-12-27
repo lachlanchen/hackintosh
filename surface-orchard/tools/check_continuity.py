@@ -446,7 +446,8 @@ def observe(*, events=False, handoff_only=False):
     healthy = bool(boot) and bluetooth_health.check(boot)
     original = station()
     port = usb()
-    powered = peer.powered_controller() if healthy and visible and port in ("original", "selected") else None
+    check_power = healthy and visible and port in ("original", "selected")
+    powered = peer.powered_controller() if check_power else None
     first = listeners() if handoff_only else None
     processes = agents()
     settings = preferences()
@@ -456,14 +457,19 @@ def observe(*, events=False, handoff_only=False):
     print("Sharing, Rapport, user activity services running:", *processes)
     print("System Bluetooth preference:", single_instance())
     offers = recent_offers(boot, first[2][0]) if events and first else None
-    history = startup(service.pid) if events and service.running else None
+    history = startup(service.pid) if events and powered and service.running else None
     early = peer_startup(boot, original[0][0]) if events and original[0] and not handoff_only else None
     later, _, present, current = bt.sample()
     stable = bool(boot and later == boot and visible and present and powered and
                   service == current and current.running and current.pid > 1 and
                   port == usb() and powered == peer.bluetooth_identity())
-    print("Stable powered Surface Bluetooth:", stable)
-    if events:
+    if not healthy:
+        print("Bluetooth power not queried: system service health check failed.")
+    elif not check_power:
+        print("Bluetooth power not queried: Surface controller not identified.")
+    else:
+        print("Stable powered Surface Bluetooth:", stable)
+    if events and check_power:
         if stable and history:
             print("Current Bluetooth service, first minute:",
                   "; ".join(f"{key}: {history[key]}" for key in TOKENS))

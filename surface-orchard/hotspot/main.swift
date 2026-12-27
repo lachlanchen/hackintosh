@@ -16,12 +16,15 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private enum Intent { case find, join }
     private var pendingPermission: Intent?
     private var busy = false
+    private var request = UUID()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         prepareWindow()
         location.delegate = self
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(clear),
             name: NSWorkspace.willSleepNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(clear),
+            name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -87,6 +90,8 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     @objc private func clear() {
         pendingPermission = nil
+        request = UUID()
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
         window.endEditing(for: nil)
         password.stringValue = ""
     }
@@ -151,14 +156,14 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if !typed.isEmpty {
             do {
                 _ = try Choice.uniqueMatch(typed, in: choices)
-                update(active ? "Matching WPA2 network found. Disconnect the current network first. Leave Wi-Fi on."
+                update(active ? "Matching WPA2 network found. Join will ask before switching Wi-Fi."
                               : "Matching WPA2 network found. Not connected yet.")
             } catch { update(Issue.description(error)) }
             return
         }
         if choices.isEmpty { update(Issue.missing.rawValue) }
         else if list.isEmpty { update("No unique WPA2 network. Try Maximize Compatibility on the iPhone.") }
-        else if active { update(Issue.active.rawValue) }
+        else if active { update("Wi-Fi is connected. Join will ask before switching networks.") }
         else { update("Showing WPA2 networks with unique names.") }
     }
     @objc private func connect() {
@@ -170,7 +175,6 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             return
         }
         guard let current = Station.read() else { clear(); update(Issue.station.rawValue); return }
-        guard !current.active else { clear(); update(Issue.active.rawValue); return }
         let secret = password.stringValue
         guard Choice.validPassword(secret) else {
             update(Issue.password.rawValue)
@@ -179,13 +183,52 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
         guard permitted(.join) else { return }
         clear()
+        let id = request
+        let start = current.station
+        guard current.active else {
+            submit(id, start, name, secret, nil)
+            return
+        }
+        update("Checking the hotspot and backup connection…", busy: true)
+        worker.async {
+            do {
+                let plan = try start.prepareSwitch(to: name)
+                DispatchQueue.main.async {
+                    guard self.request == id, self.window.isVisible else {
+                        self.update(Issue.cancelled.rawValue)
+                        return
+                    }
+                    let alert = NSAlert()
+                    alert.messageText = "Switch Wi-Fi networks?"
+                    alert.informativeText = "The Surface will leave the current Wi-Fi network to join the selected hotspot. The backup adapter will stay connected."
+                    alert.addButton(withTitle: "Cancel")
+                    alert.addButton(withTitle: "Switch")
+                    self.update("Waiting for confirmation…", busy: true)
+                    alert.beginSheetModal(for: self.window) { response in
+                        guard response == .alertSecondButtonReturn, self.request == id else {
+                            self.update(Issue.cancelled.rawValue)
+                            return
+                        }
+                        self.submit(id, start, name, secret, plan)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak alert] in
+                        if let sheet = alert?.window, self.window.attachedSheet === sheet {
+                            self.window.endSheet(sheet, returnCode: .cancel)
+                        }
+                    }
+                }
+            } catch { self.failure(error) }
+        }
+    }
+    private func submit(_ id: UUID, _ start: Station, _ name: Data, _ secret: String, _ plan: HotspotSwitch?) {
         update("Joining Wi-Fi…", busy: true)
         worker.async {
             do {
-                let start = current.station
-                try start.join(name, password: secret)
+                try start.join(name, password: secret, switching: plan) {
+                    DispatchQueue.main.sync { self.request == id && self.window.isVisible && self.authorized }
+                }
                 DispatchQueue.main.async { self.update("Checking the Wi-Fi link and IP address…", busy: true) }
-                try start.verify(name)
+                try start.verify(name, switching: plan)
                 DispatchQueue.main.async { self.update("Connected with IPv4. Internet access not tested.") }
             } catch { self.failure(error) }
         }
@@ -224,7 +267,7 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         show([other, mixed, phone], active: false)
         precondition(status.stringValue == Issue.ambiguous.rawValue && networks.numberOfItems == 1)
         show([phone], active: true)
-        precondition(status.stringValue.contains("Leave Wi-Fi on."))
+        precondition(status.stringValue.contains("ask before switching"))
         show([phone], active: false)
         precondition(status.stringValue.contains("Not connected yet."))
         precondition(networks.stringValue == "Test phone" && password.stringValue == "Example123")
@@ -233,11 +276,13 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         precondition(networks.numberOfItems == 1 && join.isEnabled)
         networks.stringValue = ""
         show([other], active: true)
-        precondition(status.stringValue == Issue.active.rawValue && networks.stringValue.isEmpty)
+        precondition(status.stringValue.contains("ask before switching") && networks.stringValue.isEmpty)
         update("Pending", busy: true)
         precondition(!networks.isEnabled && !join.isEnabled && !password.isEnabled)
         update("Done")
+        let old = request
         clear()
+        precondition(request != old)
         precondition(networks.isEnabled && password.isEnabled && password.stringValue.isEmpty)
         precondition(!window.isVisible && pendingPermission == nil)
     }
@@ -258,8 +303,9 @@ if CommandLine.arguments == [CommandLine.arguments[0], "--probe"] {
         _ = try current.station.interface(for: .browse)
         _ = try current.station.interface(for: .join)
     } catch Issue.active {
-        print("Active link; browsing available, join blocked. No scan or change.")
-        exit(77)
+        print("Active link; switching requires confirmation. Backup route:", current.station.backupReady())
+        print("No scan, disconnection or join.")
+        exit(0)
     } catch { print("Station not ready"); exit(77) }
     print("Native station ready. No scan, password or association.")
     exit(0)

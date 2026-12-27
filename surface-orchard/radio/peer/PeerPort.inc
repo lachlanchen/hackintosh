@@ -204,14 +204,20 @@ IOReturn OrchardPeerPort::gated(Step step) {
 #endif
         if (requested==Step::withdraw) {
             if (!self->prepared) return kIOReturnNotReady;
-            if (p->getBSDInterface()) {
 #ifdef ORCHARD_PEER_BIND_GUARD
-                auto fn=self->getIfnet();
+            // Both providers can now point at a replacement. Only the
+            // exact handle prepared by this port can be finalized here.
+            auto fn=self->getIfnet();
+            if (!fn || self->assigned!=fn) return kIOReturnNotReady;
 #endif
+            if (p->getBSDInterface()) {
                 if (!fn || p->getBSDInterface()!=fn) return kIOReturnNotReady;
                 p->finalizeBSDInterface(fn,0);
                 if (p->getBSDInterface()) return kIOReturnNotReady;
             }
+#ifdef ORCHARD_PEER_BIND_GUARD
+            if (self->getIfnet()!=fn) return kIOReturnNotReady;
+#endif
             self->prepared=false;
             self->assigned=nullptr;
             self->running=0;
@@ -242,6 +248,9 @@ IOReturn OrchardPeerPort::gated(Step step) {
         const auto result=p->prepareBSDInterface(fn,0);
         self->prepared=p->getBSDInterface()==fn;
 #ifdef ORCHARD_PEER_BIND_GUARD
+        // A partially successful or cancelled preparation also owns its
+        // withdrawal. Recording the handle does not publish the interface.
+        if (self->prepared) self->assigned=fn;
         if (!request.check->current() || !self->sameChild(fn)) return kIOReturnNotReady;
 #endif
         orchard::wifi::PeerPortReport report{};
@@ -255,8 +264,8 @@ IOReturn OrchardPeerPort::gated(Step step) {
 #endif
             !orchardPeerDown(fn) || __atomic_load_n(&self->closed,__ATOMIC_ACQUIRE))
             return kIOReturnNotReady;
-        self->assigned=fn;
 #ifndef ORCHARD_PEER_BIND_GUARD
+        self->assigned=fn;
         self->index=ifnet_index(fn);
         self->unit=ifnet_unit(fn);
         __atomic_store_n(&self->attached,true,__ATOMIC_RELEASE);
