@@ -246,11 +246,94 @@ import Foundation
     }
 #endif
 
+#if ORCHARD_SETTLED
+    static func powerWindows() throws {
+        typealias Block = StationWindow.Block
+        let pending = Owner(pci: 1, gate: 2, controller: nil)
+        let idle = Owner(pci: 1, gate: 2, controller: 3)
+        var samples = 0, owners = 0
+        // Ignore a transient console gap but never forget the first gate.
+        for change in [false, true] {
+            samples = 0
+            owners = 0
+            let selected = try? StationWindow.preclaim(deadline: 180, now: { 0 }, pause: {}, ready: {
+                samples += 1
+                return samples == 2 ? .console : nil
+            }, owner: {
+                owners += 1
+                return change && owners > 1 ? Owner(pci: 1, gate: 4, controller: nil) : pending
+            }, note: { precondition($0 == .console) })
+            precondition(change ? selected == nil && owners == 2 : selected == pending && owners == 3)
+        }
+
+        // Reproduce the short post-attach gap at all three check boundaries.
+        // No new claim, reattachment or upload, regardless of delay.
+        var cases = 0
+        for block in [Block.power, .console] {
+            for at in 1...3 {
+                for missing in 0...31 {
+                    var stage = 0, claims = 0, attaches = 0, starts = 0, reads = 0
+                    var clock = 0.0
+                    do {
+                        try StationBoot.start(inspect: { $0 ? idle : pending }, environment: {
+                            stage += 1
+                            let expected = stage > 1 ? idle : pending
+                            var remaining = stage == at ? missing : 0
+                            let waited = try StationWindow.settle(expected, deadline: 180, now: { clock },
+                                pause: { clock += 1 }, ready: {
+                                    guard remaining > 0 else { return nil }
+                                    remaining -= 1
+                                    return block
+                                }, owner: { expected }, note: { precondition($0 == block) })
+                            precondition(waited == (stage == at && missing > 0))
+                        }, waitForLogin: {}, claim: { claims += 1 }, attach: { attaches += 1 },
+                           status: { reads += 1; return pristine }, startCore: { starts += 1 })
+                        precondition(missing < 29 && starts == 1 && reads == 1)
+                        precondition(clock == Double(missing > 0 ? missing + 1 : 0))
+                    } catch Block.deadline {
+                        precondition(missing >= 29 && starts == 0 && stage == at)
+                    }
+                    precondition(claims == attaches && claims == (at == 1 && missing >= 29 ? 0 : 1))
+                    cases += 1
+                }
+            }
+        }
+        for reason in Block.allCases where !reason.transient {
+            let result = try? StationWindow.settle(idle, deadline: 180, now: { 0 },
+                pause: { fatalError("unexpected wait") }, ready: { reason },
+                owner: { fatalError("unexpected device access") }, note: { _ in })
+            precondition(result == nil)
+        }
+        for changed in [pending, Owner(pci: 4, gate: 2, controller: 3),
+                        Owner(pci: 1, gate: 4, controller: 3), Owner(pci: 1, gate: 2, controller: 4)] {
+            for at in 1...3 {
+                var i = 0
+                let result = try? StationWindow.settle(idle, deadline: 180, now: { 0 }, pause: {},
+                    ready: { i == 0 ? .power : nil }, owner: { i += 1; return i == at ? changed : idle },
+                    note: { _ in })
+                precondition(result == nil && i == at)
+            }
+        }
+        var clock = 19.0
+        let late = try? StationWindow.settle(idle, deadline: 20, now: { clock }, pause: {},
+            ready: { nil }, owner: { clock += 1; return idle }, note: { _ in })
+        precondition(late == nil)
+        var polls = 0
+        let stuck = try? StationWindow.settle(idle, deadline: 20, now: { 1 }, pause: {},
+            ready: { polls += 1; return .power }, owner: { idle }, note: { _ in })
+        precondition(stuck == nil && polls == 31)
+        print("Readiness: \(cases) power/console windows, 12 owner changes, hard stops and deadlines passed.")
+    }
+#endif
+
     static func main() {
         fixture()
         sequence()
 #if ORCHARD_EARLY
         try! early()
+#endif
+#if ORCHARD_SETTLED
+        try! powerWindows()
 #endif
         print("Station boot policy, simulated one-shot failures and PCI identity changes passed.")
     }

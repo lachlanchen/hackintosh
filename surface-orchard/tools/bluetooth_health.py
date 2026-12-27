@@ -75,6 +75,18 @@ def check(boot=None):
     return status == "valid" and not faults
 
 
+def profiler_ready():
+    """A launchd PID alone can also mean the service is in a crash loop."""
+    if signature() != "valid":
+        return False
+    try:
+        boot = UUID(subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"],
+                                            text=True, timeout=4).strip())
+        return bool(boot.int) and not any(crash_count(boot))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return False
+
+
 def system_profile(*sections, timeout):
     # system_profiler itself spawns a per-section reader. A timeout on the
     # parent alone left copies blocked in Bluetooth after a daemon crash.
@@ -85,6 +97,8 @@ def system_profile(*sections, timeout):
                                       stderr=subprocess.DEVNULL, timeout=4)
         return parse(raw.decode())
 
+    if not profiler_ready():
+        raise ValueError("Bluetooth system verification failed. No profiler started.")
     before = service()
     if not before.running or before.pid <= 1:
         raise ValueError("Bluetooth service is not running. No profiler started.")

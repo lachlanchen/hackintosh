@@ -11,6 +11,7 @@ import bluetooth_health
 import camera_runtime as camera
 import check_defaults as defaults
 import check_native_startup as native
+import check_startup as startup
 import check_station
 import touch_status
 import typing_status
@@ -62,6 +63,17 @@ def video(data):
     return camera.camera_state(data, build, build) == camera.DUAL_VIDEO and defaults.camera_job()
 
 
+def station_files():
+    if not startup.radio_files() or not native.trusted(startup.RADIO / native.SCRIPT, startup.COMBO_SCRIPT):
+        return False
+    for usb, name in ((False, "normal-boot"), (True, "native-boot")):
+        pins = startup.early_files(usb=usb)
+        version = ("settled" if pins.get(name) == startup.SETTLED_PINS[name] else
+                   "early" if pins else "login")
+        print(f"Installed {name}: {version}.")
+    return True
+
+
 def integrity(boot):
     signature = bluetooth_health.signature()
     crashes, failures, mismatches = bluetooth_health.crash_count(boot)
@@ -101,15 +113,28 @@ def check(*, prepare=False):
 
     healthy = probe("Apple Bluetooth system file and recent reports", lambda: integrity(boot))
     checks = [
-        probe("Wi-Fi startup job, boot claim and menu power observation", lambda: (
-            defaults.dispatch() and defaults.menu() and native.token(str(boot)) and
-            native.power_observed(str(boot)) and data.get("orchard_menu_running") is True)),
+        probe("Installed Wi-Fi and Bluetooth startup files", station_files),
+        probe("Radio job completed successfully this boot", defaults.dispatch),
+        probe("One station startup claimed this boot", lambda: native.token(str(boot))),
+        probe("Native station published", lambda: data.get("marvell_interface_published") is True),
+        probe("Apple Wi-Fi menu power observation this boot", lambda: (
+            defaults.menu() and native.power_observed(str(boot)) and data.get("orchard_menu_running") is True)),
         probe("Native Marvell link and IPv4, no internet request", wifi),
         probe("Front and rear video driver idle, matched active extension", lambda: video(data)),
         probe("Touchscreen login owner", lambda: touch_status.check() == 0),
         probe("Enhanced Type Cover guard marker", lambda: typing_status.check() == 0),
         probe("Marvell Bluetooth USB enumeration", lambda: data.get("marvell_bluetooth_usb") is True),
     ]
+    if (data.get("marvell_controller_attached") is True and data.get("marvell_interface_published") is False
+            and data.get("marvell_bluetooth_usb") is False):
+        print("Controller attached without either radio function. Do not repeat firmware startup.")
+        try:
+            from station_update import claim_tail, startup_reason
+            reason = startup_reason(claim_tail(str(boot))[0])
+            if reason:
+                print("Station stopped before firmware:", reason)
+        except ERRORS:
+            pass  # Optional evidence: never infer a reason from a previous boot.
     if not prepare and healthy and data.get("marvell_bluetooth_usb") is True:
         checks.append(probe("Bluetooth controller power", lambda: controller() == 0))
         healthy = probe("Apple Bluetooth system file and reports after power check", lambda: integrity(boot))

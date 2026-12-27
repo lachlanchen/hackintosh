@@ -2,6 +2,12 @@
 // No service open. No policy value, frequency or command body from userland.
 #include "../../gpu/gp106/RequestDesktop.h"
 #include "../../fusion/ServiceAbsence.h"
+#ifdef ORCHARD_PEER_DIALOG
+#if !defined(ORCHARD_PEER_RELAY) || !defined(ORCHARD_PEER_STEADY)
+#error "On-screen approval is only available for the recorded Relay transaction"
+#endif
+#include "../../tools/DeviceConsent.h"
+#endif
 #ifdef ORCHARD_PEER_STEADY
 #include "../../tools/ConsoleSession.h"
 #include "PeerRequestRecord.h"
@@ -166,10 +172,18 @@ static int startRecorded(void) {
     const uint64_t began=clock_gettime_nsec_np(CLOCK_MONOTONIC);
     if (!began || fstat(STDOUT_FILENO,&st) || !attended(st.st_uid) || !observer() ||
         !peerProgress(STDOUT_FILENO,st.st_uid,&cursor,"prompt\n")) return 77;
+#ifdef ORCHARD_PEER_DIALOG
+    if (!orchardLocalConfirm(STDERR_FILENO, CFSTR("Orchard: start the AirDrop interface once?"),
+        CFSTR("This may freeze the Mac. Continue only at the Surface with work saved, screen visible, "
+              "cameras closed, lights off, base, charger and separate network connected. "
+              "No file will be sent. No automatic retry."), CFSTR("Start Once"))) return 77;
+#else
     fprintf(stderr,"At the Surface: work saved, screen visible, AC, base and en1 connected, Camera closed, lights off.\n"
                    "May freeze the Mac. Type PEER for a single attempt. No automatic retry.\n");
     char answer[16]={0};
-    if (!fgets(answer,sizeof(answer),stdin) || strcmp(answer,"PEER\n") || !attended(st.st_uid) ||
+    if (!fgets(answer,sizeof(answer),stdin) || strcmp(answer,"PEER\n")) return 77;
+#endif
+    if (!attended(st.st_uid) ||
         clock_gettime_nsec_np(CLOCK_MONOTONIC)-began>=60000000000ULL ||
         !peerProgress(STDOUT_FILENO,st.st_uid,&cursor,"confirmed\n")) return 77;
     io_service_t card=uniqueService("MarvellW8897Controller"), pump=worker(card);
@@ -254,6 +268,9 @@ static int run(io_service_t card,io_service_t pump,bool request) {
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
+#ifdef ORCHARD_PEER_DIALOG
+        if (argc==2 && !strcmp(argv[1],"--check-console")) return orchardLocalUser() ? 0 : 77;
+#endif
 #ifdef ORCHARD_PEER_STEADY
         if (argc==2 && !strcmp(argv[1],"--start-recorded")) return startRecorded();
         if (argc!=1) return 2;

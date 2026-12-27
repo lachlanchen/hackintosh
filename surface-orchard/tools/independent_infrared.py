@@ -173,6 +173,17 @@ def handoff(session, identity, seal, build, team):
     return view_once(session, identity)
 
 
+def local_console(actions):
+    # The pinned helper returns before IOService lookup on this path. A sudo
+    # timestamp check can fail even when this exact noninteractive command works.
+    guard = actions["ir-pulse"][0]
+    for prefix in ([], ADMIN):
+        require(actions == local_tools(), "IR dialog helpers changed. No light requested.")
+        require(subprocess.run([*prefix, guard, "--check-console"], stdin=subprocess.DEVNULL,
+                               timeout=5).returncode == 0,
+                "Need an unlocked local console and authorized IR helper. No light requested.")
+
+
 def prepare_still(first, *, viewer=False, local=False):
     require(not local or viewer, "Local consent requires the viewer")
     session, identity, status = first
@@ -188,15 +199,13 @@ def prepare_still(first, *, viewer=False, local=False):
         from surface_orchard import formats
         require(viewer_seal() == seal and formats(build, "sealed") == 0,
                 "Expected signed viewer and all three camera formats. No indicator request.")
-    require(subprocess.run(["/usr/bin/sudo", "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
-            "Use sudo -v in the local terminal before this test")
+    if not local:
+        require(subprocess.run(["/usr/bin/sudo", "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
+                "Use sudo -v in the local terminal before this test")
     actions = local_tools() if local else INFRARED
     graphics_health.trial_check(session)
     if local:
-        guard = actions["ir-pulse"][0]
-        for prefix in ([], ADMIN):
-            require(subprocess.run([*prefix, guard, "--check-console"], timeout=5).returncode == 0,
-                    "Need an unlocked local console. No light requested.")
+        local_console(actions)
     if viewer:
         # Selecting an input does not request a frame. Do this
         # before either the indicator deadline or the exposure deadline starts.
@@ -221,7 +230,7 @@ def prepare_still(first, *, viewer=False, local=False):
         require(snapshot() == (session, identity, before), "Camera or boot changed. No further request.")
         if local:
             require(actions == local_tools(), "IR dialog helpers changed. Do not retry.")
-            result = subprocess.run([*ADMIN, *actions[action]], timeout=60)
+            result = subprocess.run([*ADMIN, *actions[action]], stdin=subprocess.DEVNULL, timeout=60)
             if result.returncode == 77:
                 print("Local consent cancelled or camera unavailable. No further step.")
                 return 77

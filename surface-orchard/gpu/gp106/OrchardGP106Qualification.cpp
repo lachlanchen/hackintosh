@@ -1,6 +1,9 @@
 #include "Qualification.hpp"
 #include "PhysicalCard.hpp"
 #include "MapperSession.hpp"
+#ifdef ORCHARD_PMU_FENCED
+#include "IdentityFence.hpp"
+#endif
 #ifdef ORCHARD_HOST_SURVEY
 #ifndef ORCHARD_DOMAIN_LEASE
 #error "Host survey requires a held, power-aware device mapper"
@@ -224,7 +227,14 @@ struct CheckedSession : Session {
     }
     orchard::Config sample() {
         if (stillBound()) {
+#ifdef ORCHARD_PMU_FENCED
+            const auto c=orchard::quietConfig(*pci,[&] {
+                return window.running() && !client->isInactive() && client->getProvider()==pci &&
+                    !pci->isInactive() && window.running();
+            });
+#else
             const auto c=Session::sample();
+#endif
             if (orchard::same(c,expected)) return c;
         }
         return {false,0xffff,-1};
@@ -326,7 +336,11 @@ IOReturn OrchardGP106Qualification::identifyOnce(IOPCIDevice *pci) {
     const char *state, *detail;
     bool dropped;
     {
+#ifdef ORCHARD_PMU_FENCED
+        orchard::IdentityFence<PhysicalCard> card{pci,this,window,nowNs};
+#else
         PhysicalCard card{pci,this};
+#endif
 #ifdef ORCHARD_POWER_DRAIN
         state=orchard::identify(card,e,window,true);
 #else
@@ -337,7 +351,16 @@ IOReturn OrchardGP106Qualification::identifyOnce(IOPCIDevice *pci) {
     }
     orchard::Config closed{false,0xffff,-1};
     if (dropped && e.read && e.changed && e.restored && !isInactive() && getProvider()==pci &&
-        !pci->isOpen() && supported(pci) && binding.ready(systemMapper())) closed=orchard::pciState(pci);
+        !pci->isOpen() && supported(pci) && binding.ready(systemMapper())) {
+#ifdef ORCHARD_PMU_FENCED
+        closed=orchard::quietConfig(*pci,[&] {
+            return window.running() && !isInactive() && getProvider()==pci && !pci->isInactive() &&
+                !pci->isOpen() && window.running();
+        });
+#else
+        closed=orchard::pciState(pci);
+#endif
+    }
 #ifdef ORCHARD_POWER_DRAIN
     const bool ok=window.running() && orchard::Qualification::confirmed(e,closed);
 #else

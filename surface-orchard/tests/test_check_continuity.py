@@ -297,7 +297,7 @@ class Continuity(unittest.TestCase):
         preference = mock(c, "handoff", return_value="enabled")
         log = mock(c, "startup", return_value={"successful starts": 5})
         startup = mock(c, "peer_startup", return_value="ignored as non-Wi-Fi")
-        mock(c.peer, "powered_controller", return_value=99)
+        power = mock(c.peer, "powered_controller", return_value=99)
         mock(c.peer, "bluetooth_identity", return_value=99)
         registry = mock(c.peer, "registry", return_value=[{}])
         link = mock(c.peer, "linked_port", return_value=("en5", (1, 2), "OrchardPort"))
@@ -310,7 +310,9 @@ class Continuity(unittest.TestCase):
             listeners.assert_not_called()
             self.assertEqual(c.observe(handoff_only=True), 0)
             health.return_value = False
+            power.reset_mock()
             self.assertEqual(c.observe(handoff_only=True), 77)
+            power.assert_not_called()
             health.return_value = True
             report.assert_not_called()
             startup.assert_not_called()

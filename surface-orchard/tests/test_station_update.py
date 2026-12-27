@@ -1,0 +1,149 @@
+from hashlib import sha256
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import check_startup as check
+import native_startup as startup
+import station_update as update
+
+
+class RefusalTests(unittest.TestCase):
+    def test_diagnostic_never_expands_installer_or_reports_an_arbitrary_log_line(self):
+        claim = b"Orchard normal: claim, console=user, uptime=23s\n"
+        wait = b"Orchard normal: waiting before firmware: console, console=unknown, uptime=25s\n"
+        end = b"Orchard normal: stopped: cameraClient. No retry., console=user, uptime=29s\n"
+        for record in (claim+end, claim+wait+end, b"old\n"+claim+wait+end):
+            self.assertEqual(update.startup_reason(record), "cameraClient")
+            self.assertFalse(update.refusal(record))
+        self.assertIn("unknown", update.startup_reason(claim+update.STOP+b"\n"))
+        for record in (end, claim+wait+end[:-1], claim+end+b"\n", claim+b"other\n"+end,
+                       claim+wait+end.replace(b"29s", b"24s"), claim+end.replace(b"29s", b"22s"),
+                       claim+end.replace(b"cameraClient", b"private"), claim+end.replace(b"normal", b"USB"),
+                       claim+wait.replace(b"waiting before firmware: console", b"firmware request")+end):
+            self.assertIsNone(update.startup_reason(record))
+
+    def test_repair_is_not_a_successful_start(self):
+        path = check.RADIO_JOB
+        args = ["/bin/sh", str(check.RADIO / "start-trial.sh")]
+        cfg = {"Label": path.stem, "ProgramArguments": args, "RunAtLoad": True}
+        job = (f"\tstate = not running\n\truns = 1\n\tlast exit code = 77: EX_NOPERM\n"
+               f"\tprogram = /bin/sh\n\targuments = {{\n\t\t/bin/sh\n\t\t{args[1]}\n\t}}\n"
+               f"\tpath = {path}\n\tproperties = runatload | system service\n")
+
+        def matches(text, *, stopped=True, oneshot=True):
+            return check.job_matches(cfg, path, args, text, "disabled services = {",
+                                     stopped=stopped, oneshot=oneshot)
+
+        self.assertTrue(matches(job))
+        self.assertFalse(matches(job, stopped=False))
+        self.assertFalse(matches(job, oneshot=False))
+        self.assertTrue(matches(job.replace("77: EX_NOPERM", "0"), stopped=False))
+        for old, new in (("not running", "running"), ("runs = 1", "runs = 2"), ("77: EX_NOPERM", "0"),
+                         ("77: EX_NOPERM", "77"), ("runatload", "keepalive"), ("start-trial", "wrong")):
+            self.assertFalse(matches(job.replace(old, new)))
+        for extra in ("\tpid = 14\n", "\tlast terminating signal = Terminated\n", "\truns = 1\n"):
+            self.assertFalse(matches(job + extra))
+
+    def test_exact_terminal_record(self):
+        tail = b"Orchard normal: claim, console=user, uptime=23s\nOrchard station stopped: environment No retry.\n"
+        self.assertTrue(update.refusal(tail))
+        self.assertTrue(update.refusal(b"older records\n" + tail.replace(b"user", b"system")))
+        for bad in (tail[:-1], tail + b"request", tail + b"\n", tail.replace(b"user", b"unknown"),
+                    tail.replace(b"claim", b"firmware request"), tail.replace(b"normal", b"work"),
+                    tail.replace(b"environment", b"query"), tail.replace(b"\n", b"\nrequest\n", 1)):
+            self.assertFalse(update.refusal(bad))
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = root = Path(folder.name).resolve()
+        self.paths = []
+        self.sources = {}
+        old, new = {}, {}
+        for name in check.SETTLED_PINS:
+            content = name.encode()
+            (root / name).write_bytes(content)
+            old[name] = sha256(content).hexdigest()
+            new[name] = sha256(content + b"new").hexdigest()
+            for i in range(2):
+                path = root / "build" / (name + str(i)) / name
+                path.parent.mkdir(parents=True)
+                path.write_bytes(content + b"new")
+                self.paths.append(path)
+            self.sources[name] = self.paths[-2]
+        (root / update.SCRIPT).write_bytes(b"dispatch")
+
+        def trusted(path, pin):
+            return path.is_file() and not path.is_symlink() and update.digest(path) == pin
+
+        def admin(program, *args):
+            self.assertIn(program, ("/usr/bin/install", "/bin/mv"))
+            self.assertEqual(args[-1].parent, root)
+            if program == "/usr/bin/install":
+                shutil.copyfile(*args[-2:])
+            else:
+                args[-2].replace(args[-1])
+
+        for p in (patch.multiple(startup, RADIO=root, admin=admin, trusted=trusted),
+                  patch.multiple(update, ROOT=root, RADIO=root, trusted=trusted, signed=Mock(),
+                                 COMBO_SCRIPT=sha256(b"dispatch").hexdigest()),
+                  patch.object(check, "RADIO", root), patch.dict(check.SETTLED_PINS, new),
+                  patch.dict(check.SECOND_EARLY, old)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def assert_previous(self):
+        for name in self.sources:
+            self.assertEqual((self.root / name).read_bytes(), name.encode())
+            self.assertEqual((self.root / (name+"-v2")).read_bytes(), name.encode())
+
+    def test_two_distinct_pairs(self):
+        self.assertEqual(update.candidates(self.paths), self.sources)
+        for wrong in (self.paths[:3], self.paths[::-1], self.paths[:2]*2, self.paths[::2]*2,
+                      [self.paths[0]]*2 + self.paths[2:]):
+            self.assertRaises(ValueError, update.candidates, wrong)
+        self.paths[1].write_bytes(b"not a match")
+        self.assertRaises(ValueError, update.candidates, self.paths)
+
+    def test_verified_pair_and_restore(self):
+        update.install(self.sources, lambda: None)
+        update.installed()
+        for name in self.sources:
+            pins = check.early_files(usb=name == "native-boot")
+            self.assertEqual(pins[name], check.SETTLED_PINS[name])
+            self.assertEqual(pins[name+"-v2"], check.SECOND_EARLY[name])
+            self.assertIn(name+"-login", pins)
+        update.restore()
+        update.restore()
+        self.assert_previous()
+
+    def test_second_helper_fails(self):
+        self.sources["native-boot"].write_bytes(b"change between checks")
+        self.assertRaises(ValueError, update.install, self.sources, lambda: None)
+        self.assert_previous()
+
+    def test_recheck_failure_after_both_replacements(self):
+        self.assertRaises(ValueError, update.install, self.sources, Mock(side_effect=[None, ValueError()]))
+        self.assert_previous()
+
+    def test_unknown_backup_never_overwritten(self):
+        other = self.root / "native-boot-v2"
+        other.write_bytes(b"different")
+        self.assertRaises(ValueError, update.install, self.sources, lambda: None)
+        self.assertEqual(other.read_bytes(), b"different")
+        for name in self.sources:
+            self.assertEqual((self.root / name).read_bytes(), name.encode())
+
+    def test_rollback_preflights_both_targets(self):
+        update.install(self.sources, lambda: None)
+        (self.root / "normal-boot-v2").write_bytes(b"lost")
+        self.assertRaises(ValueError, update.restore)
+        for name, pin in check.SETTLED_PINS.items():
+            self.assertTrue(update.trusted(self.root / name, pin))

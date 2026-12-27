@@ -105,6 +105,34 @@ void compete(unsigned kind) {
     a.clean(OrchardOutClosed);
     assert(!a.begin());
 }
+
+#ifdef ORCHARD_PEER_TX_YIELD
+void closingWhileDeferred(unsigned turn) {
+    Pair a;
+    assert(a.begin(OrchardOutMax) && a.commit());
+    assert(orchard_out_move(&a.q,OrchardOutReady,OrchardOutReading));
+    std::atomic<bool> ready{false};
+    std::thread closer([&] {
+        while (!ready.load()) std::this_thread::yield();
+        if (turn%3==1) std::this_thread::yield();
+        orchard_out_close(&a.q);
+    });
+    ready.store(true);
+    if (turn%3==2) std::this_thread::yield();
+    // A close in Reading leaves the frame to its owner. In Ready, the
+    // closer clears it instead. A second take may win before that close.
+    a.q.frame.after_tx=129;
+    if (!orchard_out_move(&a.q,OrchardOutReading,OrchardOutReady)) {
+        orchard_out_drop(&a.q,OrchardOutReading);
+    } else if (orchard_out_move(&a.q,OrchardOutReady,OrchardOutReading)) {
+        assert(a.q.frame.after_tx==129 && a.q.frame.bytes[OrchardOutMax-1]==0x5a);
+        orchard_out_drop(&a.q,OrchardOutReading);
+    }
+    closer.join();
+    a.clean(OrchardOutClosed);
+    assert(!a.begin());
+}
+#endif
 }
 
 int main() {
@@ -125,4 +153,8 @@ int main() {
     }
     for (unsigned i=0;i<384;++i) compete(i%3);
     std::puts("Peer output: 34 stale agreements, bounds, copy errors, 384 competing send/read/close cases.");
+#ifdef ORCHARD_PEER_TX_YIELD
+    for (unsigned i=0;i<512;++i) closingWhileDeferred(i);
+    std::puts("Peer deferral: 512 competing requeue, retake and shutdown cases.");
+#endif
 }

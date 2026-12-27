@@ -378,6 +378,16 @@ public:
     IOMapper *parent=nullptr;
     IODeviceMemory bar;
     unsigned checks=0,loseAt=0,revision=0x030200a1,power=0,command=2;
+#ifdef ORCHARD_PMU_STATUS
+    uint64_t *statusEpoch=nullptr;
+    unsigned statusCalls=0,revokeAt=0,afterLoss=0;
+    void (*onAccess)()=nullptr;
+    void statusAccess() {
+        if (statusEpoch && *statusEpoch!=7) ++afterLoss;
+        if (++statusCalls==revokeAt && statusEpoch) ++*statusEpoch;
+        if (onAccess) onAccess();
+    }
+#endif
 #ifdef ORCHARD_PMU_POLL
     uint16_t capabilities[128]{};
     unsigned status=16,header=0,head=0x60,inspect=0,disturb=0;
@@ -458,13 +468,34 @@ public:
         ++parent->refs;
         return parent;
     }
-    unsigned getBusNumber() { return 2; }
-    unsigned getDeviceNumber() { return 0; }
-    unsigned getFunctionNumber() { return 0; }
+    unsigned getBusNumber() {
+#ifdef ORCHARD_PMU_STATUS
+        statusAccess();
+#endif
+        return 2;
+    }
+    unsigned getDeviceNumber() {
+#ifdef ORCHARD_PMU_STATUS
+        statusAccess();
+#endif
+        return 0;
+    }
+    unsigned getFunctionNumber() {
+#ifdef ORCHARD_PMU_STATUS
+        statusAccess();
+#endif
+        return 0;
+    }
     bool findPCICapability(unsigned cap,UInt8 *pos) {
+#ifdef ORCHARD_PMU_STATUS
+        statusAccess();
+#endif
         assert(cap==1); *pos=0x60; return true;
     }
     unsigned configRead8(unsigned reg) {
+#ifdef ORCHARD_PMU_STATUS
+        statusAccess();
+#endif
 #ifdef ORCHARD_PMU_POLL
         if (reg==14) return header;
         if (reg==0x34) return head;
@@ -472,6 +503,9 @@ public:
         assert(reg==0x60); return 1;
     }
     unsigned configRead16(unsigned reg) {
+#ifdef ORCHARD_PMU_STATUS
+        statusAccess();
+#endif
 #ifdef ORCHARD_PMU_POLL
         if (reg==6) {
             if (++inspect==disturb) capabilities[0x6a/2]|=1;
@@ -489,6 +523,9 @@ public:
         return reg==4 ? command : power;
     }
     unsigned configRead32(unsigned reg) {
+#ifdef ORCHARD_PMU_STATUS
+        statusAccess();
+#endif
         switch (reg) {
         case 0: return 0x1c2010de;
         case 8: return revision;
@@ -498,6 +535,9 @@ public:
         }
     }
     IODeviceMemory *getDeviceMemoryWithRegister(unsigned reg) {
+#ifdef ORCHARD_PMU_STATUS
+        statusAccess();
+#endif
         assert(reg==16);
 #ifdef ORCHARD_COLD_OPEN
         if (lateBar && checks==replaceAt) return lateBar;

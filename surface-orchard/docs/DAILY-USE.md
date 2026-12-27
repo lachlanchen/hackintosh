@@ -50,6 +50,16 @@ also defaults to that loader. Pressing A selects manual diagnostics,
 
 ## Bluetooth at boot
 
+**December 27.** There are three distinct checks: the shared station
+must start for the original USB device to appear, macOS must select the
+right controller, and Apple's Bluetooth service must stay healthy. The
+[station update](NATIVE-WIFI.md#station-readiness) addresses startup
+timing only. On the observed plain boot neither radio appeared and
+the [system file](references/STALLS.md#after-maintenance) still failed
+verification. Do not change controller preferences to address either
+of these failures. A working separate network adapter does not verify
+the internal radio.
+
 **Surface Book 2, 24G720, 2026-12-20.** On Auto, macOS saw the original
 internal USB device `1286:204c`, but kept looking for a different internal
 controller. The Bluetooth service timed out after 15 seconds (reason 114).

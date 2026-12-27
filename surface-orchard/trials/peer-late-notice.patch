@@ -1,0 +1,77 @@
+--- a/orchard/NativeState.inc
++++ b/orchard/NativeState.inc
+@@ -25,1 +25,6 @@
+-    bool offAfterScan=false;
++    bool offAfterScan=false;
++    enum class FirstNotice : uint8_t { initial, pending, closed };
++    FirstNotice firstNotice=FirstNotice::initial;
++    bool canRepeatAvailability() const;
++    void deferAvailability();
++    void repeatAvailability();
+@@ -46,1 +51,1 @@
+-    void availability(bool available);
++    void availability(bool available,bool initial=true);
+@@ -53,1 +58,1 @@
+-    bool notify(unsigned,void *,unsigned);
++    bool notify(unsigned,void *,unsigned,bool required=true);
+--- a/orchard/NativeStation.inc
++++ b/orchard/NativeStation.inc
+@@ -63,1 +63,1 @@
+-bool OrchardInfra::notify(unsigned code,void *p,unsigned size) {
++bool OrchardInfra::notify(unsigned code,void *p,unsigned size,bool required) {
+@@ -69,2 +69,2 @@
+-        if (rc) {
+-            noticeFailed=true;
++        if (rc && required) {
++            noticeFailed=true;
+--- a/orchard/NativeFlow.inc
++++ b/orchard/NativeFlow.inc
+@@ -5,1 +5,5 @@
+-    if (cmd==Request::shutdown) {
++    // Once a client starts using the station, a delayed initial notice is stale.
++    if (cmd==Request::shutdown || cmd==Request::scan || cmd==Request::join ||
++        cmd==Request::leave || cmd==Request::cancel || cmd==Request::abort)
++        firstNotice=FirstNotice::closed;
++    if (cmd==Request::shutdown) {
+@@ -83,1 +87,3 @@
+-        const auto rc=power(on);
++        if (!on) firstNotice=FirstNotice::closed;
++        const auto rc=power(on);
++        if (!rc && on && firstNotice==FirstNotice::initial) deferAvailability();
+@@ -121,2 +127,24 @@
+-void OrchardInfra::availability(bool active) {
+-    if (active) {
++bool OrchardInfra::canRepeatAvailability() const {
++    return published && !noticeFailed && !announcing && !stopped && card &&
++        !card->isCommandProhibited(0) && !up && !publishing && phase==Phase::idle &&
++        !offAfterScan && !offAfterLeave && __atomic_load_n(&card->radioState,__ATOMIC_ACQUIRE)==1;
++}
++
++void OrchardInfra::deferAvailability() {
++    firstNotice=FirstNotice::closed;
++    if (!canRepeatAvailability() || !timer) return;
++    // Idle, unassociated and without an off intent: no active command owns
++    // the deadline. A scan/join/leave or real power SET cancels this use.
++    if (timer->setTimeoutMS(50)!=kIOReturnSuccess) return;
++    deadline=afterMS(500);
++    firstNotice=FirstNotice::pending;
++}
++
++void OrchardInfra::repeatAvailability() {
++    if (firstNotice!=FirstNotice::pending) return;
++    firstNotice=FirstNotice::closed;
++    if (canRepeatAvailability() && mach_absolute_time()<deadline) availability(true,false);
++}
++
++void OrchardInfra::availability(bool active,bool initial) {
++    if (active && initial) {
+@@ -130,1 +158,1 @@
+-    notify(AirportWCL::DriverAvailable,&event,sizeof(event));
++    notify(AirportWCL::DriverAvailable,&event,sizeof(event),initial);
+@@ -360,1 +388,5 @@
+-void OrchardInfra::poll() {
++void OrchardInfra::poll() {
++    if (firstNotice==FirstNotice::pending) {
++        repeatAvailability();
++        if (stopped || !card || card->isCommandProhibited(0)) return;
++    }

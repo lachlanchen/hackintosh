@@ -102,6 +102,18 @@ For an **attended** maintenance boot on this specific installation:
 
 ### After maintenance
 
+**December 27:** after the owner reported completing First Aid, the
+next plain boot still failed strict verification of the x86_64 slice
+of Apple's Bluetooth service. No new SIGBUS reports were found at
+that check. This does not repair or validate the executable. Continuity
+diagnostics now skip Bluetooth profiling on a failed check and can still
+inspect Handoff preferences and listeners without reading the clipboard.
+The full installer request for 15.7.7 returned "Update not found".
+Check the offered build before considering a
+[macOS reinstall](https://support.apple.com/en-us/102655); the driver
+review is specific to 24G720. No OS upgrade, root volume modification
+or hardware trial was performed for this check.
+
 Keep the [short Disk Utility instructions](../FIRST-AID.md) on a
 second device. For the original Surface, run
 `./orchard after-restart --prepare` once on plain 24G720 **before**

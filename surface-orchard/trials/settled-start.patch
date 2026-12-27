@@ -1,0 +1,108 @@
+--- a/radio/NativeBoot.swift
++++ b/radio/NativeBoot.swift
+@@ -85,16 +85,0 @@
+-    static func powered(_ early: Bool) -> Bool {
+-        guard EarlyStation.allowed(EarlyStation.console(), early: early),
+-              let src = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+-              IOPSGetProvidingPowerSourceType(src)?.takeUnretainedValue() as String? == "AC Power" else { return false }
+-        return true
+-    }
+-
+-    static func environment(_ early: Bool = false) throws {
+-        guard platform(), powered(early), try nodes("-c", "IntelAccelerator").count == 1,
+-              try nodes("-c", "IOMapper").isEmpty, try nodes("-k", "orchard,lab-trial").isEmpty,
+-              try nodes("-c", "OrchardFrontVideoClient").isEmpty,
+-              try StationBoot.cameraIdle(nodes("-c", "OrchardFrontVideo")),
+-              try StationBoot.media(nodes("-c", "IOUSBHostDevice")) else { throw Stop.environment }
+-        try files()
+-    }
+-
+@@ -117,1 +101,1 @@
+-        guard getuid() == 0, geteuid() == 0, getppid() == 1, CommandLine.arguments[0] == root+"normal-boot",
++        guard getuid() == 0, geteuid() == 0, getppid() == 1, CommandLine.arguments[0] == root+bootName,
+@@ -120,1 +104,1 @@
+-        let pending = root + ".early-station-pending"
++        let pending = pendingPath
+@@ -123,22 +107,28 @@
+-        let limit = ProcessInfo.processInfo.systemUptime + 180
+-        var probe = EarlyStation.Preclaim()
+-        let original: StationBoot.Owner = try EarlyStation.stable(limit: 181, pause: { sleep(1) }) {
+-            guard ProcessInfo.processInfo.systemUptime < limit else { throw Stop.environment }
+-            guard powered(early), platform(),
+-                  SCDynamicStoreCreate(nil, "OrchardNormal" as CFString, nil, nil) != nil else { return nil }
+-            do { try environment(early) } catch Stop.environment { return nil }
+-            return try probe.observe(pci: nodes("-k", "orchard,native-wifi-trial", 2),
+-                                     gates: nodes("-c", "OrchardNativeGate"),
+-                                     controllers: nodes("-c", "MarvellW8897Controller"))
+-        }
+-        var attempt: EarlyStation.Attempt?
+-        var controller: UInt64?
+-        try StationBoot.start(inspect: { attached in
+-            let owner = try inspect(attached: attached)
+-            if attached {
+-                controller = owner.controller
+-            } else if owner != original {
+-                throw Stop.device
+-            }
+-            return owner
+-        }, environment: { try environment(early) }, waitForLogin: {}, claim: {
++        let limit = now + 180
++        let original = try firstOwner(early, deadline: limit)
++        var expected = original
++        var attempt: EarlyStation.Attempt?
++        var statusRead = false
++        func status() throws -> String {
++            statusRead = true
++            return String(decoding: try execute(root+client, ["--status"]), as: UTF8.self)
++        }
++        try StationBoot.start(inspect: { attached in
++            let owner = try inspect(attached: attached)
++            if attached && expected.controller == nil {
++                guard owner.pci == original.pci, owner.gate == original.gate, owner.controller != nil
++                      else { throw Stop.device }
++                expected = owner
++            }
++            guard owner == expected else { throw Stop.device }
++            return owner
++        }, environment: {
++            let waited = try checkWindow(early, deadline: limit, expected: expected)
++            if waited && statusRead {
++                guard try StationBoot.pristine(status()), try inspect(attached: true) == expected
++                      else { throw StationBoot.Rejected.changed }
++                if let block = try readiness(early, beforeClaim: false) { throw block }
++            }
++        }, waitForLogin: {}, claim: {
++            guard now < limit else { throw StationWindow.Block.deadline }
++            if let block = powerBlock(early) { throw block }
+@@ -156,3 +146,4 @@
+-        }, status: {
+-            String(decoding: try execute(root+client, ["--status"]), as: UTF8.self)
+-        }, startCore: {
++        }, status: status, startCore: {
++            guard try inspect(attached: true) == expected, now < limit else { throw Stop.device }
++            if let block = powerBlock(early) { throw block }
++            EarlyStation.log("firmware request")
+@@ -161,1 +152,1 @@
+-        guard let id = controller else { throw Stop.device }
++        guard let id = expected.controller else { throw Stop.device }
+@@ -172,7 +163,7 @@
+-            case ["--check"]:
+-                let early = EarlyStation.clearToStart(root + ".early-station-pending")
+-                print("Build pair:", platform(), "AC and eligible console:", powered(early))
+-                print("Pinned files:", (try? files()) != nil)
+-                try environment(early)
+-                _ = try inspect(attached: false)
+-                print("Preflight matched. No hardware request.")
++            case ["--check"], ["--check-attached"]:
++                let attached = CommandLine.arguments.last == "--check-attached"
++                let early = EarlyStation.clearToStart(pendingPath)
++                let owner = try inspect(attached: attached)
++                if let block = try readiness(early, beforeClaim: !attached) { throw block }
++                guard try inspect(attached: attached) == owner else { throw Stop.device }
++                print("Matched", attached ? "idle attached" : "unclaimed", "station. No hardware request.")
+@@ -182,1 +173,4 @@
+-        } catch is StationBoot.Rejected {
++        } catch let block as StationWindow.Block {
++            EarlyStation.log("stopped: " + block.rawValue + ". No retry.")
++            exit(77)
++        } catch is StationBoot.Rejected {

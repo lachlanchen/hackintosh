@@ -68,11 +68,20 @@ template <class Device> const char *identify(Device &d, Evidence &out,
     const Config enabled{true, static_cast<uint16_t>(start.command | 2), 0};
     const char *result = "decode-not-confirmed";
     if (accepted && same(enabled, d.sample()) && permitted()) {
+#ifdef ORCHARD_PMU_FENCED
+        if (d.safeToRead()) {
+#endif
         out.boot0 = d.readBoot0();
         out.read = true;
         result = gp106(out.boot0) ? "GP106-identified" : "unexpected-hardware-id";
+#ifdef ORCHARD_PMU_FENCED
+        }
+#endif
     }
     if (out.changed) {
+#ifdef ORCHARD_PMU_FENCED
+        d.beginUndo();
+#endif
         const Config now = d.sample();
         if (same(enabled, now)) {
 #ifdef ORCHARD_WORD_REVIEW

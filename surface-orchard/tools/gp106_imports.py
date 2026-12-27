@@ -55,6 +55,7 @@ DOCK = (AUDIT[0], "949e284066d8c4785d1ed52ba36dff5fdbbe77f2bdc14f460511b32741e5d
 ONE = (AUDIT[0], "09b7eed2f8fd3a40534ed0d713108b9c801cfbef2202ce136ae48cd25efb22ec", (246,74,4,1))
 CAPTURE = (AUDIT[0], "958204ba37503ed5c1a6696ab2f57a8139a480161fdcfa45d5cfe5da7a4535fa", (244,74,4,2))
 POWER_STATE = (AUDIT[0], "f9cbd087be09aa5f1967a8fc67d1d6f564349159ac02d0f0cc5bd20004f55fc5", (246,70,4,1))
+POWER_FENCED = (POWER_STATE[0], "52939302da13b6169f3f5c3fea820045cec3630590d12611ae3fc440bb5004c6", POWER_STATE[2])
 AUDIT_IMPORTS = "1e3f0ff58c979a7c6d047edca1761d98ae128dd07bd353844313fc2e67af5696"
 WORD_OBJECT = "cc3b8b4a4d07c1d836592f5248756984d996428d57545187ad975467afd506f8"
 WORD_WRITE = "__ZN11IOPCIDevice21extendedConfigWrite16Eyt"
@@ -373,7 +374,8 @@ def _object(path, label, filename, expected, counts, owners, forbidden=frozenset
 
 
 def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False, lease=False,
-              host_survey=False, sizing=False, pmu=False, audit=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False, dock=False, one=False, capture=False, power_state=False):
+              host_survey=False, sizing=False, pmu=False, audit=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False, dock=False, one=False, capture=False,
+              power_state=False, power_fenced=False):
     bundle = bundle.absolute()
     name = bundle.stem
     if bundle.name != name+".kext" or name not in BUILDS or bundle.resolve(strict=True) != bundle:
@@ -381,7 +383,8 @@ def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False,
     modes = [build for enabled, build in ((capacity, CAPACITY), (survey, INVENTORY),
                                           (board, BOARD), (paths, PATHS), (drain, DRAIN), (lease, LEASE),
                                           (host_survey, HOST_SURVEY), (sizing, SIZING), (pmu, PMU),
-                                          (audit, AUDIT), (pace, PACE), (owner, OWNER), (mirror, MIRROR), (span, SPAN), (proof, PROOF), (step, STEP), (bridge, BRIDGE), (dock, DOCK), (one, ONE), (capture, CAPTURE), (power_state, POWER_STATE))
+                                          (audit, AUDIT), (pace, PACE), (owner, OWNER), (mirror, MIRROR), (span, SPAN), (proof, PROOF), (step, STEP), (bridge, BRIDGE), (dock, DOCK), (one, ONE), (capture, CAPTURE),
+                                          (power_state, POWER_STATE), (power_fenced, POWER_FENCED))
              if enabled]
     if len(modes) > 1 or (modes and name != "OrchardGP106Qualification"):
         raise ValueError("Choose one separate qualification build")
@@ -393,17 +396,19 @@ def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False,
 
 
 def verify(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False, lease=False,
-           host_survey=False, sizing=False, pmu=False, audit=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False, dock=False, one=False, capture=False, power_state=False):
+           host_survey=False, sizing=False, pmu=False, audit=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False, dock=False, one=False, capture=False,
+           power_state=False, power_fenced=False):
     bundle = bundle.absolute()
     files,counts = _reviewed(bundle,capacity=capacity,survey=survey,board=board,paths=paths,
                              drain=drain,lease=lease,host_survey=host_survey,sizing=sizing,pmu=pmu,
-                             audit=audit,pace=pace,owner=owner,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge,dock=dock,one=one,capture=capture,power_state=power_state)
+                             audit=audit,pace=pace,owner=owner,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge,dock=dock,one=one,capture=capture,
+                             power_state=power_state,power_fenced=power_fenced)
     providers = resolve(bundle)
     if one:
         verify_one_imports(providers)
     if capture:
         verify_capture_imports(providers)
-    if power_state:
+    if power_state or power_fenced:
         verify_power_imports(providers)
     expected = {"com.apple.kpi."+key: n for key, n in zip(("iokit", "libkern", "mach", "bsd"), counts) if n}
     expected["com.apple.iokit.IOPCIFamily"] = 4
@@ -417,13 +422,13 @@ def check_build(mode,bundle):
     """Compare bytes without requiring the build host to have the target BootKC."""
     if (bundle.name!="OrchardGP106Qualification.kext" or
             mode not in ("qualification","capacity","inventory","board","paths","drain",
-                         "lease","host-survey","sizing","pmu","audit","pace","owner","mirror","span","proof","step","bridge","dock","one","capture","power-state")):
+                         "lease","host-survey","sizing","pmu","audit","pace","owner","mirror","span","proof","step","bridge","dock","one","capture","power-state","power-fenced")):
         raise ValueError("Expected a named qualification build")
     _reviewed(bundle,capacity=mode=="capacity",survey=mode=="inventory",board=mode=="board",
               paths=mode=="paths",drain=mode=="drain",lease=mode=="lease",
               host_survey=mode=="host-survey",sizing=mode=="sizing",pmu=mode=="pmu",audit=mode=="audit",
               pace=mode=="pace",owner=mode=="owner",mirror=mode=="mirror",span=mode=="span",proof=mode=="proof",step=mode=="step",bridge=mode=="bridge",dock=mode=="dock",one=mode=="one",capture=mode=="capture",
-              power_state=mode=="power-state")
+              power_state=mode=="power-state",power_fenced=mode=="power-fenced")
     print(f"Matched pinned {mode} executable and plist. Boot import verification remains separate.")
 
 

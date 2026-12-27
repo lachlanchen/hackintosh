@@ -49,6 +49,10 @@ class PeerLayoutTests(unittest.TestCase):
             check(None, None, None, bind_guard=True)
         with self.assertRaisesRegex(ValueError, "Hotspot overlay requires guarded binding"):
             check(None, None, None, hotspot=True)
+        with self.assertRaisesRegex(ValueError, "Late station notice requires guarded hotspot"):
+            check(None, None, None, late_notice=True)
+        with self.assertRaisesRegex(ValueError, "Peer TX yield requires"):
+            check(None, None, None, tx_yield=True)
 
     def test_linked_bind_variants_must_not_mix(self):
         from build_peer_device import check_bind_symbols
@@ -68,6 +72,24 @@ class PeerLayoutTests(unittest.TestCase):
                             check_bind_symbols(symbols, relay=relay, bind_guard=guard)
         parser = "__ZN7orchard4wifi18transitionPersonalEPKhm"
         check_bind_symbols({*guarded,parser}, relay=True, bind_guard=True, hotspot=True)
+        notice = ("__ZN12OrchardInfra17deferAvailabilityEv", "__ZN12OrchardInfra18repeatAvailabilityEv",
+                  "__ZNK12OrchardInfra21canRepeatAvailabilityEv", "__ZN12OrchardInfra12availabilityEbb")
+        before = {*guarded, parser, *notice}
+        after = before | {"_orchard_peer_yield_once"}
+        for symbols, enabled in ((before, False), (after, True)):
+            check_bind_symbols(symbols, relay=True, bind_guard=True, hotspot=True, late_notice=True, tx_yield=enabled)
+            with self.assertRaisesRegex(ValueError, "peer TX yield"):
+                check_bind_symbols(symbols, relay=True, bind_guard=True, hotspot=True, late_notice=True,
+                                   tx_yield=not enabled)
+        for mask in range(16):
+            names = {*guarded, parser} | {s for i, s in enumerate(notice) if mask & (1 << i)}
+            for enabled in (True, False):
+                valid = mask == (15 if enabled else 0)
+                if valid:
+                    check_bind_symbols(names, relay=True, bind_guard=True, hotspot=True, late_notice=enabled)
+                else:
+                    with self.assertRaisesRegex(ValueError, "late station"):
+                        check_bind_symbols(names, relay=True, bind_guard=True, hotspot=True, late_notice=enabled)
         for symbols,guard,hotspot in ((guarded,True,True), ((*guarded,parser),True,False),
                                       ((*legacy,parser),False,True)):
             with self.assertRaisesRegex(ValueError, "[Hh]otspot"):

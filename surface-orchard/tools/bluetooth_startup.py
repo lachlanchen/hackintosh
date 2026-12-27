@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 from check_bluetooth import parse
-from check_startup import COMBO_SCRIPT, NORMAL_SCRIPT, RADIO, ROOT, radio_job
+from check_startup import COMBO_SCRIPT, NORMAL_SCRIPT, RADIO, ROOT, radio_files, radio_job
 from native_startup import SCRIPT, replace, trusted
 from surface_bluetooth import selection
 
@@ -47,9 +47,12 @@ def run(action):
     data = scripts()
     target = RADIO / SCRIPT
     if action == "check":
-        if not trusted(target, COMBO_SCRIPT) or not radio_job():
-            raise ValueError("Shared Bluetooth dispatch is not installed or not verified")
-        print("Shared Bluetooth startup installed. Power and the next boot need separate checks.")
+        if not trusted(target, COMBO_SCRIPT) or not radio_files():
+            raise ValueError("Shared Bluetooth startup files are not verified")
+        print("Shared Bluetooth startup files installed and verified.")
+        if not radio_job():
+            raise ValueError("Radio job did not verify as successful this boot. Do not repeat startup.")
+        print("Radio job verified. USB enumeration and controller power need separate checks.")
         return
     rollback = action == "rollback"
     old, new = (COMBO_SCRIPT, NORMAL_SCRIPT) if rollback else (NORMAL_SCRIPT, COMBO_SCRIPT)

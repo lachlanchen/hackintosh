@@ -183,6 +183,10 @@ struct OrchardInfra : OSObject {
     void IOSleep(unsigned ms) { assert(!card->locked && ms==1); nowMS+=ms; }
 #endif
     std::vector<unsigned> events;
+#ifdef ORCHARD_LATE_NOTICE_TEST
+    unsigned optionalNotices=0;
+    bool shutdownInNotice=false;
+#endif
 #ifdef ORCHARD_TOGGLE
     bool offOnLinkDown=false;
 #endif
@@ -190,9 +194,28 @@ struct OrchardInfra : OSObject {
     int finalScan=-1,finalJoin=-1;
     void step(unsigned ms=50) { nowMS+=ms; tick(this,timer); }
 };
+#ifdef ORCHARD_LATE_NOTICE_TEST
+bool OrchardInfra::notify(unsigned code,void *p,unsigned n,bool required) {
+#else
 bool OrchardInfra::notify(unsigned code,void *p,unsigned n) {
+#endif
     assert(card && !card->locked && !stopped);
     events.push_back(code);
+#ifdef ORCHARD_LATE_NOTICE_TEST
+    if (!required) {
+        assert(++optionalNotices==1 && code==AirportWCL::DriverAvailable);
+        assert(n==sizeof(AirportWCL::DriverAvailability) && p && !up && phase==Phase::idle);
+        auto &record=*static_cast<AirportWCL::DriverAvailability *>(p);
+        assert(record.version==3 && record.available && record.reason==0xe0821803);
+        assert(firstNotice==FirstNotice::closed);
+        bool on=true;
+        announcing=true;
+        assert(handle(Request::power,&on)==kIOReturnBusy);
+        if (shutdownInNotice) assert(!handle(Request::shutdown,nullptr));
+        announcing=false;
+        return code!=rejected;
+    }
+#endif
 #ifdef ORCHARD_TOGGLE
     if (offOnLinkDown && code==AirportWCL::LinkStatus && !up) {
         announcing=true;
@@ -696,6 +719,54 @@ static void powerDrains() {
 }
 #endif
 
+#ifdef ORCHARD_LATE_NOTICE_TEST
+static void lateNotice() {
+    bool on=true,off=false;
+    for (unsigned delay:{50u,499u,500u,2000u}) {
+        for (unsigned outcome=0;outcome!=3;++outcome) {
+            Fixture f;
+            auto &s=f.sta;
+            const bool due=delay<500;
+            if (outcome==1) s.rejected=AirportWCL::DriverAvailable;
+            s.shutdownInNotice=outcome==2;
+            for (unsigned i=0;i<32;++i) assert(!s.handle(Cmd::power,&on));
+            assert(f.timer.wait==50 && s.events.size()==2);
+            s.step(delay);
+            assert(s.optionalNotices==unsigned(due) && s.events.size()==2+unsigned(due));
+            assert(!s.noticeFailed && !f.radio.powerSets && !f.radio.powerPolls);
+            if (!s.stopped) assert(!s.handle(Cmd::power,&on));
+            s.step();
+            assert(s.optionalNotices==unsigned(due) && s.stopped==(due && outcome==2));
+        }
+    }
+    for (unsigned variant=0;variant<10;++variant) {
+        Fixture f;
+        auto &s=f.sta;
+        if (variant==0) f.timer.fail=true;
+        if (variant==1) s.up=true;
+        if (variant==2) s.publishing=true;
+        if (variant==3) s.noticeFailed=true;
+        assert(!s.handle(Cmd::power,&on));
+        switch (variant) {
+        case 4: assert(!s.handle(Cmd::power,&off)); break;
+        case 5: assert(!s.handle(Cmd::scan,f.request)); break;
+        case 6: assert(!s.handle(Cmd::join,f.join)); break;
+        case 7: assert(!s.handle(Cmd::shutdown,nullptr)); break;
+        case 8: f.controller.radioState=-1; break;
+        case 9: s.publishing=true; break;
+        }
+        s.step();
+        assert(!s.optionalNotices && f.radio.powerSets==unsigned(variant==4));
+    }
+    Fixture f;
+    f.batch(36);
+    assert(!f.sta.handle(Cmd::power,&on));
+    f.sta.step();
+    assert(!f.sta.optionalNotices && !f.radio.powerSets);
+    puts("Late listener: 12 timing/callback cases and 11 cancellation or in-use paths passed.");
+}
+#endif
+
 #ifdef ORCHARD_PEER_START
 static void peerPower() {
     bool off=false,on=true;
@@ -727,6 +798,9 @@ static void peerPower() {
 #endif
 
 int main() {
+#ifdef ORCHARD_LATE_NOTICE_TEST
+    lateNotice();
+#endif
 #ifdef ORCHARD_PEER_START
     peerPower();
 #endif

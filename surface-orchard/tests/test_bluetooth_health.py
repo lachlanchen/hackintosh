@@ -48,9 +48,31 @@ class ServiceHealth(unittest.TestCase):
             self.assertFalse(health.check(str(UUID(int=1))))
             self.assertNotIn("private", out.getvalue())
 
+    def test_profiler_never_contacts_damaged_service(self):
+        with (patch.object(health, "signature") as signature, patch.object(health, "crash_count") as crashes,
+              patch.object(subprocess, "check_output", return_value=str(UUID(int=2))) as query,
+              patch.object(subprocess, "Popen") as start):
+            for value in ("invalid", "unverified", "unavailable"):
+                signature.return_value = value
+                self.assertRaisesRegex(ValueError, "verification failed", health.system_profile,
+                                       "SPBluetoothDataType", timeout=2)
+            query.assert_not_called()
+            signature.return_value = "valid"
+            for counts in ((1, 0, 0), (1, 1, 1)):
+                crashes.return_value = counts
+                self.assertRaisesRegex(ValueError, "verification failed", health.system_profile,
+                                       "SPBluetoothDataType", timeout=2)
+            crashes.return_value = (0, 0, 0)
+            self.assertTrue(health.profiler_ready())
+            for invalid in ("", "invalid", str(UUID(int=0))):
+                query.return_value = invalid
+                self.assertFalse(health.profiler_ready())
+            start.assert_not_called()
+
     def test_profiler_requires_live_service_and_same_process_afterwards(self):
         live = b"system/com.apple.bluetoothd = {\n\tstate = running\n\truns = 1\n\tpid = 42\n}"
-        with (patch.object(subprocess, "check_output") as service, patch.object(subprocess, "Popen") as start,
+        with (patch.object(health, "profiler_ready", return_value=True),
+              patch.object(subprocess, "check_output") as service, patch.object(subprocess, "Popen") as start,
               patch.object(health.os, "killpg") as stop):
             service.return_value = live.replace(b"running", b"spawn scheduled")
             self.assertRaises(ValueError, health.system_profile, "SPBluetoothDataType", timeout=2)

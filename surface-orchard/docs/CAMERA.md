@@ -45,6 +45,16 @@ whichever ends first. Check the still and that the light goes out.
 Default Cancel, a timeout, a changed user or a locked console at either
 check stops the sequence. No image is read by the operator tool.
 
+**December 27.** A general administrator timestamp check can fail when
+the specific command is already authorized. The button path checks the
+same pinned indicator helper before and after privilege selection with
+input closed. Its `--check-console` branch returns before looking up
+the sensor. Both checks passed on the unlocked desktop. Both IR helpers
+still reproduce their original hashes after sharing the
+[button checks](../tools/DeviceConsent.h). No image or light requested.
+On the current plain boot the system advertises the enhanced front and
+rear streams, not infrared.
+
 **December 22, Steady:** standby and sensor-generated bars passed. The
 permission expired before a passive scene was confirmed. Color preview
 then stopped cleanly; cancellation is not an exposure. Do not retry on

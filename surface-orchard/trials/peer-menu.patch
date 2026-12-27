@@ -1,0 +1,12 @@
+--- a/menu/AutoJoin.swift
++++ b/menu/AutoJoin.swift
+@@ -22,1 +22,2 @@
+-        "700e9ef601b23aa3a7673e074272b199"
++        "700e9ef601b23aa3a7673e074272b199",
++        "4dcfd0a0969a3deaa29f8d010843aab7"
+--- a/menu/main.swift
++++ b/menu/main.swift
+@@ -1135,1 +1135,2 @@
+-               "700E9EF6-01B2-3AA3-A767-3E074272B199"] {
++               "700E9EF6-01B2-3AA3-A767-3E074272B199",
++               "4DCFD0A0-969A-3DEA-A29F-8D010843AAB7"] {

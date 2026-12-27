@@ -27,6 +27,11 @@ probe_headers() {
 }
 mode=${1:-identity}
 status_only=false
+fenced=false
+if [[ $mode == power-fenced ]]; then
+  fenced=true
+  mode=power-state
+fi
 if [[ $mode == power-state ]]; then
   status_only=true
   mode=audit
@@ -642,11 +647,26 @@ case ${1:-identity} in
             if [[ $status_only == true ]]; then
               flags+=(-DORCHARD_PMU_STATUS)
               objc+=(-DORCHARD_PMU_STATUS)
+              status_opts=(-DORCHARD_PMU_STATUS)
+              if [[ $fenced == true ]]; then
+                flags+=(-DORCHARD_PMU_FENCED)
+                status_opts+=(-DORCHARD_PMU_FENCED)
+              fi
               for sanitizer in address,undefined thread; do
                 xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize="$sanitizer" \
-                  -fno-sanitize-recover=all "${opts[@]}" -DORCHARD_PMU_STATUS -I"$out/probe" \
+                  -fno-sanitize-recover=all "${opts[@]}" "${status_opts[@]}" -I"$out/probe" \
                   tests/gp106_status.cpp gpu/gp106/{FrameProbe,FrameArena}.cpp -o "$out/status-test"
                 "$out/status-test"
+                if [[ $fenced == true ]]; then
+                  xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize="$sanitizer" \
+                    -fno-sanitize-recover=all "${opts[@]}" "${status_opts[@]}" -I"$out/probe" \
+                    tests/gp106_inventory.cpp gpu/gp106/{FrameProbe,FrameArena}.cpp -o "$out/fenced-test"
+                  "$out/fenced-test"
+                  xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize="$sanitizer" \
+                    -fno-sanitize-recover=all "${opts[@]}" "${status_opts[@]}" -I"$out/probe" \
+                    tests/gp106_identity_fence.cpp -o "$out/identity-fence-test"
+                  "$out/identity-fence-test"
+                fi
               done
             else
               units+=(Vbios)
@@ -699,7 +719,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|capture|power-state|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|capture|power-state|power-fenced|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -766,6 +786,7 @@ if [[ $name = OrchardGP106Qualification ]]; then
   if [[ $one == true ]]; then mode=one; fi
   if [[ $capture == true ]]; then mode=capture; fi
   if [[ $status_only == true ]]; then mode=power-state; fi
+  if [[ $fenced == true ]]; then mode=power-fenced; fi
   python3 -B tools/gp106_imports.py "$mode" "${bundle%/Contents}"
 fi
 file "$bundle/MacOS/$name"

@@ -21,6 +21,11 @@ struct Fixture {
 #endif
 
     Fixture() {
+#ifdef ORCHARD_PMU_FENCED
+        pci.statusEpoch=&epoch;
+        board_clock::calls=board_clock::back=0;
+        board_clock::step=1;
+#endif
         pci.client=&owner;
         pci.parent=&mapper;
         owner.provider=&pci;
@@ -82,6 +87,29 @@ int main() {
     Fixture good;
     good.check(Observation::Complete);
     const auto n=good.pci.checks;
+#ifdef ORCHARD_PMU_FENCED
+    for (unsigned i=1;i<=good.pci.statusCalls;++i) {
+        Fixture f;
+        f.pci.revokeAt=i;
+        f.check();
+        assert(f.epoch==8 && f.pci.statusCalls==i && !f.pci.afterLoss);
+    }
+    for (unsigned i=1;i<=n;++i) {
+        Fixture f;
+        f.pci.changeAt=i;
+        f.pci.changeEpoch=&f.epoch;
+        f.check();
+        assert(f.epoch==8 && !f.pci.afterLoss);
+    }
+    {
+        Fixture f;
+        board_clock::step=250000000;
+        f.check();
+        assert(!f.pci.statusCalls && !f.pci.checks);
+    }
+    printf("Inventory lease: %u interrupted calls. No PCI operation after revocation.\n",
+           n+good.pci.statusCalls);
+#endif
 #ifdef ORCHARD_ENGINE_PATHS
     assert(good.resultWord==0xa1ffa444);
     for (unsigned bits=0;bits<4;++bits) {

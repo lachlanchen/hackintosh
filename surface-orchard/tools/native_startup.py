@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from check_restart import route_present
 from check_startup import (COMBO_SCRIPT, EARLY_PINS, EARLY_USB_PINS, FIRST_EARLY, LEGACY_SCRIPT, NATIVE_PINS, NATIVE_SCRIPT,
-                           NORMAL_PINS, NORMAL_SCRIPT, RADIO, RADIO_JOB, ROOT, radio_job)
+                           NORMAL_PINS, NORMAL_SCRIPT, RADIO, RADIO_JOB, ROOT, SECOND_EARLY, radio_job)
 from check_station import ipv4, join_generation, station
 from orchard_postboot import report
 from stage_native import run as review
@@ -44,10 +44,11 @@ def replace(source, name, pin, old):
     """Check root-owned bytes before atomic rename. No execution or job reload."""
     target = RADIO/name
     tmp = RADIO/(".stage-" + uuid4().hex)
-    early = {**EARLY_PINS, **EARLY_USB_PINS, **{k+"-v1": v for k,v in FIRST_EARLY.items()}}
+    early = {**EARLY_PINS, **EARLY_USB_PINS, **{k+"-v1": v for k,v in FIRST_EARLY.items()},
+             **{k+"-v2": v for k,v in SECOND_EARLY.items()}}
     if name not in (SCRIPT, *NATIVE_PINS, *early) or source.is_symlink() or digest(source) != pin:
         raise ValueError("Unexpected input")
-    if name.endswith(("-login", "-v1")) and (old is not None or pin != early[name]):
+    if name.endswith(("-login", "-v1", "-v2")) and (old is not None or pin != early[name]):
         raise ValueError("A startup backup can only be created once from the original helper")
     def unchanged():
         if old is None:

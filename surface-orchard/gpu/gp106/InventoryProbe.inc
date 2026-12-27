@@ -9,8 +9,16 @@ bool InventoryProbe::take(Device device,Lease lease,Survey &out) {
 #endif
 #endif
     Source source{device};
+#ifdef ORCHARD_PMU_FENCED
+    WindowBudget timeLeft;
+#endif
     auto current=[&]() {
+#ifdef ORCHARD_PMU_FENCED
+        auto c=source.state(lease.generation,lease.base,lease.command,timeLeft);
+        if (!timeLeft()) return false;
+#else
         auto c=source.state(lease.generation,lease.base);
+#endif
         return c.card && !c.power && c.command==lease.command;
     };
     if (!current()) return false;

@@ -17,7 +17,7 @@ class ReturnFromMaintenance(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
         self.data = dict(boot_session=str(UUID(int=11)), macos_build="24G720",
-                         marvell_bluetooth_usb=True, orchard_menu_running=True)
+                         marvell_bluetooth_usb=True, orchard_menu_running=True, marvell_interface_published=True)
 
         def stub(module, name, value):
             p = patch.object(module, name, return_value=value)
@@ -32,6 +32,7 @@ class ReturnFromMaintenance(unittest.TestCase):
         self.controller = stub(audit, "controller", 0)
         self.touch = stub(audit.touch_status, "check", 0)
         self.guard = stub(audit.typing_status, "check", 0)
+        self.files = stub(audit, "station_files", True)
         for name in ("dispatch", "menu", "camera_job"):
             stub(audit.defaults, name, True)
         for name in ("token", "power_observed"):
@@ -142,3 +143,22 @@ class ReturnFromMaintenance(unittest.TestCase):
         self.guard.return_value = 77
         self.assertEqual(self.run_check(), 77)
         self.assertEqual(self.controller.call_count, 4)
+
+    def test_installed_files_do_not_certify_a_stopped_boot(self):
+        self.restart()
+        self.data.update(marvell_controller_attached=True, marvell_interface_published=False,
+                         marvell_bluetooth_usb=False)
+        audit.defaults.dispatch.return_value = False
+        audit.native.power_observed.return_value = False
+        self.station.return_value = None
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(audit.check(), 77)
+        text = output.getvalue()
+        self.assertIn("OK: Installed Wi-Fi and Bluetooth startup files", text)
+        self.assertIn("CHECK: Radio job completed", text)
+        self.assertIn("OK: One station startup claimed", text)
+        self.assertIn("CHECK: Native station published", text)
+        self.assertIn("CHECK: Apple Wi-Fi menu power", text)
+        self.assertIn("Do not repeat firmware startup", text)
+        audit.native.power_observed.assert_called_with(self.data["boot_session"])
+        self.controller.assert_not_called()

@@ -1259,6 +1259,51 @@ Only `enable` instead of `review` installs. To restore only the original
 USB login timing use `python3 -B tools/early_station.py --usb rollback`.
 Neither action reloads the job.
 
+### Station readiness
+
+**December 27, 24G720.** On the internal binding-12 boot the previous
+helper started at uptime 17 s, claimed at 23 s and stopped with
+`environment`. The controller was attached but idle. No firmware bands,
+native interface or USB Bluetooth device appeared. This older message
+does not identify which check failed. Do not delete the claim or reload
+the service. The [Bluetooth service failure](references/STALLS.md#after-maintenance)
+is a separate problem.
+
+The [new helpers](../radio/StationReadiness.swift) identify the blocking
+check and distinguish waiting, attachment and the firmware boundary.
+The [time budget](../radio/StationWindow.swift) requires two consecutive
+ready samples before claiming, preserves the observed owner and never
+extends the original three-minute deadline. After claiming, only an AC
+or console transition can settle for up to 30 seconds per checkpoint.
+An interrupted wait requires two good samples of the same device.
+Neither attachment nor firmware is retried. A changed owner, active
+camera, unexpected profile, missing required USB path or unexpected
+controller state after claiming stops the attempt. A firmware request
+message is not evidence of radio operation or of a successful join.
+
+On the original installation, two independent signed builds per mode
+matched. The preflight checked the stopped job, idle attachment,
+independent link and recovery kit before installing the new plain and
+USB Work helpers. They do not change the dispatch, kexts, independent
+automatic profiles, manual trials or rescue boot. Readback and the idle
+registry check passed. No live service reload. For this installation:
+
+```sh
+python3 -B tools/station_update.py verify
+./orchard after-restart
+```
+
+The second command requires a private pre-maintenance marker. Check
+the job result, interface, menu power, saved join and USB device
+separately on the next plain AC boot. Camera can be closed throughout.
+To reproduce the upgrade **only** on the identified pre-firmware failure,
+build twice each with `sh scripts/build_native_boot.sh settled` and
+`sh scripts/build_native_boot.sh settled-usb`. Pass the four separate
+paths in that order to `python3 -B tools/station_update.py review`.
+Only `enable` instead of `review` replaces files. The guarded
+`python3 -B tools/station_update.py rollback` restores the immediate
+`-v2` predecessors, leaving the older `-v1` and `-login` backups intact.
+
 ### Early normal startup
 
 **December 19 follow-up, normal and USB Work.** If the radio's PCI node
@@ -2048,6 +2093,32 @@ option is rejected without guarded peer startup. This does not add
 WPA3 to the radio or change a saved Wi-Fi network.
 
 ### Reference comparisons
+
+**December 27.** Compared the updated
+[Pectin power worker](https://github.com/Cosmo/pectin/blob/76cb1c7f65d5d5f02f570a12bb55920c7e8cdcc1/drivers/wifi/wifi_native_boot.cpp#L400-L423)
+and [OnePlus peer handoff](https://github.com/yzddmr6/onepluspad-2pro-macos/blob/8ba1bacd308cd8c9f370867ffa0f331450a854c4/drivers/soc/wifi/Sm8750AirLink/Sm8750AirLinkController.cpp#L430-L457).
+Both separate a request from work that may call back into the controller.
+These are different chipsets. Do not import their firmware, reset sequence
+or radio commands. Two SB2-specific changes are isolated in the
+[private rehearsal](FUSION.md#combined-rehearsal):
+
+* The [late listener patch](../trials/peer-late-notice.patch) handles
+  the first already-on power request after publication. It can issue
+  one optional DriverAvailable notification after 50 ms, before 500 ms,
+  on an idle unassociated station. No reset or firmware retry. Close
+  the slot before calling out. A scan, join, power-off or shutdown
+  cancels it; rejecting this notice does not poison initial startup.
+  Both builds passed 12 timing/callback and 11 cancellation cases.
+* A [peer output](../radio/peer/PeerEgress.h) could consume its only
+  IPv6 copy just before the worker processed a pending TX completion.
+  When exactly one coherent descriptor blocks that pass, return the
+  existing copy to the queue once. On the next natural turn require
+  the expected consumer including rollover, an idle ring and the same
+  unexpired binding, policy and time slot. No new wake, extension or
+  retransmission. The host fixture resumed 64 copies over two wraps
+  and rejected seven stale or blocked cases. Separate sanitizer runs
+  covered 512 requeue, retake and shutdown races. This cannot create
+  a missing Apple interface or prove that a phone received data.
 
 * [Pectin's join worker](https://github.com/Cosmo/pectin/blob/8faf196ddf4d60434f0ef2403995947db90f4729/drivers/wifi/wifi_native_join_worker.cpp)
   keeps request authentication and the selected beacon distinct. Its

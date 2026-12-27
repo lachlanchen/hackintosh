@@ -2,6 +2,11 @@
 
 ## Relay
 
+**December 27. Remain on ordinary macOS.** Recovery media was rechecked
+after separating the two Ubuntu mounts, but Apple's Bluetooth service
+still fails verification after First Aid. The [combined rehearsal](#combined-rehearsal)
+does not add a GRUB entry, enable a new driver or clear this stop.
+
 **Paused December 26.** A Relay boot and blackout were reported. The
 subsequent live desktop was plain macOS. All 391 Relay files on the
 Kingston still matched, including 389 shared with Steady. The internal
@@ -50,6 +55,26 @@ release. Never repeat an interrupted request on that boot.
   `./orchard peer-start` first. Only a fresh, verified station with a
   supported primary can proceed to the [desktop procedure](#desktop-procedure).
   Finder visibility does not confirm file or clipboard delivery.
+
+### Desktop confirmations
+
+The original commands remain available for a qualified Relay boot only.
+For local buttons instead of typing confirmation words, build with the
+15.2 SDK: `python3 -B tools/device_dialogs.py`. This checks two independent
+builds against their pins and verifies the original Relay peer client.
+It creates only private local build products. The separate IR helpers
+use the [camera toolchain](CAMERA.md#independent-passive-infrared).
+
+Only after the hardware and system checks pass, the attended operator
+can add `--local` to the explicit `gpu-state --observe --usb MOUNT` or
+`peer-start --start --usb MOUNT` command. The operator still needs a
+local foreground terminal and administrator authorization. The person
+at the Surface uses the on-screen buttons. An unrecognized helper,
+locked or changed desktop, timeout, Cancel or Return is not consent.
+The GTX dialog runs before taking a persistent claim. The peer dialog
+is inside the recorded one-shot request with the original deadline.
+There is no automatic fallback to text input or a second attempt.
+These flags do not apply to status checks or to other profiles.
 
 ### Reproduce Relay
 
@@ -138,6 +163,37 @@ comparison substituting the new executable kept 390 of 391 entries
 unchanged, including the automatic startup properties and other drivers.
 The imports matched; the existing profile policy rejected the different
 image as required. No test profile was created or authorized.
+
+### Combined rehearsal
+
+**December 27, private builds only.** To the guarded station build
+above add `--late-notice --tx-yield`. Build once with ASan/UBSan and
+again with `--thread-sanitizer`. Keep both separate `station-tx-yield.*`
+directories. For the GPU, build `bash scripts/build_gp106.sh power-fenced`
+twice. On the original checkout with the matching private Relay tree:
+
+```sh
+python3 -B tools/rehearse_station.py --radios "$RADIO1" "$RADIO2" --gpus "$GPU1" "$GPU2"
+```
+
+The [rehearsal](../tools/rehearse_station.py) checks the full original
+manifest and builds an ephemeral projection of 391 files, 389 unchanged.
+Only the radio and GPU executables differ. The test requires the original
+personalities, automatic station marker, independent camera and Type
+Cover, unchanged OpenCore diagnostics and matching Apple dependencies.
+The new radio has a separate UUID. A temporary [menu](../trials/peer-menu.patch)
+checks it with and without the camera and GPU and rejects a conflicting
+mapper, wrong OS or changed identity. The Apple power, AirPods and join
+policy tests do not pair or connect. Apple owns saved joins on native
+stations; the legacy Keychain worker is not the native join path.
+
+Both Wi-Fi builds matched, including 1,084 imports and 11 station events.
+The Terminal and button clients were each compiled twice, not run. Nothing from this
+directory is copied to USB or EFI. The installed login menu, live
+driver policies and the original Relay digests do not accept this
+experimental pair. [Queue and availability tests](NATIVE-WIFI.md#reference-comparisons)
+are not proof of Apple service binding, AirDrop receipt or Universal
+Clipboard paste.
 
 ## Steady
 

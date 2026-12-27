@@ -17,9 +17,16 @@ const bool ok=d.binding.bound(reinterpret_cast<uintptr_t>(system),
              reinterpret_cast<uintptr_t>(OSDynamicCast(IOMapper,parent)));
 OSSafeReleaseNULL(parent);
 if (!ok) return no;
+#ifdef ORCHARD_PMU_FENCED
+auto c=fencedConfig(d.pci,command,permit);
+if (!c.card || !permit() || d.pci.configRead32(kIOPCIConfigBaseAddress0)!=base || !permit()) return no;
+auto current=d.pci.getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0);
+if (!permit()) return no;
+#else
 auto c=pciState(&d.pci);
 if (!c.card || c.power || d.pci.configRead32(kIOPCIConfigBaseAddress0)!=base) return no;
 auto current=d.pci.getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0);
+#endif
 // The device mapper remains required for DMA. A BAR, however, must
 // match the full CPU physical segment, not a translated device IOVA.
 IOByteCount length=0;

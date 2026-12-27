@@ -1,38 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#include "../../tools/ConsoleSession.h"
-#include <sys/stat.h>
-#include <time.h>
-#include <unistd.h>
+// Keep the local symbol name in the two reviewed IR executables.
+#define orchardLocalUser irConsole
+#include "../../tools/DeviceConsent.h"
+#undef orchardLocalUser
 
-// These buttons replace typing, not the physical indicator or the viewer click.
-static uid_t irConsole(void)
-{
-    struct stat console;
-    if (stat("/dev/console", &console) || !S_ISCHR(console.st_mode) ||
-        !console.st_uid || (getuid() && getuid() != console.st_uid)) return 0;
-    CFDictionaryRef session = CGSessionCopyCurrentDictionary();
-    bool ok = orchardConsoleSession(session, console.st_uid);
-    if (session) CFRelease(session);
-    return ok ? console.st_uid : 0;
-}
-
-static bool irAccepted(uid_t before, uid_t after, uint64_t began, uint64_t end,
-                       SInt32 error, CFOptionFlags choice)
-{
-    return before && before == after && began && end > began && end - began < 35000000000ULL &&
-           !error && choice == kCFUserNotificationAlternateResponse;
-}
-
+// The white indicator and a separate click in the viewer are still required.
 static bool irConfirm(CFStringRef title, CFStringRef text, CFStringRef button)
 {
-    uid_t user = irConsole();
-    if (!user || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) ||
-        tcgetpgrp(STDIN_FILENO) != getpgrp()) return false;
-    CFOptionFlags choice = kCFUserNotificationCancelResponse;
-    uint64_t began = clock_gettime_nsec_np(CLOCK_MONOTONIC);
-    SInt32 error = CFUserNotificationDisplayAlert(35, kCFUserNotificationCautionAlertLevel,
-        NULL, NULL, NULL, title, text, CFSTR("Cancel"), button, NULL, &choice);
-    return tcgetpgrp(STDIN_FILENO) == getpgrp() &&
-           irAccepted(user, irConsole(), began, clock_gettime_nsec_np(CLOCK_MONOTONIC), error, choice);
+    return orchardLocalConfirm(STDOUT_FILENO, title, text, button);
 }

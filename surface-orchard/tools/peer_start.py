@@ -211,7 +211,23 @@ def recorded_start(parent, helper):
     return 0
 
 
-def run(usb=None, *, start=False, finder=False):
+def prompt_helper(helper, *, local):
+    if local:
+        from device_dialogs import selected
+        candidate = selected("peer-consent")
+        # This command returns before IOService lookup. The same client
+        # must still receive explicit consent during --start-recorded.
+        require(subprocess.run([*ADMIN, candidate, "--check-console"], stdin=subprocess.DEVNULL,
+                               timeout=5).returncode == 0 and selected("peer-consent") == candidate,
+                "No authorized desktop dialog. No peer request.")
+        return candidate
+    require(subprocess.run([ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
+            "Use sudo -v in the local Terminal first")
+    return helper
+
+
+def run(usb=None, *, start=False, finder=False, local=False):
+    require(not local or start, "The desktop confirmation requires an attended peer startup")
     require(not finder or start, "The Finder option needs an attended peer startup")
     if not start:
         original = current()
@@ -236,9 +252,8 @@ def run(usb=None, *, start=False, finder=False):
         bt = finder_preflight() if finder else None
         require(current() == original and lease.base.mounted_identity(mounts) == pair and
                 reader(lease.base.ROOT, original[3]) == helper, "Station, helper or recovery drive changed")
-        require(subprocess.run([ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
-                "Use sudo -v in the local Terminal first")
-        result = recorded_start(lease.base.ROOT / "private", helper)
+        request = prompt_helper(helper, local=local)
+        result = recorded_start(lease.base.ROOT / "private", request)
         if result or not finder:
             return result or postflight(original)
         start = time.time()

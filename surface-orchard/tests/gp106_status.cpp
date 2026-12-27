@@ -16,6 +16,7 @@ struct Window {
         board_clock::calls=board_clock::back=0;
         board_clock::step=1;
         pci.client=&owner;
+        pci.statusEpoch=&epoch;
         pci.parent=&mapper;
         owner.provider=&pci;
         pci.bar.pages[0].words[0]=0x136000a1;
@@ -84,6 +85,24 @@ int main() {
     Window good;
     good.check(OrchardQuiet);
     const unsigned clocks=board_clock::calls;
+    unsigned late=0,unsafeTurns=0;
+    for (unsigned n=1;n<=good.pci.statusCalls;++n) {
+        Window w;
+        w.pci.revokeAt=n;
+        w.check();
+        assert(w.epoch==8);
+        late+=w.pci.afterLoss;
+        unsafeTurns+=w.pci.afterLoss!=0;
+    }
+    for (unsigned n=1;n<=good.pci.checks;++n) {
+        Window w;
+        w.pci.changeAt=n;
+        w.pci.changeEpoch=&w.epoch;
+        w.check();
+        assert(w.epoch==8);
+        late+=w.pci.afterLoss;
+        unsafeTurns+=w.pci.afterLoss!=0;
+    }
     for (unsigned n=1;n<=good.pci.checks;++n) {
         Window w;
         w.pci.loseAt=n;
@@ -119,6 +138,11 @@ int main() {
     a.check(); b.check(); c.check(); d.check(); e.check(); f.check(OrchardHaltFlag); g.check();
     board_clock::step=250000000;
     h.check();
+    printf("Status lease: %u injected losses, %u with %u later calls; %u PCI calls on expired entry.\n",
+           good.pci.statusCalls+good.pci.checks,unsafeTurns,late,h.pci.statusCalls);
+#ifdef ORCHARD_PMU_FENCED
+    assert(!late && !unsafeTurns && !h.pci.statusCalls && !h.pci.checks);
+#endif
     IOMapper::gSystem=nullptr;
     printf("GP106 status: 12 classes, %u device losses, %u clock reversals, four read-only pages. Host only.\n",
            good.pci.checks,clocks-1);

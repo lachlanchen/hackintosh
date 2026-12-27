@@ -215,6 +215,66 @@ static void prepare_dispatch_queues(void)
     for (unsigned i=0;i<RingSize;++i) card.txbd_ring[i]=&peer_tx.ring[i];
 }
 
+#ifdef ORCHARD_PEER_TX_YIELD
+// Hold the preceding ring position for exactly one pass, including rollover.
+// No allocation, descriptor write, extra wake or sequence number is allowed.
+static void dispatch_hold(orchard_probe *p,unsigned position,int blocked)
+{
+    const unsigned index=(position+RingSize-1)%RingSize;
+    const unsigned before=output_released,maps=peer_tx.maps;
+    const t_u16 sequence=p->out_sequence;
+    mlan_buffer occupied={0};
+    assert(card.txbd_wrptr==ring_position(position) && card.txbd_rdptr==card.txbd_wrptr);
+    assert(!card.txbd_pending && !card.tx_buf_list[index] && !output_live && !locked);
+    card.txbd_pending=1;
+    card.tx_buf_list[index]=&occupied;
+    card.txbd_rdptr=ring_position(position+2*RingSize-1);
+    adapter.mlan_processing=MTRUE;
+    orchard_worker_egress(&adapter);
+    assert(p->outbox.state==OrchardOutReady && p->outbox.frame.after_tx==card.txbd_wrptr+1);
+    assert(p->outbox.frame.count==peer_tx.count &&
+           !__builtin_memcmp(p->outbox.frame.bytes,peer_tx.ethernet,peer_tx.count));
+    if (blocked) {
+        orchard_worker_egress(&adapter);
+        assert(p->outbox.state==OrchardOutEmpty);
+    }
+    assert(!output_live && !locked && before==output_released && peer_tx.maps==maps &&
+           sequence==p->out_sequence && card.tx_buf_list[index]==&occupied && card.txbd_pending==1);
+    adapter.mlan_processing=MFALSE;
+    card.txbd_rdptr=card.txbd_wrptr;
+    card.tx_buf_list[index]=NULL;
+    card.txbd_pending=0;
+}
+
+static void dispatch_drop_stale(orchard_probe *p,const orchard_aw_grant *g)
+{
+    const unsigned maps=peer_tx.maps,posted=peer_tx.posted;
+    for (unsigned n=0;n<7;++n) {
+        dispatch_submit(p,g,n);
+        dispatch_hold(p,0,n==0);
+        adapter.mlan_processing=MTRUE;
+        switch (n) {
+        case 1: p->token^=1; break;
+        case 2: adapter.orchard_aw.policy^=1; break;
+        case 3: p->outbox.frame.until_ns=now-1; break;
+        case 4: card.txbd_rdptr=card.txbd_wrptr=ring_position(1); break;
+        case 5: p->outbox.frame.last_ns=now+1; break;
+        case 6: card.txbd_flush=1; break;
+        }
+        orchard_worker_egress(&adapter);
+        adapter.mlan_processing=MFALSE;
+        if (n==1) p->token^=1;
+        if (n==2) adapter.orchard_aw.policy^=1;
+        if (n==4) card.txbd_rdptr=card.txbd_wrptr=0;
+        if (n==6) card.txbd_flush=0;
+        assert(p->outbox.state==OrchardOutEmpty && peer_tx.maps==maps && peer_tx.posted==posted);
+        const t_u8 *bytes=(const t_u8 *)&p->outbox.frame;
+        for (unsigned j=0;j<sizeof(p->outbox.frame);++j) assert(!bytes[j]);
+        assert(!output_live && !locked && !adapter.bypass_pkt_count.value);
+    }
+}
+#endif
+
 static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
 {
     const mlan_callbacks saved=adapter.callbacks;
@@ -244,9 +304,15 @@ static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
     predict_main();
 
     check_interruptions(p,g);
+#ifdef ORCHARD_PEER_TX_YIELD
+    dispatch_drop_stale(p,g);
+#endif
     const unsigned failed=peer_tx.failed,prior=peer_tx.maps;
     for (unsigned i=0;i<2*RingSize;++i) {
         dispatch_submit(p,g,i);
+#ifdef ORCHARD_PEER_TX_YIELD
+        dispatch_hold(p,i,0);
+#endif
         assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
         assert(!locked && !adapter.mlan_processing && output_live && p->outbox.state==OrchardOutEmpty);
         assert(peer_tx.posted==i+1 && peer_tx.maps==prior+i+1 && peer_tx.finished==i+failed);
@@ -268,6 +334,9 @@ static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
     peer->ops=ops;
     peer->intf_hr_len=header;
     adapter.callbacks=saved;
+#ifdef ORCHARD_PEER_TX_YIELD
+    printf("Peer TX yield: %u resumed, 7 stale or blocked frames discarded. Host only.\n",peer_tx.posted);
+#endif
     printf("Peer dispatch: WMM drop reproduced, %u refusals, %u posted, two wraps. No card.\n",
            failed-1+Copied,peer_tx.posted);
 }

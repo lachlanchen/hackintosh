@@ -14,6 +14,22 @@ class Startup(unittest.TestCase):
         d = bt.scripts()
         self.assertTrue(d[bt.COMBO_SCRIPT].endswith(d[bt.NORMAL_SCRIPT]))
 
+    def test_installed_dispatch_does_not_imply_successful_boot(self):
+        with patch.object(bt, "trusted", return_value=True), patch.object(bt, "radio_files") as files, \
+             patch.object(bt, "radio_job", return_value=False) as job, patch.object(bt, "replace") as change, \
+             patch.object(bt, "confirmed") as power:
+            files.return_value = False
+            with self.assertRaisesRegex(ValueError, "files are not verified"):
+                bt.run("check")
+            job.assert_not_called()
+            files.return_value = True
+            with self.assertRaisesRegex(ValueError, "this boot"):
+                bt.run("check")
+            job.return_value = True
+            bt.run("check")
+            change.assert_not_called()
+            power.assert_not_called()
+
     def test_failed_verification_returns_to_original(self):
         installed = [bt.NORMAL_SCRIPT]
 

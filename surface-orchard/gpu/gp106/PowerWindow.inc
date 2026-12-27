@@ -5,6 +5,12 @@ bool BoardWindow::take(Device device,Lease lease,pmu::Status &out) {
     if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.valid())
         return audit.fail("ownership");
     Source source{device};
+#ifdef ORCHARD_PMU_FENCED
+    WindowBudget timeLeft(&audit);
+    auto current=[&]() {
+        const auto state=source.state(lease.generation,lease.base,lease.command,timeLeft);
+        if (!timeLeft()) return false;
+#else
     uint64_t start=0;
     clock_get_uptime(&start);
     uint64_t prior=start;
@@ -16,6 +22,7 @@ bool BoardWindow::take(Device device,Lease lease,pmu::Status &out) {
         prior=now;
         absolutetime_to_nanoseconds(now-start,&elapsed);
         if (elapsed>=250000000) return audit.fail("deadline");
+#endif
         if (!state.card || state.power || state.command!=lease.command)
             return audit.fail("device-state");
         return __atomic_load_n(&device.epoch,__ATOMIC_ACQUIRE)==lease.generation ||
@@ -33,6 +40,9 @@ bool BoardWindow::take(Device device,Lease lease,pmu::Status &out) {
         };
         if (!identified()) return false;
         audit.step("inventory");
+#ifdef ORCHARD_PMU_FENCED
+        if (!current()) return false;
+#endif
         const auto top=source.table();
         if (!top.valid(lease.base+0x22000) || top.words==id.words || !identified())
             return audit.fail("mapping");
@@ -45,6 +55,9 @@ bool BoardWindow::take(Device device,Lease lease,pmu::Status &out) {
         if ((marker&2) || !pmu::detail::readable(marker) || !cold())
             return audit.fail("not-cold");
         audit.step("shadow");
+#ifdef ORCHARD_PMU_FENCED
+        if (!current()) return false;
+#endif
         const auto xve=source.control();
         if (!xve.valid(lease.base+0x88000) || xve.words==id.words || xve.words==top.words)
             return audit.fail("mapping");
@@ -54,6 +67,9 @@ bool BoardWindow::take(Device device,Lease lease,pmu::Status &out) {
         };
         if (!intact()) return false;
         audit.step("power-controller");
+#ifdef ORCHARD_PMU_FENCED
+        if (!current()) return false;
+#endif
         const auto power=source.power();
         if (!power.valid(lease.base+pmu::page) || power.words==id.words ||
             power.words==top.words || power.words==xve.words) return audit.fail("mapping");

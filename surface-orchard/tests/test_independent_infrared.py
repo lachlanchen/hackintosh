@@ -218,6 +218,14 @@ class Passive(unittest.TestCase):
                 guard.write_bytes(b"replacement")
                 self.assertRaises(ValueError, ir.local_tools)
 
+    def test_local_console_change_stops_before_privileged_check(self):
+        pair = {"ir-pulse": (Path("/local/ir-guard"), "--pulse")}
+        with patch.object(ir, "local_tools", side_effect=[pair, {}]), patch.object(ir.subprocess, "run") as call:
+            call.return_value.returncode = 0
+            self.assertRaisesRegex(ValueError, "helpers changed", ir.local_console, pair)
+            call.assert_called_once_with([pair["ir-pulse"][0], "--check-console"],
+                                         stdin=subprocess.DEVNULL, timeout=5)
+
     def test_local_still_never_types_or_advances_after_cancel(self):
         first = ("stable", 83, state.IDLE)
         rows = [(first[0], first[1], row) for _, a, b in ir.STEPS for row in (a, b)]
@@ -239,7 +247,9 @@ class Passive(unittest.TestCase):
                 passed = []
 
                 def run(args, **kwargs):
+                    self.assertNotIn("-v", args)
                     if args[-1] in stages:
+                        self.assertEqual(kwargs.get("stdin"), subprocess.DEVNULL)
                         if passed:
                             self.assertEqual(args[:len(ir.ADMIN)], ir.ADMIN)
                         passed.append(args[-1])

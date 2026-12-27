@@ -83,10 +83,12 @@ def main(argv=None):
     status = commands.add_parser("gpu-state", allow_abbrev=False, help="read a cached Relay power-controller result")
     status.add_argument("--observe", action="store_true", help="attended one-time GTX status read, no ROM or execution")
     status.add_argument("--usb", type=Path, metavar="MOUNT", help="verified Kingston for --observe")
+    status.add_argument("--local", action="store_true", help="confirm --observe at the desktop instead of typing")
     peer = commands.add_parser("peer-start", allow_abbrev=False,
                                help="check the desktop peer worker without starting it")
     peer.add_argument("--usb", type=Path, metavar="MOUNT", help="verified Kingston for --start")
     peer.add_argument("--start", action="store_true", help="one attended peer startup after Wi-Fi has joined")
+    peer.add_argument("--local", action="store_true", help="confirm --start at the desktop instead of typing")
     peer.add_argument("--finder", action="store_true",
                       help="with --start, open Finder AirDrop once after the station offers a peer interface")
     results = commands.add_parser("results", allow_abbrev=False, help="read the last local GPU and station result")
@@ -319,18 +321,18 @@ def main(argv=None):
         from check_gp106_vbios import review_window
         return review_window(args.image)
     if args.action == "gpu-state":
-        if args.observe != (args.usb is not None):
-            p.error("Use gpu-state alone or --observe --usb MOUNT together")
+        if args.observe != (args.usb is not None) or (args.local and not args.observe):
+            p.error("Use gpu-state alone or --observe --usb MOUNT [--local]")
         from gp106_board_copy import power_status
-        return power_status(args.usb)
+        return power_status(args.usb, local=args.local)
     if args.action == "gpu-rom":
         from gp106_capture import run
         return run(args.usb, provision=args.provision, save=args.save, board=args.board)
     if args.action == "peer-start":
-        if args.start != (args.usb is not None):
-            p.error("Use peer-start alone or --start --usb MOUNT together")
+        if args.start != (args.usb is not None) or (args.local and not args.start):
+            p.error("Use peer-start alone or --start --usb MOUNT [--local]")
         from peer_start import run
-        return run(args.usb, start=args.start, finder=args.finder)
+        return run(args.usb, start=args.start, finder=args.finder, local=args.local)
     if args.action == "check-defaults":
         from check_defaults import check
         if (args.run or args.visit or args.steady or args.relay) and args.usb is None:

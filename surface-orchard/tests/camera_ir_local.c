@@ -31,16 +31,16 @@ int main(void)
     CFRelease(s);
 
     const CFOptionFlags allow = kCFUserNotificationAlternateResponse;
-    assert(irAccepted(501, 501, 1, 2, 0, allow));
-    assert(!irAccepted(501, 501, 1, 2, 0, kCFUserNotificationDefaultResponse));
-    assert(!irAccepted(501, 501, 1, 2, 0, kCFUserNotificationOtherResponse));
-    assert(!irAccepted(501, 501, 1, 2, 0, kCFUserNotificationCancelResponse));
-    assert(!irAccepted(501, 501, 1, 2, 0, 0x100 | allow));
-    assert(!irAccepted(501, 501, 1, 2, -1, allow));
-    assert(!irAccepted(501, 502, 1, 2, 0, allow));
-    assert(!irAccepted(0, 0, 1, 2, 0, allow));
-    assert(!irAccepted(501, 501, 0, 2, 0, allow));
-    assert(!irAccepted(501, 501, 2, 1, 0, allow));
-    assert(!irAccepted(501, 501, 1, 35000000001ULL, 0, allow));
+    assert(orchardLocalAccepted(501, 501, 1, 2, 0, allow));
+    assert(!orchardLocalAccepted(501, 501, 1, 2, 0, kCFUserNotificationDefaultResponse));
+    assert(!orchardLocalAccepted(501, 501, 1, 2, 0, kCFUserNotificationOtherResponse));
+    assert(!orchardLocalAccepted(501, 501, 1, 2, 0, kCFUserNotificationCancelResponse));
+    assert(!orchardLocalAccepted(501, 501, 1, 2, 0, 0x100 | allow));
+    assert(!orchardLocalAccepted(501, 501, 1, 2, -1, allow));
+    assert(!orchardLocalAccepted(501, 502, 1, 2, 0, allow));
+    assert(!orchardLocalAccepted(0, 0, 1, 2, 0, allow));
+    assert(!orchardLocalAccepted(501, 501, 0, 2, 0, allow));
+    assert(!orchardLocalAccepted(501, 501, 2, 1, 0, allow));
+    assert(!orchardLocalAccepted(501, 501, 1, 35000000001ULL, 0, allow));
     return 0;
 }

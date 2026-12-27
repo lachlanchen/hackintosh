@@ -42,6 +42,40 @@ static inline int orchard_egress_current(mlan_adapter *a,orchard_probe *p)
         orchard_out_current(&p->outbox,OrchardOutReading,&p->publication,&p->result,now);
 }
 
+#ifdef ORCHARD_PEER_TX_YIELD
+/* The worker runs before TX completion processing. When one descriptor
+ * blocks this pass, retain only the original owned copy for one later turn.
+ * No wake, reservation, sequence allocation or extension of the home slot. */
+static __attribute__((noinline)) int orchard_peer_yield_once(mlan_adapter *a,orchard_probe *p)
+{
+    orchard_outbox *q=&p->outbox;
+    orchard_peer_frame_copy *f=&q->frame;
+    const mlan_pcie_card *c=a->pcard_pcie;
+    const int eligible=a->card_type==CARD_TYPE_PCIE8897 && c && c->reg &&
+        !c->reg->use_adma && !c->txbd_flush && c->txrx_bd_size==MAX_TXRX_BD &&
+        !a->driver_status && !a->pending_clean && !a->surprise_removed &&
+        !__atomic_load_n(&a->orchard_rx_due,__ATOMIC_ACQUIRE);
+    if (f->after_tx) {
+        const t_u32 expected=(t_u32)f->after_tx-1;
+        if (eligible && !c->txbd_pending && c->txbd_rdptr==expected && c->txbd_wrptr==expected)
+            return 0;
+        orchard_out_drop(q,OrchardOutReading);
+        return 1;
+    }
+    if (!eligible || c->txbd_pending!=1) return 0;
+    const t_u32 mask=MAX_TXRX_BD-1,roll=c->reg->txrx_rw_ptr_rollover_ind;
+    const t_u32 rd=c->txbd_rdptr,index=rd&mask;
+    if (!roll || (roll&(roll-1)) || (roll&mask) || (rd&~(mask|roll)) ||
+        !c->txbd_ring[index] || !c->tx_buf_list[index]) return 0;
+    const t_u32 next=index==mask ? ((rd&roll)^roll) : rd+1;
+    if (next!=c->txbd_wrptr || next>=0xffffu) return 0;
+    f->after_tx=(uint16_t)(next+1);
+    if (!orchard_out_move(q,OrchardOutReading,OrchardOutReady))
+        orchard_out_drop(q,OrchardOutReading); /* concurrent close */
+    return 1;
+}
+#endif
+
 /* Take at most one frame per pass. No callback retains the network stack's
  * storage. The returned packet uses the same allocation as the MOAL TX
  * completion and can only target the verified secondary role. */
@@ -55,6 +89,9 @@ static inline orchard_tx_packet *orchard_worker_packet(mlan_adapter *a)
     t_u8 *storage=0;
     if (f->count>=OrchardOutMin && f->count<=OrchardOutMax && a->callbacks.moal_malloc &&
         a->callbacks.moal_mfree && a->pmoal_handle && orchard_egress_current(a,p)) {
+#ifdef ORCHARD_PEER_TX_YIELD
+        if (orchard_peer_yield_once(a,p)) return 0;
+#endif
         const t_u32 size=MLAN_MIN_DATA_HEADER_LEN+f->count+16;
         const t_u32 allocation=sizeof(*tx)+DMA_ALIGNMENT-1+size;
         if (a->callbacks.moal_malloc(a->pmoal_handle,allocation,MLAN_MEM_DEF,&storage)==MLAN_STATUS_SUCCESS &&

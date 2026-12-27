@@ -31,10 +31,18 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
-**December 26: hardware trials paused on the original Surface.** A
+**December 27: [startup update installed](docs/NATIVE-WIFI.md#station-readiness).**
+On the latest plain boot the station attached but stopped before the
+firmware request. Neither the native Wi-Fi interface nor the Bluetooth
+USB device appeared. The new plain and Work helpers tolerate a brief
+power or console transition without repeating hardware startup. Next
+boot not yet verified. Both color camera drivers and a single touchscreen
+client were present on this boot. These checks do not capture video.
+
+**Hardware trials remain paused on the original Surface.** A
 [system file verification failure](docs/references/STALLS.md#bluetooth-system-file)
-accompanied repeated Bluetooth crashes on plain macOS. Back up before
-repair. Do not boot [Relay](docs/FUSION.md#relay) or repeat firmware
+accompanied repeated Bluetooth crashes on plain macOS. The signature
+still fails after First Aid. Do not boot [Relay](docs/FUSION.md#relay) or repeat firmware
 startup to address this. A powered controller is not a clean integrity
 check. Use `./orchard bluetooth --health`. See the
 [short First Aid guide](docs/FIRST-AID.md) and
@@ -42,8 +50,8 @@ check. Use `./orchard bluetooth --health`. See the
 One Instant Hotspot attempt
 timed out over Bluetooth before Wi-Fi authentication. The new
 [Orchard Hotspot app](docs/DAILY-USE.md#iphone-hotspot) offers a manual
-WPA2 join, not a repair for Apple Continuity. No daily driver or USB
-profile was replaced.
+WPA2 join, not a repair for Apple Continuity. No kernel driver or USB
+profile was replaced by the startup update.
 
 **December 22:** two matching physical GTX 1060 ROM reads completed
 and PCI was released. The [offline review](docs/NVIDIA-RESEARCH.md#surface-board-window)

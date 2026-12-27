@@ -4799,6 +4799,33 @@ does not grant ownership. The [host tests](../tests/gp106_status.cpp)
 cover 12 classifications, losses of device state and reversed clocks.
 The new status reader has **not** yet run on the physical GPU.
 
+##### Interrupted access
+
+**December 27, isolated build.** The old host status fixture found
+4,230 further PCI calls after 846 out of 940 injected state losses.
+An expired entry still made nine PCI calls. The overall operation could
+ultimately reject a result but do more work in the meantime. This
+measurement predates instrumentation of the three PCI address getters.
+It does not identify the cause of a panel blackout.
+
+`bash scripts/build_gp106.sh power-fenced` builds a separate candidate.
+The [configuration reader](../gpu/gp106/PCIState.hpp) validates the
+lease between individual config reads, PCI address queries and power
+capability lookups. The inventory and status readers also check the
+monotonic clock and the same power generation. The
+[identity guard](../gpu/gp106/IdentityFence.hpp) separates normal
+requests from undo of a command change under the original open.
+After a deferred notification, only timely cleanup of that change is
+eligible. Expiry, removal or a retired owner stops further access.
+Neither this guard nor a deadline can cancel an in-flight transaction.
+
+Host fixtures cover 345 identity interruptions, 897 inventory losses,
+1,261 status losses and 1,552 clock reversals. No subsequent config
+access was observed after lease loss in the inventory or status tests.
+The earlier released Relay status payload remains separate. See the
+[combined rehearsal](FUSION.md#combined-rehearsal). No new physical
+observation, firmware execution, CUDA device or NVIDIA management API.
+
 #### Peer board copies
 
 **Historical route: [Steady](FUSION.md#steady).** This diagnostic

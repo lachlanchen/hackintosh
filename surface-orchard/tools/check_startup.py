@@ -37,6 +37,11 @@ EARLY_USB_PINS = {
     "native-boot-login": NATIVE_PINS["native-boot"],
 }
 EARLY_USB_PENDING = ".early-usb-pending"
+SECOND_EARLY = {"normal-boot": EARLY_PINS["normal-boot"], "native-boot": EARLY_USB_PINS["native-boot"]}
+SETTLED_PINS = {
+    "normal-boot": "805bcc7d10a20f991c8ee61a118c5f4bc99dfa844181dd63c6ba56e961e7c7d1",
+    "native-boot": "7037ec546d19e4b746d5107f70042f9c6f7e98bbafd428925c5d4c98db841f72",
+}
 RADIO_PINS = {
     "marvell_fwupload": "3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
     "orchard_scan_reader": "3b0fb204be75bc69b02dc22509659f127a565d4dcd69c5440703f664cfaa8f0d",
@@ -44,7 +49,7 @@ RADIO_PINS = {
 }
 
 
-def job_matches(cfg, path, args, loaded, overrides, *, oneshot):
+def job_matches(cfg, path, args, loaded, overrides, *, oneshot, stopped=False):
     if (not isinstance(cfg, dict) or cfg.get("Label") != path.stem or cfg.get("ProgramArguments") != args or
             cfg.get("RunAtLoad") is not True or cfg.get("Disabled") or "Program" in cfg or
             "disabled services = {" not in overrides):
@@ -56,17 +61,24 @@ def job_matches(cfg, path, args, loaded, overrides, *, oneshot):
     if loaded.splitlines().count("\targuments = {") != 1 or (
             "\targuments = {\n\t\t" + "\n\t\t".join(args) + "\n\t}\n" not in loaded):
         return False
-    fields = dict(re.findall(r"^\t([^\s=][^=\n]*?) = ([^\n]+)$", loaded, re.MULTILINE))
+    entries = re.findall(r"^\t([^\s=][^=\n]*?) = ([^\n]+)$", loaded, re.MULTILINE)
+    fields = dict(entries)
     if (fields.get("path") != str(path) or fields.get("program") != args[0] or
             "runatload" not in fields.get("properties", "").split(" | ") or
             not re.fullmatch("[1-9][0-9]*", fields.get("runs", ""))):
         return False
+    if stopped:
+        # The repair installer can recognize a single refusal, never a successful run.
+        return (oneshot and path == RADIO_JOB and args == ["/bin/sh", str(RADIO / "start-trial.sh")] and
+                len(entries) == len(fields) and "pid" not in fields and "last terminating signal" not in fields and
+                fields.get("runs") == "1" and fields.get("state") == "not running" and
+                fields.get("last exit code") == "77: EX_NOPERM")
     if oneshot:
         return fields.get("state") == "not running" and fields.get("last exit code") == "0"
     return fields.get("state") == "running"
 
 
-def check_job(path, args, *, oneshot):
+def check_job(path, args, *, oneshot, stopped=False):
     domain = "system" if oneshot else f"gui/{os.getuid()}"
     def launchctl(command, target):
         return subprocess.check_output(["/bin/launchctl", command, target], text=True,
@@ -75,7 +87,7 @@ def check_job(path, args, *, oneshot):
         return False
     return job_matches(plistlib.loads(path.read_bytes()), path, args,
                        launchctl("print", domain + "/" + path.stem),
-                       launchctl("print-disabled", domain), oneshot=oneshot)
+                       launchctl("print-disabled", domain), oneshot=oneshot, stopped=stopped)
 
 
 def camera_job():
@@ -91,6 +103,8 @@ def early_files(*, usb=False):
     current = digest(path)
     if current == FIRST_EARLY[path.name]:
         return pins | {path.name: current}
+    if current == SETTLED_PINS[path.name]:
+        return pins | {path.name: current, path.name+"-v2": SECOND_EARLY[path.name]}
     return pins if current == pins[path.name] else {}
 
 
@@ -98,7 +112,8 @@ def early_installed(*, usb=False):
     return bool(early_files(usb=usb))
 
 
-def radio_job():
+def radio_files():
+    """Verify files on disk, independently of what ran earlier this boot."""
     files = {RADIO / name: sha for name, sha in RADIO_PINS.items()}
     files[RADIO_JOB] = digest(ROOT / "radio" / RADIO_JOB.name)
     script = RADIO / "start-trial.sh"
@@ -118,10 +133,15 @@ def radio_job():
                for p in (path, *path.parents)):
             return False
         if (not path.is_file() or digest(path) != sha or
-                (path.name in (*NATIVE_PINS, *EARLY_PINS, *EARLY_USB_PINS) and
+                (path.name in (*NATIVE_PINS, *EARLY_PINS, *EARLY_USB_PINS, "native-boot-v2", "normal-boot-v2") and
                  (not os.access(path, os.X_OK) or path.stat().st_nlink != 1))):
             return False
-    return check_job(RADIO_JOB, ["/bin/sh", str(RADIO / "start-trial.sh")], oneshot=True)
+    return True
+
+
+def radio_job(*, stopped=False):
+    return radio_files() and check_job(RADIO_JOB, ["/bin/sh", str(RADIO / "start-trial.sh")],
+                                       oneshot=True, stopped=stopped)
 
 
 def agent(suffix, folder, executable):

@@ -42,6 +42,29 @@ constexpr uint32_t grPages[]={0,0x409000,0x502000,0x500000,0x50a000,0x508000};
 constexpr unsigned pageCount=sizeof(grPages)/sizeof(grPages[0]);
 #endif
 
+#ifdef ORCHARD_PMU_FENCED
+#ifndef ORCHARD_PMU_STATUS
+#error "Per-access checks apply only to the separate status-only build"
+#endif
+struct WindowBudget {
+    BoardAudit *audit;
+    uint64_t start=0,prior=0;
+    explicit WindowBudget(BoardAudit *log=nullptr) : audit(log) {
+        clock_get_uptime(&start);
+        prior=start;
+    }
+    bool operator()() {
+        uint64_t now=0,elapsed=0;
+        clock_get_uptime(&now);
+        if (now<prior) return audit && audit->fail("clock-reversed");
+        prior=now;
+        absolutetime_to_nanoseconds(now-start,&elapsed);
+        if (elapsed>=250000000) return audit && audit->fail("deadline");
+        return true;
+    }
+};
+#endif
+
 // The caller owns a quiesced, already decoded GP106. No fallback mapper,
 // power transition or method to enable decode exists in this adapter.
 struct Source {
@@ -49,7 +72,18 @@ struct Source {
     IODeviceMemory *bar=nullptr;
     IOMemoryMap *pages[pageCount]{};
 
+#ifdef ORCHARD_PMU_FENCED
+    Config state(uint64_t generation,uint32_t base,uint16_t command,WindowBudget &timeLeft) {
+        auto permit=[&]() {
+            return timeLeft() && __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==generation &&
+                !d.owner.isInactive() && !d.pci.isInactive() && d.owner.getProvider()==&d.pci &&
+                d.pci.isOpen(&d.owner) && !d.mapper.isInactive() &&
+                __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==generation;
+        };
+        if (!permit()) return {false,0xffff,-1};
+#else
     Config state(uint64_t generation,uint32_t base) {
+#endif
 #include "BarState.inc"
     }
 

@@ -16,6 +16,9 @@ typedef struct {
     uint64_t serial,policy,revision,observed_ns,until_ns,last_ns;
     unsigned count;
     uint8_t bytes[OrchardOutMax];
+#ifdef ORCHARD_PEER_TX_YIELD
+    uint16_t after_tx; /* expected consumer plus one, including ring rollover */
+#endif
 } orchard_peer_frame_copy;
 
 typedef struct {

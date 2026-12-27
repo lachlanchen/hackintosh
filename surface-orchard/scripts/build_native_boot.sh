@@ -7,6 +7,8 @@ case "$mode" in
     early-usb) name=native-boot; set -- -DORCHARD_EARLY -DORCHARD_EARLY_USB radio/EarlyStation.swift ;;
     normal) name=normal-boot; set -- -DORCHARD_NORMAL ;;
     early) name=normal-boot; set -- -DORCHARD_NORMAL -DORCHARD_EARLY radio/EarlyStation.swift ;;
+    settled) name=normal-boot; set -- -DORCHARD_NORMAL -DORCHARD_EARLY radio/EarlyStation.swift ;;
+    settled-usb) name=native-boot; set -- -DORCHARD_EARLY -DORCHARD_EARLY_USB radio/EarlyStation.swift ;;
     *) exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
@@ -18,18 +20,28 @@ if [ "$mode" != usb ]; then
     mkdir "$src"
     cp radio/StationBoot.swift radio/NativeBoot.swift "$src"
     /usr/bin/patch -d "$tmp" -F 0 -p1 -i "$PWD/trials/normal-start.patch"
-    if [ "$mode" = early ] || [ "$mode" = early-usb ]; then
-        /usr/bin/patch -d "$tmp" -F 0 -p1 -i "$PWD/trials/early-start.patch"
-    fi
-    if [ "$mode" = early-usb ]; then
+    case "$mode" in
+        early|early-usb|settled|settled-usb)
+            /usr/bin/patch -d "$tmp" -F 0 -p1 -i "$PWD/trials/early-start.patch" ;;
+    esac
+    if [ "$mode" = early-usb ] || [ "$mode" = settled-usb ]; then
         # Reuse the early lifecycle, but keep the USB marker and USB hardware requirements.
         cp radio/StationBoot.swift "$src"
+    fi
+    if [ "$mode" = early-usb ]; then
         /usr/bin/patch -d "$tmp" -F 0 -p1 -i "$PWD/trials/early-usb.patch"
+    fi
+    if [ "$mode" = settled ] || [ "$mode" = settled-usb ]; then
+        /usr/bin/patch -d "$tmp" -F 0 -p1 -i "$PWD/trials/settled-start.patch"
+        set -- "$@" -DORCHARD_SETTLED radio/StationWindow.swift
     fi
 fi
 /usr/bin/xcrun swiftc "$@" -warnings-as-errors -parse-as-library \
     "$src/StationBoot.swift" tests/station_boot.swift -o "$tmp/test-boot"
 "$tmp/test-boot"
+if [ "$mode" = settled ] || [ "$mode" = settled-usb ]; then
+    set -- "$@" radio/StationReadiness.swift
+fi
 /usr/bin/xcrun swiftc "$@" -O -warnings-as-errors -parse-as-library \
     "$src/StationBoot.swift" "$src/NativeBoot.swift" -o "$tmp/$name"
 /usr/bin/codesign --sign - --identifier "art.lazying.surface-orchard.$name" \

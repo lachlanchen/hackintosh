@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#if defined(ORCHARD_PEER_TX_YIELD) && !defined(ORCHARD_PEER_BIND_GUARD)
+#error "A deferred output requires the guarded desktop binding"
+#endif
 #if defined(ORCHARD_PEER_BIND_GUARD) && !defined(ORCHARD_PEER_RELAY)
 #error "Final child verification requires deferred BSD binding"
 #endif

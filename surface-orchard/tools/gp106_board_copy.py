@@ -63,8 +63,32 @@ def check_live(*, power=False):
     return login, profile
 
 
-def power_status(usb=None):
+def confirm_status(helper, *, local):
+    if local:
+        from device_dialogs import selected
+        # The no-argument, pinned observer only checks readiness. Confirm
+        # before the persistent veto is created, never after a PCI request.
+        dialog = selected("gtx-consent")
+        require(subprocess.run([*ADMIN, helper], stdin=subprocess.DEVNULL, timeout=10).returncode == 0,
+                "No authorized status observer. No GPU request.")
+        require(selected("gtx-consent") == dialog and
+                subprocess.run([dialog, "--confirm-status"], timeout=45).returncode == 0,
+                "Not confirmed. No request.")
+        return
+    require(subprocess.run([ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
+            "Missing local authorization. No GPU request.")
+    print("One GTX status test can freeze the Mac or blank the display. Stay at the Surface,")
+    print("work saved, panel visible, Camera closed, lights off, base, AC and en1 attached.")
+    try:
+        answer = input("Type STATUS for one observation without a ROM read or firmware execution: ")
+    except EOFError:
+        answer = ""
+    require(answer == "STATUS", "Not confirmed. No request.")
+
+
+def power_status(usb=None, *, local=False):
     """A cached report by default. Only the attended Relay command can write a request."""
+    require(not local or usb is not None, "The desktop confirmation requires an attended observation")
     root = lease.base.ROOT
     helper = reader(root, power=True)
     if usb is None:
@@ -79,16 +103,12 @@ def power_status(usb=None):
                 "Boot, camera or station changed. No GPU request.")
         require(subprocess.run([helper], timeout=10).returncode == 0,
                 "Unavailable status driver, AC, Intel panel, mapper or separate en1 default route")
-        require(subprocess.run([ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
-                "Missing local authorization. No GPU request.")
-        print("One GTX status test can freeze the Mac or blank the display. Stay at the Surface,")
-        print("work saved, panel visible, Camera closed, lights off, base, AC and en1 attached.")
         start = time.monotonic()
-        try:
-            answer = input("Type STATUS for one observation without a ROM read or firmware execution: ")
-        except EOFError:
-            answer = ""
-        require(answer == "STATUS" and time.monotonic()-start < 60, "Not confirmed. No request.")
+        if local:
+            graphics_health.trial_check(login["boot_session"])
+            require(reader(root, power=True) == helper, "Observer changed. No GPU request.")
+        confirm_status(helper, local=local)
+        require(time.monotonic()-start < 60, "Confirmation expired. No request.")
         graphics_health.trial_check(login["boot_session"])
         require(check_live(power=True) == initial and lease.base.mounted_identity(mounts) == pair and
                 reader(root, power=True) == helper and time.monotonic()-start < 75,
