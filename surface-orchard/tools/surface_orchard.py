@@ -104,6 +104,19 @@ def formats(version, mode):
         return subprocess.run([program, mode], timeout=20).returncode
 
 
+def mesh_label():
+    # HCI deliberately shares all executable UUIDs with Mesh. The codeless
+    # personality can be identified only once the USB device has appeared.
+    from camera_runtime import registry
+    from surface_bluetooth import selection
+    try:
+        if selection(registry("-c", "AppleUSBHostPort", 2)) == "selected":
+            return "hci.cfg (Mesh drivers, HS06 rule matched)"
+    except (OSError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError):
+        pass
+    return "Mesh drivers (mesh.cfg or hci.cfg; HS06 rule not confirmed)"
+
+
 def describe(data, version, awdl, active=None):
     camera = data.get("front_camera_trial") or {}
     scene = camera.get("scene_build")
@@ -112,7 +125,7 @@ def describe(data, version, awdl, active=None):
         from fusion_state import UNKNOWN_PROFILE, automatic_profile, profile_name, wifi_status
         label=automatic_profile(data) if data["fusion_trial"] == "auto" else profile_name(data)
         if data["fusion_trial"] == "auto":
-            print("Automatic boot:", label)
+            print("Automatic boot:", mesh_label() if label == "mesh.cfg" else label)
         else:
             print("Combined boot:",label,data["fusion_trial"])
         print(wifi_status(data))
@@ -319,7 +332,7 @@ def main(argv=None):
             from check_native_startup import profile_label, startup, startup_profile
             profile = startup_profile(data)
             if profile:
-                print("Boot profile:", profile_label(profile))
+                print("Boot profile:", profile_label(profile, plugin=data.get("bluetooth_plugin_loaded")))
             healthy = bool(data.get("boot_session")) and bluetooth_health.check(data["boot_session"])
             touch = touch_status.check() == 0
             if not profile or version not in PASSIVE_RELEASES or active != version or not startup(normal=profile=="normal"):

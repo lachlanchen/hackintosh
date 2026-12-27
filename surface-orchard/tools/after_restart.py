@@ -68,7 +68,8 @@ def station_files():
         return False
     for usb, name in ((False, "normal-boot"), (True, "native-boot")):
         pins = startup.early_files(usb=usb)
-        version = ("settled" if pins.get(name) == startup.SETTLED_PINS[name] else
+        version = ("one-pass registry" if pins.get(name) == startup.REGISTRY_PINS[name] else
+                   "settled" if pins.get(name) == startup.SETTLED_PINS[name] else
                    "early" if pins else "login")
         print(f"Installed {name}: {version}.")
     return True

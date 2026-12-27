@@ -13,6 +13,16 @@ import station_update as update
 
 
 class RefusalTests(unittest.TestCase):
+    def test_system_to_user_usb_deadline_only(self):
+        claim = b"Orchard USB: claim, console=system, uptime=47s\n"
+        stop = b"Orchard USB: stopped: deadline. No retry., console=user, uptime=94s\n"
+        self.assertTrue(update.usb_deadline(claim+stop))
+        for invalid in (claim, stop, claim+stop[:-1], claim+stop+b"anything\n",
+                        claim.replace(b"USB",b"normal")+stop, claim+stop.replace(b"deadline",b"route"),
+                        claim+stop.replace(b"94",b"52"),claim+stop.replace(b"94",b"350"),
+                        claim+b"Orchard USB: firmware request, console=user, uptime=54s\n"+stop):
+            self.assertFalse(update.usb_deadline(invalid))
+
     def test_work_clock_is_separate_from_the_normal_installer(self):
         claim = b"Orchard USB: claim, console=system, uptime=36s\n"
         request = b"Orchard USB: firmware request, console=user, uptime=97s\n"
@@ -156,6 +166,47 @@ class UpdateTests(unittest.TestCase):
         self.sources["native-boot"].write_bytes(b"change between checks")
         self.assertRaises(ValueError, update.install, self.sources, lambda: None)
         self.assert_previous()
+
+    def test_registry_upgrade_preserves_both_generations_and_rolls_back(self):
+        update.install(self.sources, lambda: None)
+        pins = {}
+        for name, path in self.sources.items():
+            path.write_bytes(name.encode()+b"registry")
+            pins[name] = update.digest(path)
+        with patch.dict(check.REGISTRY_PINS, pins):
+            self.assertRaises(ValueError, update.install, self.sources,
+                              Mock(side_effect=[None,ValueError()]),update.REGISTRY)
+            update.installed()
+            update.install(self.sources,lambda: None,update.REGISTRY)
+            update.installed(update.REGISTRY)
+            for name in self.sources:
+                files = check.early_files(usb=name == "native-boot")
+                self.assertEqual(files[name],pins[name])
+                self.assertEqual(files[name+"-v3"],check.SETTLED_PINS[name])
+                self.assertEqual(files[name+"-v2"],check.SECOND_EARLY[name])
+            update.restore(update.REGISTRY)
+            update.installed()
+
+    def test_offline_receipt_requires_newer_pair_and_verified_backups(self):
+        update.install(self.sources, lambda: None)
+        pins = {}
+        for name, path in self.sources.items():
+            path.write_bytes(name.encode()+b"registry")
+            pins[name] = update.digest(path)
+        with patch.dict(check.REGISTRY_PINS,pins), patch.object(update,"deadline_guard") as guard:
+            guard.return_value = (("boot",1,2,100,0),3,4)
+            self.assertRaises(ValueError, update.repaired_inputs)
+            update.install(self.sources, lambda: None, update.REGISTRY)
+            self.assertTrue(update.repaired_inputs())
+            oldest = min((self.root/name).stat().st_ctime_ns for name in self.sources)
+            guard.return_value = (("boot",1,2,100,oldest),3,4)
+            self.assertRaises(ValueError, update.repaired_inputs)
+            guard.return_value = (("boot",1,2,100,0),3,4)
+            (self.root/"native-boot-v3").write_bytes(b"changed")
+            self.assertRaises(ValueError, update.repaired_inputs)
+            self.assertRaises(ValueError, update.restore, update.REGISTRY)
+            for name in pins:
+                self.assertEqual(update.digest(self.root/name),pins[name])
 
     def test_recheck_failure_after_both_replacements(self):
         self.assertRaises(ValueError, update.install, self.sources, Mock(side_effect=[None, ValueError()]))

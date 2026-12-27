@@ -65,11 +65,15 @@ def current():
     return station, link, status, profile
 
 
-def verified_media(usb, *, profile="run.cfg", live=False):
+def verified_media(usb, *, profile="run.cfg", live=False, hci_staging=False):
     from check_defaults import check_usb
     from stage_wireless import desktop
+    require(not hci_staging or (not live and profile == "mesh.cfg"), "Offline HCI staging only")
     trial, verify = desktop(profile)
-    lease.platform()
+    if hci_staging:
+        lease.platform(hci_staging=True)
+    else:
+        lease.platform()
     mounts = lease.old.detected_paths()
     require(mounts[0] == usb, "Unexpected Kingston mount")
     pair = lease.base.mounted_identity(mounts)

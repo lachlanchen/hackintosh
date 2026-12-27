@@ -328,6 +328,13 @@ def report(only_trial=False):
     loaded = run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
     radio = re.findall(r"\bbrainworks\.driver\.MarvellW8897\s+\([^)]*\)\s+([0-9A-Fa-f-]{36})\b", loaded)
     uuid = radio[0].upper() if len(radio)==1 else ""
+    plugin = None
+    if not only_trial and uuid == RECOVERY_BINDING_UUID:
+        from surface_bluetooth import plugin_loaded
+        try:
+            plugin = plugin_loaded(loaded)
+        except ValueError:
+            pass
     identity = registry("-c", "OrchardGP106Identity", 1)
     camera = camera_trial()
     if "test_frame" in camera: camera["matching_test_build"] = frame_build(loaded)
@@ -468,6 +475,7 @@ def report(only_trial=False):
                           BINDING_5_UUID:"native-width-blocked",
                           **dict.fromkeys(STATION_REVISIONS,"native-binding-trial")}.get(uuid,"absent or unknown"),
         "native_revision":STATION_REVISIONS.get(uuid),
+        **({"bluetooth_plugin_loaded":plugin} if plugin is not None else {}),
         "native_gate":gate_state(registry("-c","OrchardNativeGate",1),STATION_REVISIONS[uuid])
                       if uuid in STATION_REVISIONS else None,
         "marvell_controller_attached": len(controllers)==1,

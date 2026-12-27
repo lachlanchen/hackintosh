@@ -10,6 +10,20 @@ MATCH = {"idVendor":0x1286, "idProduct":0x204c, "bcdDevice":0x3201}
 PROPERTIES = {"Built-In":True, "locationID":PORT, "USB Vendor Name":"Marvell",
               "bDeviceClass":0xe0, "bDeviceSubClass":1, "bDeviceProtocol":1}
 MARKER = "OrchardInternalHCI"
+PLUGIN = "as.acidanthera.BlueToolFixup"
+
+
+def plugin_loaded(output):
+    # Missing or incomplete kernel inventory is not evidence of a clean boot.
+    lines = output.splitlines()
+    if (sum(" as.vit9696.Lilu (1.7.2) " in line for line in lines) != 1 or
+            not any(" art.lazying.driver.OrchardFrontVideo " in line for line in lines) or
+            any("BTLEAdvFixup" in line for line in lines)):
+        raise ValueError("Unrecognized extension inventory")
+    rows = [line for line in lines if PLUGIN in line]
+    if rows and (len(rows) != 1 or f" {PLUGIN} (2.6.9) " not in rows[0]):
+        raise ValueError("Unexpected Bluetooth plugin version")
+    return bool(rows)
 
 
 def payload():

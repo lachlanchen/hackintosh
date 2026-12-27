@@ -29,6 +29,15 @@ TOKENS = {
     "successful stops": "stopped advertising successfully",
     "failed starts": "failed to start advertising",
 }
+STARTUP_EVENTS = {
+    "USB transport": "hci transport is set to usb",
+    "firmware timeout": "bluetool timed out running boot script!",
+    "boot script completed": "bluetool finished running boot script",
+    "init script completed": "bluetool finished running init script",
+    "Marvell external match rejected": "idvendor = 0x1286, idproduct = 0x204c -- not broadcom",
+    "USB lookup timeout": "still cannot find usb bluetooth controller after 15 seconds",
+}
+EVENTS = TOKENS | STARTUP_EVENTS
 SUCCESS = re.compile(r"(started|stopped) advertising successfully[ ,:.]*(?:with )?status\s*=\s*0")
 
 
@@ -56,7 +65,7 @@ def counts(raw, pid):
             continue
         message = row["eventMessage"].lower()
         # On 24G720 even a stop with nonzero status can say "successfully".
-        for key, phrase in TOKENS.items():
+        for key, phrase in EVENTS.items():
             if phrase in message and (not key.startswith("successful ") or SUCCESS.fullmatch(message)):
                 result[key] += 1
     return result
@@ -83,7 +92,7 @@ def startup(pid):
     end = min(start + timedelta(seconds=60), datetime.now())
     if end <= start:
         return None
-    terms = " OR ".join(f'eventMessage CONTAINS[c] "{needle}"' for needle in TOKENS.values())
+    terms = " OR ".join(f'eventMessage CONTAINS[c] "{needle}"' for needle in EVENTS.values())
     predicate = f'processID == {pid} AND subsystem == "com.apple.bluetooth" AND ({terms})'
     raw = read("/usr/bin/log", "show", "--start", str(start), "--end", str(end.replace(microsecond=0)),
                "--style", "ndjson",
@@ -457,7 +466,7 @@ def observe(*, events=False, handoff_only=False):
     print("Sharing, Rapport, user activity services running:", *processes)
     print("System Bluetooth preference:", single_instance())
     offers = recent_offers(boot, first[2][0]) if events and first else None
-    history = startup(service.pid) if events and powered and service.running else None
+    history = startup(service.pid) if events and check_power and service.running else None
     early = peer_startup(boot, original[0][0]) if events and original[0] and not handoff_only else None
     later, _, present, current = bt.sample()
     stable = bool(boot and later == boot and visible and present and powered and
@@ -470,10 +479,16 @@ def observe(*, events=False, handoff_only=False):
     else:
         print("Stable powered Surface Bluetooth:", stable)
     if events and check_power:
-        if stable and history:
+        same_service = (boot == later and present and service == current and current.running
+                        and current.pid > 1 and port == usb())
+        if same_service and history:
+            setup = [key for key in STARTUP_EVENTS if history.get(key)]
+            if setup:
+                print("Bluetooth setup observations:", "; ".join(setup))
+        if stable and history and any(history.get(key) for key in TOKENS):
             print("Current Bluetooth service, first minute:",
-                  "; ".join(f"{key}: {history[key]}" for key in TOKENS))
-        else:
+                  "; ".join(f"{key}: {history.get(key, 0)}" for key in TOKENS))
+        elif not same_service or not history:
             print("No matching events confirmed. Silence is not failure.")
     link, paired, claim, node = original
     last_link, last_pair, last_claim, current_node = station()

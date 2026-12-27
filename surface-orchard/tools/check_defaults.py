@@ -96,6 +96,14 @@ def dispatch():
     return True
 
 
+def hci_staging_dispatch():
+    """Only for preparing the independent USB station, never live activation."""
+    if dispatch():
+        return True
+    from station_update import repaired_inputs
+    return repaired_inputs()
+
+
 def menu(*, visit=False, steady=False, relay=False, mesh=False):
     revisions = (MENU, VISIT_MENU, STEADY_MENU, RELAY_MENU, MESH_MENU)
     pins = revisions[4 if mesh else 3 if relay else 2 if steady else 1 if visit else 0:]
@@ -245,14 +253,17 @@ def check_usb(usb, *, recommend=True, live=None):
         print("Only T in one.cfg selects manual GTX and radio checks. This is not a hardware test.")
 
 
-def run_inputs(usb, profile="run.cfg"):
+def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
     """Reuse the actual post-login checks that do not require a live trial."""
     import gp106_board_copy as board
     import gp106_capture as capture
     import independent_infrared as ir
     import peer_start as peer
 
-    mounts, pair = peer.verified_media(usb, profile=profile)
+    if hci_staging:
+        mounts, pair = peer.verified_media(usb, profile=profile, hci_staging=True)
+    else:
+        mounts, pair = peer.verified_media(usb, profile=profile)
     root = peer.lease.base.ROOT
     peer.reader(root, profile)
     peer.check_launcher()
@@ -281,7 +292,9 @@ def run_inputs(usb, profile="run.cfg"):
         raise ValueError("Recovery volumes changed during desktop preflight")
 
 
-def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=False, mesh=False):
+def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=False, mesh=False, hci_staging=False):
+    if hci_staging and (not mesh or usb is None or esp is not None):
+        raise ValueError("HCI staging checks only apply to the separate Mesh USB payload")
     desktop = sum((run, visit, steady, relay, mesh))
     if desktop > 1 or (desktop and usb is None):
         raise ValueError("Verify one desktop profile with its Kingston mount")
@@ -304,7 +317,8 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         print("Running: direct-start marker not confirmed.")
     checks = {
         "Recorded macOS 24G720": lambda: data.get("macos_build") == "24G720",
-        "Normal radio dispatch, helper files and job": dispatch,
+        ("Radio files for offline HCI preparation only" if hci_staging else
+         "Normal radio dispatch, helper files and job"): hci_staging_dispatch if hci_staging else dispatch,
         "Native Wi-Fi menu for next login": lambda: menu(mesh=True) if mesh else menu(visit=visit, steady=steady, relay=relay),
         "Camera startup files and job": camera_job,
         "Matching camera viewer and active extension": lambda: bool(verify_stream_release(PASSIVE_RELEASES)),
@@ -349,7 +363,9 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
             if data.get("ac_power") is not True or not route_present():
                 print("  CHECK: USB automatic startup needs AC and independent en1 as the primary route.")
                 passed = False
-            if mesh or relay or steady or visit:
+            if hci_staging:
+                run_inputs(usb, "mesh.cfg", hci_staging=True)
+            elif mesh or relay or steady or visit:
                 run_inputs(usb, name.lower() + ".cfg")
             elif run:
                 run_inputs(usb)

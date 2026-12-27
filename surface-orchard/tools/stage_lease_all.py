@@ -284,7 +284,7 @@ def media(files,publish,*,extended=None):
         print("Verified next.cfg and its 391 files. Only the manual A selection uses the PMU survey.")
 
 
-def platform():
+def platform(*, hci_staging=False):
     require(receipt.cover.checked_workspace()==GO.profile.parent==HELPERS.parent and
             subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"]).strip()==b"24G720",
             "Require the original workspace on the recorded Surface")
@@ -292,7 +292,9 @@ def platform():
     base.check_helpers()
     receipt.clock_helper()
     observer=Path.home()/"Library/LaunchAgents"/(base.LABEL+".plist")
-    require(radio_job() and base.plain(observer) and
+    from check_defaults import hci_staging_dispatch
+    ready = hci_staging_dispatch() if hci_staging else radio_job()
+    require(ready and base.plain(observer) and
             plistlib.loads(observer.read_bytes())["ProgramArguments"][1:]==
             [str(base.ROOT/"tools/orchard_postboot.py"),"--on-login"] and
             not (GO.profile.parent/"open-viewer-next-boot").exists(),

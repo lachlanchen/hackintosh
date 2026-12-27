@@ -47,7 +47,7 @@ def startup_profile(data):
     return None
 
 
-def profile_label(profile):
+def profile_label(profile, *, plugin=None):
     if profile == "normal":
         return "plain (normal station)"
     if profile != "native":
@@ -56,6 +56,10 @@ def profile_label(profile):
     try:
         rows = registry("-c", typing_status.CLASS, 1)
         if typing_status.status(rows)[0] == 0 and rows[0]["QuietTimeAfterTyping"] == 400:
+            if plugin is False:
+                return "clean.cfg (USB station, typing guard, no Bluetooth plugin)"
+            if plugin is True:
+                return "work.cfg (USB station, typing guard and Bluetooth plugin)"
             return "work.cfg or clean.cfg (USB station and typing guard)"
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
@@ -109,6 +113,17 @@ def startup(*, normal=False):
         if not registered:
             if claimed:
                 print("Startup was claimed. Completion is not confirmed.")
+                from station_update import claim_tail, startup_reason, usb_deadline
+                try:
+                    log, _ = claim_tail(data["boot_session"])
+                    if normal:
+                        reason = startup_reason(log)
+                        if reason:
+                            print("Recorded startup stop:", reason)
+                    elif usb_deadline(log):
+                        print("USB readiness deadline after claim. No firmware request recorded.")
+                except (OSError, ValueError, KeyError):
+                    pass
             elif phase == "waiting; no controller":
                 print("No startup claim observed yet. Sign in on AC within three minutes with Camera closed.")
                 print("Ordinary startup does not require USB media or an independent adapter." if normal else

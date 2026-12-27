@@ -158,18 +158,22 @@ def hci_trial(action, original):
     identity = stage_clean.paired()
     mounts = identity[0]
     usb = mounts[0]
-    require(defaults.check(usb=usb, mesh=True) == 0 and stage_clean.paired() == identity,
+    require(defaults.check(usb=usb, mesh=True, hci_staging=True) == 0 and stage_clean.paired() == identity,
             "Verify Mesh, recovery and current system first")
     if action == "publish":
         add_profile(*mounts, HCI, files, check_hci)
-        require(defaults.check(usb=usb, mesh=True) == 0, "USB verification failed")
+        require(defaults.check(usb=usb, mesh=True, hci_staging=True) == 0, "USB verification failed")
     lease.checked_entry(usb, HCI, files, check_hci)
     require(stage_clean.paired() == identity, "Recovery media changed")
     print("HCI readback passed. No reboot or hardware activation.")
 
 
 def main(action, *, hci=False):
-    lease.platform()
+    if hci:
+        require(action in ("prepare", "publish", "check"), "HCI does not change the menu")
+        lease.platform(hci_staging=True)
+    else:
+        lease.platform()
     source = inventory(RELAY.profile)
     check_relay(RELAY.profile, source)
     files, data = project(source, (RELAY.profile/"config.plist").read_bytes())

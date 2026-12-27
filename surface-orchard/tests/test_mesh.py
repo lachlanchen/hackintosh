@@ -13,6 +13,28 @@ import stage_wireless
 
 
 class MeshProfile(unittest.TestCase):
+    def test_label_does_not_infer_shortcut_from_executable(self):
+        import surface_orchard
+        with patch("camera_runtime.registry", return_value=[]), patch("surface_bluetooth.selection") as match:
+            match.return_value = "selected"
+            self.assertTrue(surface_orchard.mesh_label().startswith("hci.cfg"))
+            for value in ("absent","original","ambiguous"):
+                match.return_value = value
+                self.assertIn("not confirmed",surface_orchard.mesh_label())
+
+    def test_staging_never_authorizes_live_or_other_profiles(self):
+        import peer_start
+        with patch.object(peer_start.lease, "platform") as preflight:
+            self.assertRaises(ValueError, peer_start.verified_media, None, profile="mesh.cfg",
+                              live=True, hci_staging=True)
+            self.assertRaises(ValueError, peer_start.verified_media, None, profile="relay.cfg",
+                              hci_staging=True)
+            preflight.assert_not_called()
+        self.assertRaises(ValueError, mesh.defaults.check, mesh=True, hci_staging=True)
+        with patch.object(mesh.defaults, "dispatch", return_value=False), \
+             patch("station_update.repaired_inputs", side_effect=ValueError):
+            self.assertRaises(ValueError,mesh.defaults.hci_staging_dispatch)
+
     def setUp(self):
         self.rows = [dict(BundlePath="BlueToolFixup.kext", Enabled=True, Comment="V2.6.9"),
                      dict(BundlePath="USBPorts.kext", Enabled=True)]

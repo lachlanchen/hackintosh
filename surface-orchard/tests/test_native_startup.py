@@ -22,7 +22,11 @@ class NativeStartup(unittest.TestCase):
             self.assertEqual(audit.profile_label(None), "unconfirmed")
             rows.assert_not_called()
             self.assertIn("work.cfg", audit.profile_label("native"))
+            self.assertTrue(audit.profile_label("native",plugin=False).startswith("clean.cfg"))
+            self.assertNotIn("clean.cfg", audit.profile_label("native",plugin=True))
+            self.assertIn(" or ", audit.profile_label("native",plugin=0))
             rows.return_value[0]["QuietTimeAfterTyping"] = 401
+            self.assertNotIn("clean.cfg", audit.profile_label("native",plugin=False))
             self.assertNotIn("work.cfg", audit.profile_label("native"))
             rows.return_value[0]["QuietTimeAfterTyping"] = 400
             guard.return_value = (77, "unconfirmed")

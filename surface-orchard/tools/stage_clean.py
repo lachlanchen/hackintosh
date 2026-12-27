@@ -16,13 +16,13 @@ from check_restart import check_picker
 from fusion_state import require
 from stage_daily import add_profile, fingerprint
 from stage_front_id import Trial
+from surface_bluetooth import plugin_loaded
 from update_camera_app import exchange
 from usb_gpu_visibility import inventory, verify_inputs
 
 
 CLEAN = Trial("clean", work.WORK.driver, "Work without BlueToolFixup", "-1")
 TREE = "df6d5721892b3b56ca1824080c64a5a1e0cca07461f583576850188d99a64b1b"
-PLUGIN = "as.acidanthera.BlueToolFixup"
 
 
 def project(files, encoded):
@@ -64,18 +64,6 @@ def prepare(files, proposal):
             verify(dest, files)
             exchange(dest, target, exclusive=True)
     verify(target, files)
-
-
-def plugin_loaded(output):
-    # Missing or incomplete kernel inventory is not evidence of a clean boot.
-    lines = output.splitlines()
-    require(sum(" as.vit9696.Lilu (1.7.2) " in line for line in lines) == 1 and
-            any(" art.lazying.driver.OrchardFrontVideo " in line for line in lines) and
-            not any("BTLEAdvFixup" in line for line in lines), "Unrecognized extension inventory")
-    rows = [line for line in lines if PLUGIN in line]
-    require(not rows or (len(rows) == 1 and f" {PLUGIN} (2.6.9) " in rows[0]),
-            "Unexpected Bluetooth plugin version")
-    return bool(rows)
 
 
 def station(*, before):

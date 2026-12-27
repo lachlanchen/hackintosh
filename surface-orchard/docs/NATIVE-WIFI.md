@@ -1243,7 +1243,36 @@ and reports these intervals from complete current-boot records. The
 normal installer does not accept USB log records. A published port is
 not a join timestamp.
 
-**Build-only registry reader.** `sh scripts/build_native_boot.sh registry-usb`
+**December 27, Clean, second boot.** The 400 ms typing guard was present.
+`./orchard startup` distinguishes this profile from Work using both
+the typing guard and the loaded Bluetooth plugin inventory. An incomplete
+inventory leaves the profile ambiguous.
+At 19 s startup waited for the independent route, at 35 s for the
+console, and at 47 s acquired its one-shot claim. At 94 s the
+post-claim readiness window had expired. This is not proof of which
+query was slow. The controller was attached but the log had no firmware
+request, the port was absent and no Bluetooth function had appeared.
+No claim was removed, hardware request replayed or launch job reloaded.
+
+Both one-pass helpers below reproduced the earlier hashes. On Clean,
+three comparisons matched all six classes. The six direct samples took
+542-599 ms; the three old samples took 1,513-1,545 ms. The attached
+controller passed the read-only preflight. Both replacements and both
+prior versions were verified on disk. These measurements do not establish
+the next cold boot's startup time. The existing USB pending marker
+retains the login fallback on binding-12. The independent Mesh/HCI
+station owns its firmware startup and does not run those helpers.
+
+On this installation, `python3 -B tools/station_update.py --registry verify`
+checks both files and their signed backups. `rollback` restores the previous
+pair without touching the one-shot record. The installer takes `review` or
+`enable` and four paths (two independent normal builds followed by two USB
+builds). It requires the recorded Clean stop, exact driver, power, route,
+camera, system integrity and recovery checks. The prior exit 77 remains
+a failed live startup. Only offline preparation of the independent HCI
+profile can use the installed replacement receipt instead.
+
+**Registry reader.** `sh scripts/build_native_boot.sh registry-usb`
 and `sh scripts/build_native_boot.sh registry` build separate candidates.
 Run the generated sibling `compare-registry` as the desktop user, not
 the startup executable. [One traversal](../radio/StationRegistry.swift)
@@ -1257,7 +1286,7 @@ matched all six classes by registry ID and relevant properties before
 and after each legacy sample. The six direct traversals took 317 to 548 ms
 each; three rounds of six `ioreg` calls took 912 to 1,189 ms per round.
 This does not measure a cold boot. Both installed helper builds still
-reproduce their original digests. Neither new build is installed.
+reproduced their original digests before the Clean update above.
 
 **2026-12-19, Work on the recorded Surface, 24G720.** The installed
 [USB helper](../trials/early-usb.patch) shares the [normal startup

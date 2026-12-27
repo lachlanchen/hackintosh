@@ -9,6 +9,19 @@ import check_continuity as c
 
 
 class Continuity(unittest.TestCase):
+    def test_usb_setup_is_not_a_successful_advertisement(self):
+        service = dict(processImagePath="/usr/sbin/bluetoothd", processID=48,
+                       subsystem="com.apple.bluetooth")
+        messages = ("HCI Transport is set to USB", "BlueTool finished running boot script",
+                    "[bm3_usb][Found_USB_Dongle] -- deviceClass (224), idVendor = 0x1286, "
+                    "idProduct = 0x204C -- Not Broadcom (0x0A5C) nor CSR (0x0A12)",
+                    "idVendor = 0x1286, idProduct = 0x9999 -- Not Broadcom")
+        rows = [dict(service, eventMessage=s) for s in messages]
+        rows.append(dict(service, processID=49, eventMessage="BlueTool timed out running boot script!"))
+        result = c.counts(b"\n".join(json.dumps(row).encode() for row in rows),48)
+        self.assertEqual(result, {"USB transport":1, "boot script completed":1,
+                                  "Marvell external match rejected":1})
+
     def test_one_tether_timeout_requires_correlated_airportd_evidence(self):
         boot = c.UUID(int=5)
         when = c.datetime.strptime("2020-01-01 08:00:00+0800", "%Y-%m-%d %H:%M:%S%z")

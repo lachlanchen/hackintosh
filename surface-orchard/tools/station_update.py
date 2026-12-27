@@ -6,13 +6,14 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+from typing import NamedTuple
 from uuid import UUID
 
 from check_defaults import check_usb
 from check_native_startup import startup_profile, token
 from check_restart import route_present
 from check_startup import (COMBO_SCRIPT, EARLY_PENDING, EARLY_USB_PENDING, RADIO, RADIO_JOB, ROOT,
-                           SECOND_EARLY, SETTLED_PINS, camera_job, radio_job)
+                           REGISTRY_PINS, SECOND_EARLY, SETTLED_PINS, camera_job, radio_job)
 from early_station import detected_paths, mounted_identity, signed, verify_inputs, verify_kit
 from fusion_state import require
 from native_startup import SCRIPT, replace, trusted
@@ -132,10 +133,69 @@ def guard():
     return stopped_attempt(report())
 
 
-def candidates(paths):
+class Upgrade(NamedTuple):
+    old: dict
+    new: dict
+    suffix: str
+
+
+SETTLED = Upgrade(SECOND_EARLY, SETTLED_PINS, "-v2")
+REGISTRY = Upgrade(SETTLED_PINS, REGISTRY_PINS, "-v3")
+
+
+def usb_deadline(tail):
+    # This is evidence of the specific stopped launch, never permission to
+    # issue a second command. Require the terminal pair with no intervening
+    # firmware request, plus the root-owned per-boot claim checked separately.
+    lines = tail.split(b"\n")
+    if len(lines) < 3 or lines[-1]:
+        return False
+    claim = re.fullmatch(rb"Orchard USB: claim, console=system, uptime=([0-9]{1,9})s", lines[-3])
+    stop = re.fullmatch(rb"Orchard USB: stopped: deadline\. No retry\., console=user, uptime=([0-9]{1,9})s",
+                        lines[-2])
+    return bool(claim and stop and 29 <= int(stop[1]) - int(claim[1]) <= 180)
+
+
+def deadline_guard():
+    import bluetooth_health
+    import stage_clean
+    from typing_status import CLASS, status
+    from orchard_postboot import registry
+    data = report()
+    require(startup_profile(data) == "native" and data.get("ac_power") is True and
+            data.get("marvell_controller_attached") is True and data.get("marvell_interface_published") is False
+            and data.get("marvell_bluetooth_usb") is False and not data.get("fusion_trial")
+            and not data.get("compute_trial") and bluetooth_health.profiler_ready(),
+            "Require healthy Clean desktop with the idle attached station")
+    loaded = subprocess.check_output(["/usr/bin/kmutil", "showloaded", "--list-only"],
+                                     text=True, stderr=subprocess.DEVNULL, timeout=20)
+    rows = registry("-c", CLASS, 1)
+    require(not stage_clean.plugin_loaded(loaded) and status(rows)[0] == 0 and
+            rows[0]["QuietTimeAfterTyping"] == 400, "Need Clean without Bluetooth plugin")
+    pending = (RADIO/EARLY_USB_PENDING).lstat()
+    require(stat.S_ISDIR(pending.st_mode) and pending.st_uid == 0 and stat.S_IMODE(pending.st_mode) == 0o700
+            and not os.path.lexists(RADIO/EARLY_PENDING) and trusted(RADIO/SCRIPT, COMBO_SCRIPT)
+            and radio_job(stopped=True) and route_present() and camera_job(),
+            "Need the stopped USB job, untouched early guard and independent en1")
+    tail, identity = claim_tail(data["boot_session"])
+    require(usb_deadline(tail), "Not the recorded USB pre-firmware deadline")
+    return identity, pending.st_dev, pending.st_ino
+
+
+def repaired_inputs():
+    """For offline HCI staging only. Never substitute for radio_job on a live request."""
+    identity, _, _ = deadline_guard()
+    installed(REGISTRY)
+    require(all((RADIO/name).stat().st_ctime_ns > identity[-1] for name in REGISTRY.new),
+            "Startup helpers must have been replaced after the recorded stop")
+    print("Clean USB job stopped before firmware; verified replacement files for next boot only.")
+    return True
+
+
+def candidates(paths, revision=SETTLED):
     require(len(paths) == 4, "Supply normal-boot twice, then native-boot twice")
     sources = {}
-    for i, (name, pin) in enumerate(SETTLED_PINS.items()):
+    for i, (name, pin) in enumerate(revision.new.items()):
         first, second = [p.absolute() for p in paths[2*i:2*i+2]]
         for p in (first, second):
             require(p.parent.parent == ROOT / "build" and p.name == name and p.is_file() and
@@ -147,9 +207,9 @@ def candidates(paths):
     return sources
 
 
-def originals(*, save):
-    for name, old in SECOND_EARLY.items():
-        target, backup = RADIO / name, RADIO / (name + "-v2")
+def originals(*, save, revision=SETTLED):
+    for name, old in revision.old.items():
+        target, backup = RADIO / name, RADIO / (name + revision.suffix)
         require(trusted(target, old), "Unexpected original startup helper")
         signed(target)
         if not os.path.lexists(backup):
@@ -160,63 +220,65 @@ def originals(*, save):
         signed(backup)
 
 
-def restore():
+def restore(revision=SETTLED):
     # Precheck both before touching either. Allow a partially applied transaction.
     require(trusted(RADIO / SCRIPT, COMBO_SCRIPT), "Unexpected dispatch")
     changed = []
-    for name, old in SECOND_EARLY.items():
-        target, backup = RADIO / name, RADIO / (name + "-v2")
+    for name, old in revision.old.items():
+        target, backup = RADIO / name, RADIO / (name + revision.suffix)
         if trusted(target, old):
             continue
-        require(trusted(target, SETTLED_PINS[name]) and trusted(backup, old), "Unknown helper or backup")
+        require(trusted(target, revision.new[name]) and trusted(backup, old), "Unknown helper or backup")
         signed(backup)
         changed.append((name, backup, old))
     for name, backup, old in reversed(changed):
-        replace(backup, name, old, SETTLED_PINS[name])
+        replace(backup, name, old, revision.new[name])
         signed(RADIO / name)
-    originals(save=False)
+    originals(save=False, revision=revision)
 
 
-def installed():
-    for name, pin in SETTLED_PINS.items():
-        require(trusted(RADIO / name, pin) and trusted(RADIO / (name+"-v2"), SECOND_EARLY[name]),
+def installed(revision=SETTLED):
+    for name, pin in revision.new.items():
+        require(trusted(RADIO / name, pin) and trusted(RADIO / (name+revision.suffix), revision.old[name]),
                 "Unverified installed startup pair")
         signed(RADIO / name)
-        signed(RADIO / (name+"-v2"))
+        signed(RADIO / (name+revision.suffix))
 
 
-def install(sources, recheck):
-    originals(save=True)
+def install(sources, recheck, revision=SETTLED):
+    originals(save=True, revision=revision)
     recheck()
     try:
-        for name, pin in SETTLED_PINS.items():
-            replace(sources[name], name, pin, SECOND_EARLY[name])
+        for name, pin in revision.new.items():
+            replace(sources[name], name, pin, revision.old[name])
             signed(RADIO / name)
-        installed()
+        installed(revision)
         recheck()
     except BaseException:
-        restore()
+        restore(revision)
         raise
 
 
-def run(action, builds):
+def run(action, builds, *, registry=False):
+    revision = REGISTRY if registry else SETTLED
+    current = deadline_guard if registry else guard
     require(os.getuid() == os.geteuid() != 0 and os.stat("/dev/console").st_uid == os.getuid(),
             "Use the signed-in desktop account")
     require(not RADIO_JOB.is_symlink() and RADIO_JOB.stat().st_uid == 0, "Unexpected radio job")
     with RADIO_JOB.open("rb") as job:
         fcntl.flock(job, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if action == "verify" and not builds:
-            installed()
+            installed(revision)
             print("Both signed next-boot helpers and backups verified. Not a live radio check.")
             return
         if action == "rollback" and not builds:
-            restore()
+            restore(revision)
             print("Previous startup pair verified. No activation.")
             return
         require(action in ("review", "enable"), "Unexpected arguments")
-        sources = candidates(builds)
-        initial = guard()
-        originals(save=False)
+        sources = candidates(builds, revision)
+        initial = current()
+        originals(save=False, revision=revision)
         paths = detected_paths()
         identity = mounted_identity(paths)
         verify_inputs(*paths)
@@ -225,15 +287,15 @@ def run(action, builds):
         recovery = verify_kit(kit)
 
         def recheck():
-            require(guard() == initial and mounted_identity(paths) == identity and verify_kit(kit) == recovery,
+            require(current() == initial and mounted_identity(paths) == identity and verify_kit(kit) == recovery,
                     "Boot attempt or recovery changed")
-            probe = sources["normal-boot"]
-            require(digest(probe) == SETTLED_PINS["normal-boot"], "Read-only checker changed")
+            probe = sources["native-boot" if registry else "normal-boot"]
+            require(digest(probe) == revision.new[probe.name], "Read-only checker changed")
             subprocess.run([probe, "--check-attached"], check=True, timeout=25)
 
         recheck()
         if action == "enable":
-            install(sources, recheck)
+            install(sources, recheck, revision)
             print("Both next-boot helpers and backups verified. No activation or restart.")
         else:
             print("Startup gap, paired builds and recovery verified. No installation.")
@@ -243,8 +305,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("action", choices=("review", "enable", "verify", "rollback"))
     parser.add_argument("builds", nargs="*", type=Path)
+    parser.add_argument("--registry", action="store_true", help="One-pass helpers after a recorded Clean timeout")
     args = parser.parse_args()
     try:
-        run(args.action, args.builds)
+        run(args.action, args.builds, registry=args.registry)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         raise SystemExit("Stopped: " + str(exc))

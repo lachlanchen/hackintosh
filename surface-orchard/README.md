@@ -50,15 +50,23 @@ Do not interpret working audio there as a successful integrity check.
 [Mesh](docs/FUSION.md#mesh) selected USB and passed six Marvell HTTPS
 checks. A direct HCI command reached the real Bluetooth chip, but
 macOS left it powered off. The owner reported a subsequent blackout.
-The [HCI variant](docs/FUSION.md#hci) is a private build, not a
-verified physical fix or an installed boot entry.
+The [HCI variant](docs/FUSION.md#hci) is now a separate test entry
+on the original Kingston. All 392 files passed readback. It tests
+internal USB matching without BlueToolFixup. Bluetooth power, audio
+and peer transfers on this profile are **not yet verified**.
 
-On the later [Work boot](docs/NATIVE-WIFI.md#early-usb-startup), Wi-Fi
+On the [Work boot](docs/NATIVE-WIFI.md#early-usb-startup), Wi-Fi
 published at 103 seconds and passed a bound HTTPS request. The owner
-reported Wi-Fi and Bluetooth came on automatically. The
-[peer interface fix](docs/NATIVE-WIFI.md#desktop-peer-startup), faster
-registry reader and [GTX power check](docs/NVIDIA-RESEARCH.md#single-open-power-visit)
-are build results, not a new boot option.
+reported Wi-Fi and Bluetooth came on automatically.
+
+On the [second Clean boot](docs/NATIVE-WIFI.md#station-readiness),
+startup timed out before any recorded firmware request. Neither radio
+came up. Faster registry readers for plain and USB binding-12 startup
+were installed and verified alongside their backups. The next boot
+has not demonstrated a timing fix. The separate
+[peer interface change](docs/NATIVE-WIFI.md#desktop-peer-startup)
+and [GTX power check](docs/NVIDIA-RESEARCH.md#single-open-power-visit)
+remain build results.
 
 One Instant Hotspot attempt
 timed out over Bluetooth before Wi-Fi authentication. The new
