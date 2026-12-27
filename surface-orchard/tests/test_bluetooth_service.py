@@ -23,6 +23,26 @@ class BluetoothServiceTests(unittest.TestCase):
             read.return_value = [hci]
             self.assertTrue(bt.hci_connected())
 
+    def test_usb_registry_does_not_prove_usb_selection(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import json
+        import check_airdrop as air
+
+        for selection, power, result in (("PCIe","attrib_off",None), ("PCIe","attrib_on",None),
+                                         ("USB","attrib_off",None), ("USB","attrib_on",9),
+                                         ("sensitive","sensitive",None)):
+            profile = {"controller_transport":selection, "controller_state":power, "name":"sensitive"}
+            raw = json.dumps({"SPBluetoothDataType":[{"controller_properties":profile}]})
+            with (patch.object(air,"bluetooth_identity",return_value=9) as identity,
+                  patch.object(air,"system_profile",return_value=raw), redirect_stdout(StringIO()) as out):
+                self.assertEqual(air.powered_controller(diagnostic=True),result)
+                self.assertNotIn("sensitive",out.getvalue())
+                if selection == "PCIe":
+                    self.assertIn("PCIe",out.getvalue())
+                identity.side_effect = [9,10]
+                self.assertIsNone(air.powered_controller())
+
     def test_only_observed_internal_port_can_be_labeled(self):
         match=plistlib.loads(hci.payload())
         self.assertNotIn("CFBundleExecutable",match)

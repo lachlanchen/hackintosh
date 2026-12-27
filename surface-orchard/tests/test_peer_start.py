@@ -181,6 +181,25 @@ class Desktop(unittest.TestCase):
             drivers.return_value = radio
             self.assertEqual(request.current()[3], "relay.cfg")
 
+    def test_mesh_requires_exact_gpu_but_peer_does_not(self):
+        login = dict(self.live, auto_mesh=True, auto_gtx_loaded=True, auto_camera=4)
+        radio = self.radio.replace(auto.RUN_UUID.encode(), auto.MESH_UUID.encode())
+        gpu = self.gpu.replace(auto.CAPTURE_UUID.encode(), auto.FENCED_UUID.encode())
+        with (patch.object(request.air, "report", return_value=login),
+              patch.object(board, "login_snapshot", return_value=login), patch.object(ir, "attend"),
+              patch.object(ir, "snapshot", return_value=self.session),
+              patch.object(ir.camera, "run", return_value=radio+gpu) as drivers,
+              patch.object(ir.camera, "registry", return_value=[self.card])):
+            self.assertEqual(board.check_live(power=True), (login, "mesh.cfg"))
+            self.assertRaises(ValueError, board.check_live)
+            for stale in (radio, radio+self.gpu, radio+gpu.replace(auto.FENCED_UUID.encode(), auto.POWER_UUID.encode())):
+                drivers.return_value = stale
+                self.assertRaises(ValueError, board.check_live, power=True)
+                self.assertRaises(ValueError, board.check_live)
+                self.assertEqual(request.current()[3], "mesh.cfg")
+            login["auto_relay"] = True
+            self.assertRaises(ValueError, request.current)
+
     def test_cancelled_ir_only_releases_matching_steady_peer_not_gtx(self):
         live = dict(self.live, auto_steady=True, auto_gtx_loaded=True, auto_camera=4)
         radio = self.radio.replace(auto.RUN_UUID.encode(), auto.STEADY_UUID.encode())
@@ -249,6 +268,9 @@ class Desktop(unittest.TestCase):
         legacy = dict(OrchardPeerStartHistory=11)
         bound = dict(legacy, OrchardPeerBindHistory=3)
         self.assertTrue(check(relay, bound))
+        self.assertTrue(check(dict(self.live, auto_mesh=True), bound))
+        self.assertFalse(check(dict(self.live, auto_mesh=True), legacy))
+        self.assertFalse(check(dict(relay, auto_mesh=True), bound))
         self.assertTrue(check(self.live, legacy))
         self.assertFalse(check(relay, legacy))
         self.assertFalse(check(self.live, bound))

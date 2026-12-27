@@ -1,0 +1,154 @@
+"""One optional USB boot: guarded peer station, native USB HCI selection, fenced GTX and passive IR."""
+import argparse
+from hashlib import sha256
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import tempfile
+from uuid import UUID
+
+import check_defaults as defaults
+import independent_devices as devices
+import rehearse_station as review
+import stage_clean
+import update_menu
+from fusion_state import require
+from stage_compute import APPLE, VARIABLE
+from stage_daily import add_profile, fingerprint
+from stage_front_id import Trial
+from stage_wireless import GPU_BIN, RELAY, check_relay, lease
+from update_camera_app import exchange
+from usb_gpu_visibility import inventory
+
+MESH = Trial("mesh", RELAY.driver, "Guarded peer, native USB Bluetooth and fenced power status", "-1")
+TREE = "0cf51e1c4ba192f4b8d18cc94e825c04403f98d8bf9be54877ffbaf73c9086c7"
+TRANSPORT = "bt-transport-override=0"
+
+
+def config(data):
+    cfg = plistlib.loads(data)
+    lease.check_picker(cfg)
+    variables = cfg["NVRAM"]
+    args = variables["Add"][APPLE]["boot-args"]
+    drivers = [(row["Path"], row["Enabled"], row["Arguments"])
+               for row in cfg["UEFI"]["Drivers"] if row["LoadEarly"]]
+    require(drivers == [(VARIABLE, True, ""), ("OpenRuntime.efi", True, "")]
+            and variables["WriteFlash"] is False and cfg["UEFI"]["Quirks"]["ForceOcWriteFlash"] is False
+            and not any(variables["Delete"].values()) and not variables["LegacySchema"]
+            and variables["LegacyOverwrite"] is False and "bt-transport" not in args
+            and not any(arg.startswith("dart=") for arg in args.split()),
+            "Require volatile boot variables, unchanged mapper and no transport override")
+    kernel = cfg["Kernel"]
+    rows = [row for row in kernel["Add"] if "bluetoolfixup" in row["BundlePath"].lower()]
+    require(not kernel["Force"] and len(rows) == 1 and rows[0]["BundlePath"] == "BlueToolFixup.kext"
+            and rows[0]["Enabled"] is True and rows[0]["Comment"] == "V2.6.9",
+            "Expected the recorded Bluetooth plugin")
+    rows[0]["Enabled"] = False
+    variables["Add"][APPLE]["boot-args"] = args + " " + TRANSPORT
+    return plistlib.dumps(cfg, sort_keys=False)
+
+
+def project(original, raw):
+    require(devices.MESH_UUID == review.STATION, "Unexpected desktop station identity")
+    candidate = review.projection(original, review.STATION_DIGEST)
+    require(fingerprint(candidate) == review.PROJECTION and sha256(raw).hexdigest() == original["config.plist"],
+            "Changed base profile or reviewed station")
+    encoded = config(raw)
+    files = candidate | {"config.plist": sha256(encoded).hexdigest()}
+    require(fingerprint(files) == TREE and len(files) == 391 and
+            {k for k in original if original[k] != files[k]} == {"config.plist", review.WIFI_BIN, GPU_BIN},
+            "Unexpected Mesh changes")
+    return files, encoded
+
+
+def helper(name):
+    require(name in review.HELPERS, "Unknown station helper")
+    path = review.private_folder()/review.KIT/"helpers"/name
+    info = update_menu.owned(path)
+    require(info.st_mode & 0o100 and review.digest(path) == review.HELPERS[name], "Changed station helper")
+    return path
+
+
+def check(folder, files):
+    require(folder.resolve(strict=True) == folder and len(files) == 391 and
+            fingerprint(files) == TREE and inventory(folder) == files, "Unexpected Mesh payload")
+
+
+def verify(folder, files):
+    check(folder, files)
+    lease.base.validation(folder)
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", folder/lease.receipt.HID],
+                   check=True, timeout=30)
+    review.verify_gpu(folder/review.GPU, power_fenced=True)
+    require(review.peer.verify(folder/review.RADIO, peer=True, independent=True, **review.peer.POLICY) == 1084,
+            "Unexpected radio dependencies")
+    image = review.peer.Image(folder/review.WIFI_BIN, 11)
+    review.peer.check_linked_subtypes(image, peer_subtype=True)
+    review.peer.check_bind_symbols(image.symbols, relay=True, bind_guard=True, hotspot=True,
+                                   late_notice=True, tx_yield=True)
+    require(str(UUID(bytes=review.peer.uuid(image))).upper() == devices.MESH_UUID and
+            subprocess.check_output(["/usr/bin/xcrun", "dwarfdump", "-u", folder/GPU_BIN],
+                                    text=True, timeout=20).split()[:3] == ["UUID:", devices.FENCED_UUID, "(x86_64)"],
+            "Wrong radio or GTX identity")
+    check(folder, files)
+
+
+def prepare(kit, files, data):
+    target = MESH.profile
+    require(not target.is_symlink(), "Refuse linked Mesh directory")
+    if not target.exists():
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            dest = Path(tmp)/"OC"
+            for key in files:
+                path = dest/key
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if key == "config.plist":
+                    path.write_bytes(data)
+                else:
+                    source = kit if key in (review.WIFI_BIN, GPU_BIN) else RELAY.profile
+                    shutil.copyfile(source/key, path, follow_symlinks=False)
+            verify(dest, files)
+            exchange(dest, target, exclusive=True)
+    check(target, files)
+
+
+def main(action):
+    lease.platform()
+    source = inventory(RELAY.profile)
+    check_relay(RELAY.profile, source)
+    files, data = project(source, (RELAY.profile/"config.plist").read_bytes())
+    kit = review.private_folder()/review.KIT
+    review.check_kit(kit, review.projection(source, review.STATION_DIGEST))
+    if action == "prepare":
+        prepare(kit, files, data)
+        print("Private Mesh profile ready. No boot or startup changes.")
+        return
+    verify(MESH.profile, files)
+    if action == "menu":
+        require(defaults.check() == 0 and defaults.menu(relay=True), "Current services not confirmed")
+        update_menu.install(helper("OrchardWiFi"), restart=False)
+        require(defaults.menu(mesh=True), "Next-login menu verification failed")
+        return
+    require(action in ("publish", "check") and defaults.menu(mesh=True), "Need the reviewed Mesh menu")
+    identity = stage_clean.paired()
+    mounts = identity[0]
+    usb = mounts[0]
+    if action == "publish":
+        require(defaults.check() == 0, "Startup or integrity failed")
+        defaults.check_usb(usb, recommend=False)
+        lease.checked_entry(usb, RELAY, source, check_relay)
+        require(stage_clean.paired() == identity, "Recovery media changed")
+        add_profile(*mounts, MESH, files, check)
+    require(defaults.check(usb=usb, mesh=True) == 0 and stage_clean.paired() == identity,
+            "Post-write checks failed; do not use Mesh")
+    print("Mesh readback passed. No selection, reboot or device request.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("action", choices=("prepare", "menu", "publish", "check"))
+    try:
+        main(parser.parse_args().action)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, plistlib.InvalidFileException) as exc:
+        raise SystemExit("Stopped: " + str(exc))

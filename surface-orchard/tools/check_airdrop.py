@@ -202,7 +202,7 @@ def bluetooth_identity():
     return number if type(number) is int and 0 < number < 1 << 64 else None
 
 
-def powered_controller():
+def powered_controller(*, diagnostic=False):
     controller_id = bluetooth_identity()
     if controller_id is None:
         return None
@@ -213,8 +213,15 @@ def powered_controller():
         if not isinstance(entries, list) or len(entries) != 1:
             return None
         controller = entries[0]["controller_properties"]
-        if (controller["controller_state"] == "attrib_on" and controller["controller_transport"] == "USB"
-                and controller_id == bluetooth_identity()):
+        if controller_id != bluetooth_identity():
+            return None
+        transport, state = controller["controller_transport"], controller["controller_state"]
+        if diagnostic:
+            # A connected USB HCI in IOKit can coexist with a powered-off PCIe fallback.
+            name = transport if transport in ("USB", "PCIe", "UART") else "unconfirmed"
+            power = {"attrib_on": "on", "attrib_off": "off"}.get(state, "unconfirmed")
+            print(f"macOS Bluetooth selection: {name}, power: {power}.")
+        if state == "attrib_on" and transport == "USB":
             return controller_id
     except (KeyError, TypeError, OSError, ValueError, subprocess.SubprocessError):
         pass
@@ -663,13 +670,13 @@ def claimed_history(node):
 def binding_complete(data, node):
     """A Skywalk name alone is not a completed desktop bind."""
     key = "OrchardPeerBindHistory"
-    if "auto_late" not in data and "auto_relay" not in data:
+    if "auto_late" not in data and "auto_relay" not in data and "auto_mesh" not in data:
         return key not in node  # Pre-desktop builds do not publish these steps.
     profile = automatic_profile(data)
     if (data.get("fusion_trial") != "auto" or type(node.get("OrchardPeerStartHistory")) is not int or
             node["OrchardPeerStartHistory"] != 11):
         return False
-    if profile == "relay.cfg":
+    if profile in ("relay.cfg", "mesh.cfg"):
         return type(node.get(key)) is int and node[key] == 3
     return profile in ("run.cfg", "visit.cfg", "steady.cfg") and key not in node
 

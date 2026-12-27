@@ -150,6 +150,31 @@ without the plugin need a real test. This option is not a GPU or peer trial.
    plugin. Do not promote the change to the internal EFI without evidence
    of both integrity and working devices.
 
+### Clean result
+
+**December 27, new physical USB boot, 24G720.** The recorded boot changed,
+the USB station and 400 ms Type Cover guard matched, Lilu loaded and
+BlueToolFixup was absent. Apple verification passed before and after
+the controller query, with zero current-boot SIGBUS, compressed page-in
+or data mismatch reports at inspection. This supports a runtime interaction
+on the previous boot. It does not prove that every stall had the same cause.
+
+The radio job completed, Wi-Fi joined once, the same link returned HTTP
+200 on six Marvell-bound samples over two minutes and the independent
+default route stayed in place. The camera extension advertised front and
+rear color formats and the touchscreen had one login client. No new image
+or physical input test. No GTX endpoint, passive IR or AWDL pair on Clean.
+
+The Marvell USB function and connected Apple HCI existed. However,
+`./orchard bluetooth --controller` reported PCIe and power off. The
+first launch picked PCIe and BlueTool timed out. Restarting the service
+after USB enumeration alone did not change selection. A temporary
+external-controller preference did not help and was removed, restoring
+its previous absence. A one-launch USB transport setting was recognized
+but a later decision still picked PCIe. No firmware retry or pairing reset.
+Strict verification continued to pass. Do not automate those service
+restarts or promote Clean to internal boot. See [Mesh](../FUSION.md#mesh).
+
 ### After maintenance
 
 **December 27:** after the owner reported completing First Aid, the

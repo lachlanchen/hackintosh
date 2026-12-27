@@ -361,6 +361,9 @@ class DefaultTests(unittest.TestCase):
             self.assertTrue(defaults.menu(steady=True))
             self.assertFalse(defaults.menu(relay=True))
             digest.return_value.hexdigest.return_value = defaults.RELAY_MENU
+            self.assertFalse(defaults.menu(mesh=True))
+            digest.return_value.hexdigest.return_value = defaults.MESH_MENU
+            self.assertTrue(defaults.menu(mesh=True))
             self.assertTrue(defaults.menu(relay=True))
             self.assertTrue(defaults.menu(steady=True))
             self.assertTrue(defaults.menu())

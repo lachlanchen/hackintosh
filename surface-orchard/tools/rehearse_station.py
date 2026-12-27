@@ -81,8 +81,6 @@ def menu_probe(root, identity):
     for path in sorted((ROOT / "menu").glob("*.swift")):
         require(path.resolve(strict=True) == path, "Unexpected menu source")
         shutil.copyfile(path, source / path.name)
-    subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT / "trials/peer-menu.patch"],
-                   cwd=root, check=True, timeout=15)
     binary = root / "OrchardWiFi"
     args = ["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-O", *sorted(source.glob("*.swift"))]
     for framework in ("AppKit", "IOKit", "CoreBluetooth", "IOBluetooth", "CoreWLAN", "Security"):

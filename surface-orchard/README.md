@@ -40,17 +40,15 @@ not a pairing or audio test. Both color cameras were registered and
 one touchscreen client was active. This boot did not test USB Work,
 enhanced palm rejection or live video.
 
-**Bluetooth integrity: hardware trials remain paused.** On Work, Apple's
-`bluetoothd` failed strict verification through the running system but
-passed through a separate read-only mount of the same Mac's System volume.
-The [clean.cfg isolation check](docs/references/STALLS.md#bluetooth-plugin-isolation)
-omits BlueToolFixup on a separate Work copy. It is not a confirmed repair.
-Do not boot [Relay](docs/FUSION.md#relay), repeat firmware startup or
-reinstall macOS based on the live signature failure alone. Check
-`./orchard bluetooth --health` separately from controller power.
-The internal picker, USB Work and Native fallback files and recovery
-copy matched. The [candidate drivers and desktop helpers](docs/FUSION.md#combined-rehearsal)
-were prepared privately for review, **not installed**.
+**December 27: [Clean boot results](docs/references/STALLS.md#clean-result).**
+Without BlueToolFixup, Apple's Bluetooth service passed strict verification
+and no new bus errors were found. Wi-Fi passed six HTTPS requests.
+Bluetooth did **not** power on: macOS selected PCIe despite a connected
+USB controller. Work and plain boot still select the suspect plugin.
+Do not interpret working audio there as a successful integrity check.
+The next [Mesh USB trial](docs/FUSION.md#mesh) tests earlier USB selection
+with the guarded peer station, passive infrared and GTX status driver.
+Not a daily replacement. Do not retry the earlier stalled profiles.
 
 On the later [Work boot](docs/NATIVE-WIFI.md#early-usb-startup), Wi-Fi
 published at 103 seconds and passed a bound HTTPS request. The owner

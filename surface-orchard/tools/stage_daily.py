@@ -76,6 +76,7 @@ def direct_profiles():
     import stage_sync as sync
     import stage_home as home
     import stage_wireless as wireless
+    import stage_mesh as mesh
     return {trial.slug: (trial, tree, verify) for trial, tree, verify in (
         (auto.AUTO, auto.TREE, auto.check),
         (plus.PLUS, plus.TREE, plus.check),
@@ -90,6 +91,7 @@ def direct_profiles():
         (wireless.VISIT, wireless.VISIT_TREE, wireless.check_visit),
         (wireless.STEADY, wireless.STEADY_TREE, wireless.check_steady),
         (wireless.RELAY, wireless.RELAY_TREE, wireless.check_relay),
+        (mesh.MESH, mesh.TREE, mesh.check),
     )}
 
 

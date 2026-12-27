@@ -45,8 +45,8 @@ def check_live(*, power=False):
     loaded = ir.camera.run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
     desktop = next((name for name, uuid in auto.DESKTOP.items()
                     if auto.loaded_once(loaded, state.WIFI, "1.0.0", uuid)), None)
-    gpu = auto.POWER_UUID if power else auto.CAPTURE_UUID
-    require((desktop == "relay.cfg") == power and auto.loaded_once(loaded, state.GPU, "0.1.0", gpu) and
+    gpu = auto.POWER_PROFILES.get(desktop, auto.CAPTURE_UUID)
+    require((desktop in auto.POWER_PROFILES) == power and auto.loaded_once(loaded, state.GPU, "0.1.0", gpu) and
             (desktop or auto.loaded_once(loaded, state.WIFI, "1.0.0", auto.PEER_UUID)),
             "Running GTX and peer drivers do not match")
     profile = desktop or "peer.cfg"
@@ -58,7 +58,7 @@ def check_live(*, power=False):
              and not any(k.startswith("fusion_") and k != "fusion_trial" for k in login)
              and not any(k in login for k in ("auto_peer", "auto_ready", "auto_share", "auto_wireless",
                                                "auto_home36", "auto_map", "auto_policy", "auto_late",
-                                               "auto_visit", "auto_steady", "auto_relay")))
+                                               "auto_visit", "auto_steady", "auto_relay", "auto_mesh")))
     require(early or state.automatic_profile(login) == profile, "Login and loaded station disagree")
     return login, profile
 
@@ -95,11 +95,12 @@ def power_status(usb=None, *, local=False):
         return subprocess.run([helper, "--result"], timeout=10).returncode
     from peer_start import verified_media
     initial = check_live(power=True)
-    mounts, pair = verified_media(usb, profile="relay.cfg", live=True)
+    require(initial[1] in auto.POWER_PROFILES, "Expected a status-only GTX profile")
+    mounts, pair = verified_media(usb, profile=initial[1], live=True)
     with (HELPERS / "request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         login, profile = initial
-        require(profile == "relay.cfg" and check_live(power=True) == initial,
+        require(profile in auto.POWER_PROFILES and check_live(power=True) == initial,
                 "Boot, camera or station changed. No GPU request.")
         require(subprocess.run([helper], timeout=10).returncode == 0,
                 "Unavailable status driver, AC, Intel panel, mapper or separate en1 default route")

@@ -87,7 +87,7 @@ def controller():
     print("Surface USB HCI match:",before)
     if before not in ("original","selected"):
         return 77
-    power=powered_controller()
+    power=powered_controller(diagnostic=True)
     if selection(ports())!=before:
         print("USB match changed during the power check.")
         return 77

@@ -101,7 +101,7 @@ def main(argv=None):
     defaults.add_argument("--usb", type=Path, metavar="MOUNT",
                           help="also check Kingston boot files, menus and automatic profiles")
     profile = defaults.add_mutually_exclusive_group()
-    for trial in ("run", "visit", "steady", "relay"):
+    for trial in ("run", "visit", "steady", "relay", "mesh"):
         profile.add_argument("--" + trial, action="store_true",
                              help=f"with --usb, verify {trial.title()} media and local peer, GTX and passive IR tools")
     defaults.add_argument("--efi", type=Path, metavar="MOUNT",
@@ -337,8 +337,10 @@ def main(argv=None):
         return run(args.usb, start=args.start, finder=args.finder, local=args.local)
     if args.action == "check-defaults":
         from check_defaults import check
-        if (args.run or args.visit or args.steady or args.relay) and args.usb is None:
+        if (args.run or args.visit or args.steady or args.relay or args.mesh) and args.usb is None:
             p.error("Desktop profile checks need --usb MOUNT")
+        if args.mesh:
+            return check(args.efi, usb=args.usb, mesh=True)
         if args.relay:
             return check(args.efi, usb=args.usb, relay=True)
         if args.steady:

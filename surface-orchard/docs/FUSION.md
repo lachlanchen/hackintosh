@@ -1,8 +1,55 @@
 # One boot for three attended tests
 
+## Mesh
+
+**December 27, 2026, original 24G720 Surface only.** The
+[Clean result](references/STALLS.md#clean-result) separated the integrity
+failure from Bluetooth power. Mesh keeps BlueToolFixup unselected. The
+OpenCore profile requests the USB transport at boot instead of trying
+to change a running service. It uses the existing volatile variable driver,
+no variable deletions, no saved variable imports and no flash writes.
+The argument is a build-specific experiment, not a universal macOS setting.
+The previous internal and USB entries are not replaced.
+
+The 391-file manifest differs from Relay only in the configuration,
+Marvell executable and fenced GTX executable. Wi-Fi startup on AC,
+the USB Bluetooth firmware path, color cameras on demand, touchscreen
+login and typing protection do not require a GTX or peer request.
+The login observer and menu recognize the new station. The menu update
+keeps its previous file for rollback. No photo, peer activation or GTX
+request is scheduled at login.
+
+On the original private checkout, the maintainer checks the paired
+recovery volumes and the [combined build kit](#combined-rehearsal).
+`python3 -B tools/stage_mesh.py prepare` assembles the private profile.
+`menu` stages the verified next-login menu, `publish` adds the Kingston
+entry once and `check` repeats readback. Seven synthetic GRUB boots
+with `tools/check_mapper_vm.py --mesh` verified the shortcut and variable
+policy, not the OS, Bluetooth choice or physical devices.
+
+1. Only after a passing `./orchard check-defaults --usb "$KINGSTON" --mesh`,
+   save work, shut down and keep the keyboard base, AC, Kingston and
+   independent en1 attached. Hold Volume Down on power-on. At GRUB press
+   `c`, enter `configfile /mesh.cfg`, then choose macOS. No second hotkey.
+   Sign in promptly and keep Camera closed.
+2. Check `./orchard bluetooth --health`, `./orchard bluetooth --controller`,
+   `./orchard startup`, `./orchard wifi-link --https` and
+   `./orchard continuity --events`. Check that only the expected USB
+   transport override was selected, BlueToolFixup stayed absent and
+   Bluetooth power is actually on. Do not publish private boot arguments.
+3. Check the recovery pair again. The attended procedures below use
+   matching Mesh clients. The peer request requires the guarded station;
+   a successful local bind is not a transfer. Verify file receipt and
+   cross-device paste separately. Passive IR still requires local approval.
+   GTX status is not a CUDA kernel or an NVIDIA management API.
+4. Stop on a failed integrity check, a blackout, a freeze or an interrupted
+   request. To return to the last verified clean-signature station, use
+   `configfile /clean.cfg` (Bluetooth was off). The previously working
+   ordinary boot remains available with its unresolved integrity risk.
+
 ## Relay
 
-**December 27. Remain on ordinary macOS.** Recovery media was rechecked
+**Historical. Do not boot Relay.** Recovery media was rechecked
 after separating the two Ubuntu mounts, but Apple's Bluetooth service
 still fails verification after First Aid. The [combined rehearsal](#combined-rehearsal)
 does not add a GRUB entry, enable a new driver or clear this stop.
@@ -181,7 +228,7 @@ manifest and builds an ephemeral projection of 391 files, 389 unchanged.
 Only the radio and GPU executables differ. The test requires the original
 personalities, automatic station marker, independent camera and Type
 Cover, unchanged OpenCore diagnostics and matching Apple dependencies.
-The new radio has a separate UUID. A temporary [menu](../trials/peer-menu.patch)
+The new radio has a separate UUID. The [menu](../menu/AutoJoin.swift)
 checks it with and without the camera and GPU and rejects a conflicting
 mapper, wrong OS or changed identity. The Apple power, AirPods and join
 policy tests do not pair or connect. Apple owns saved joins on native
@@ -207,8 +254,10 @@ OpenCore configuration, both candidate bundles, the Wi-Fi menu, two
 peer requests and the GTX status helper. A missing, linked, modified
 or extra file fails verification. An existing kit is never replaced.
 
-This is **not a boot entry**. There is no loader or GRUB shortcut in
-the kit. Keep it out of Git and off the Kingston. The GPU bundle is
+The kit is **not a boot entry**. There is no loader or GRUB shortcut in
+the kit. Keep the kit and user tools out of Git and off the Kingston.
+The [Mesh builder](../tools/stage_mesh.py) selects only the two reviewed
+kernel executables for a separate pinned USB profile. The GPU bundle is
 the fenced status build, not the separate single-open service, a
 CUDA runtime or a compute test. Do not bypass the
 [system integrity hold](references/STALLS.md#after-maintenance).

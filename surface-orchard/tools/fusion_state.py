@@ -253,7 +253,7 @@ def profile_name(data):
 
 
 def automatic_profile(data):
-    variants = [name for name in ("visit", "steady", "relay") if "auto_" + name in data]
+    variants = [name for name in ("visit", "steady", "relay", "mesh") if "auto_" + name in data]
     if "auto_late" in data or variants:
         keys = ("auto_peer", "auto_ready", "auto_share", "auto_wireless", "auto_home36",
                 "auto_map", "auto_policy", "auto_passive", "auto_late")
