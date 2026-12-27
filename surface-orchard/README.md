@@ -59,8 +59,9 @@ available. On [Start](docs/FUSION.md#start), native Wi-Fi joined
 automatically and passed Marvell-bound HTTPS, but Bluetooth stayed off.
 The Surface stalled during preflight. After the plain restart the card
 stopped before firmware and the Kingston failed its filesystem check.
-**Do not boot this stick or retry the radio.** See the [recovery
-findings](docs/references/STALLS.md#start-and-plain-restart) and the
+The [December 28 Kingston repair](docs/references/STALLS.md#kingston-repair)
+passed filesystem and boot-file checks without formatting. A physical
+boot is untested. Keep radio trials paused; see the
 [uninstalled startup fix](docs/NATIVE-WIFI.md#station-readiness).
 
 On the [Work boot](docs/NATIVE-WIFI.md#early-usb-startup), Wi-Fi

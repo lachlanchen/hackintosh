@@ -267,6 +267,28 @@ To run the opt-in test from the project root on macOS:
 ORCHARD_FAT_FIXTURE=1 PYTHONPATH=tools:tests python3 -B -m unittest test_daily_profile.DailyTests.test_fat32_parent_on_disk
 ```
 
+### Kingston repair
+
+**December 28, 24G720.** The original external DataTraveler was identified
+by its USB descriptor, size and partition layout, separately from the
+internal Ubuntu volume. Both FATs agreed. The private backup included
+the MBR, partition headers and all clusters through the last allocation;
+the unallocated tail was left sparse. A repair on a separate copy changed
+only four bytes in the two parent cluster fields. The copy then passed
+all three phases of the read-only filesystem check.
+
+On the unmounted physical partition, only the two matching parent
+corrections were accepted. A fresh read-only check exited zero with
+29,919 files and the same free space. Disk Arbitration still reported
+no filesystem until a normal mount at a separate mount point succeeded.
+The Kingston mounted read/write as FAT32 without formatting.
+
+The stored recovery pair identity, 1,042 installed recovery files, USB
+rollback helpers, boot chain, menus and reviewed driver profiles including
+HCI and Start all verified. No internal volume, startup driver or boot
+selection was changed. This is a file check, not a physical boot test
+or clearance to repeat a stalled hardware trial.
+
 ### After maintenance
 
 **December 27:** after the owner reported completing First Aid, the

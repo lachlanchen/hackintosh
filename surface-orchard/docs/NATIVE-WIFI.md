@@ -1335,8 +1335,8 @@ An I/O error, active camera, changed owner or failed route is still a
 hard stop after claim. No second attachment or firmware request.
 Two independent builds per mode matched; the policy tests exercised
 384 timing windows and 48 owner changes per build. **Not installed.**
-The [current integrity and recovery failures](references/STALLS.md#start-and-plain-restart)
-block deployment.
+The [Bluetooth integrity failure](references/STALLS.md#start-and-plain-restart)
+still blocks deployment after the [USB repair](references/STALLS.md#kingston-repair).
 
 For maintainers: build twice each with `sh scripts/build_native_boot.sh registry`
 and `sh scripts/build_native_boot.sh registry-usb`. These now produce
