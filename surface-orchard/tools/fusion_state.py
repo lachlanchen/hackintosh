@@ -253,7 +253,9 @@ def profile_name(data):
 
 
 def automatic_profile(data):
-    variants = [name for name in ("visit", "steady", "relay", "mesh") if "auto_" + name in data]
+    if "auto_station_family" in data:
+        return "private channel observer"
+    variants = [name for name in ("visit", "steady", "relay", "mesh", "start") if "auto_" + name in data]
     if "auto_late" in data or variants:
         keys = ("auto_peer", "auto_ready", "auto_share", "auto_wireless", "auto_home36",
                 "auto_map", "auto_policy", "auto_passive", "auto_late")
@@ -288,12 +290,24 @@ def automatic_profile(data):
     return "plus.cfg" if data.get("auto_passive") is True else "auto.cfg"
 
 
+def station_label(data):
+    """A loaded binary can identify a family before it can authorize a request."""
+    family = data.get("auto_station_family")
+    if family == "mesh.cfg":
+        return "Mesh/HCI drivers"
+    if family in ("visit.cfg", "steady.cfg", "relay.cfg", "run.cfg", "start.cfg"):
+        return family + " driver"
+    return automatic_profile(data)
+
+
 def wifi_status(data):
     """Distinguish independent startup from a manual handoff. Neither proves connectivity."""
     if data.get("fusion_trial") == "auto":
         if data.get("marvell_interface_published") is True and data.get("fusion_station"):
             return automatic_profile(data) + ": native station published. Link and traffic need separate checks."
-        return automatic_profile(data) + ": AC station startup: " + str(data.get("auto_radio", "unconfirmed"))
+        step = data.get("auto_start_check")
+        return (station_label(data) + ": AC station startup: " + str(data.get("auto_radio", "unconfirmed"))
+                + (f" ({step})" if step else ""))
     if data.get("fusion_trial")=="stopped":
         return "Stopped for this boot. No radio or GPU requests."
     if (data.get("fusion_trial")=="unconfirmed" and data.get("fusion_gpio_fault") in ("front","rear")

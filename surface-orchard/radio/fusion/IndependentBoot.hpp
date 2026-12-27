@@ -22,6 +22,21 @@ public:
     Phase state() const { return Phase(__atomic_load_n(&phase,__ATOMIC_ACQUIRE)); }
     void stop() { __atomic_store_n(&phase,unsigned(stopped),__ATOMIC_RELEASE); }
 
+    // The battery service can appear substantially later than IOBSD. Wait
+    // only before the claim, never between failed mapping or firmware calls.
+    template<class Live, class OnAC, class Pause>
+    bool waitForAC(Live live, OnAC onAC, Pause pause) const {
+        bool previous=false;
+        for (unsigned tick=0;tick<=120;++tick) {
+            if (state()!=idle || !live()) return false;
+            const bool powered=onAC();
+            if (powered && previous) return state()==idle && live();
+            previous=powered;
+            if (tick<120) pause();
+        }
+        return false;
+    }
+
     template<class Current, class Map, class Match>
     bool start(Current current, Map map, Match match) {
         if (!move(idle,claimed)) return false;

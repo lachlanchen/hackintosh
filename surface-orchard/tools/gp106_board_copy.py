@@ -54,11 +54,12 @@ def check_live(*, power=False):
     # necessarily published both firmware roles. Missing role flags alone
     # must not select Peer, bypass Run media verification or cancel the GTX.
     early = (desktop and login.get("marvell_build") == "native-independent"
+             and login.get("auto_station_family", desktop) == desktop
              and login.get("auto_radio") in ("unconfirmed", "waiting", "initializing")
              and not any(k.startswith("fusion_") and k != "fusion_trial" for k in login)
              and not any(k in login for k in ("auto_peer", "auto_ready", "auto_share", "auto_wireless",
                                                "auto_home36", "auto_map", "auto_policy", "auto_late",
-                                               "auto_visit", "auto_steady", "auto_relay", "auto_mesh")))
+                                               "auto_visit", "auto_steady", "auto_relay", "auto_mesh", "auto_start")))
     require(early or state.automatic_profile(login) == profile, "Login and loaded station disagree")
     return login, profile
 

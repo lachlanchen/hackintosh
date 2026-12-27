@@ -19,12 +19,13 @@ VISIT_UUID = "4593175E-B4B1-352A-AD7B-4B422F1434B3"
 STEADY_UUID = "E6619B61-90E2-39C2-94D1-31B42A53075A"
 RELAY_UUID = "700E9EF6-01B2-3AA3-A767-3E074272B199"
 MESH_UUID = "FDB2E777-5E82-324C-B676-6380707393E0"
+START_UUID = "22196E31-DBC7-3180-9713-26D09CC366E6"
 DESKTOP = {"run.cfg": RUN_UUID, "visit.cfg": VISIT_UUID, "steady.cfg": STEADY_UUID, "relay.cfg": RELAY_UUID,
-           "mesh.cfg": MESH_UUID}
+           "mesh.cfg": MESH_UUID, "start.cfg": START_UUID}
 CAPTURE_UUID = "2F1E7271-A769-3787-B9EF-FF7F937159C1"
 POWER_UUID = "3438D7C8-D864-345B-90B9-34C06A7028E3"
 FENCED_UUID = "6EB87D12-2A5B-36AA-9D8D-DC8A95248BDA"
-POWER_PROFILES = {"relay.cfg": POWER_UUID, "mesh.cfg": FENCED_UUID}
+POWER_PROFILES = {"relay.cfg": POWER_UUID, "mesh.cfg": FENCED_UUID, "start.cfg": FENCED_UUID}
 STATIONS = (WIFI_UUID, POLICY_UUID, MAP_UUID, HOME_UUID, WIRELESS_UUID, SHARE_UUID, READY_UUID, PEER_UUID,
             *DESKTOP.values())
 
@@ -64,7 +65,16 @@ def station(radios, controllers):
         return {}
     status = gate.get("OrchardNativeState")
     if not attached or status != "matching":
-        return {"auto_radio": status} if status in ("waiting", "startup-blocked") else {}
+        if status not in ("waiting", "startup-blocked"):
+            return {}
+        data = {"auto_radio": status}
+        step = gate.get("OrchardStartupCheck")
+        if step in ("waiting-ac", "ac-timeout", "provider-lost", "preflight", "pci-identity",
+                    "mapper-present", "map", "post-map", "mapped-claim", "publish"):
+            data["auto_start_check"] = step
+        elif status == "startup-blocked" and gate.get("OrchardRadioMapState") == "automatic-pending":
+            data["auto_start_check"] = "before mapping; cause unknown"
+        return data
     children = parent["IORegistryEntryChildren"]
     card, = controllers
     ident = card.get("IORegistryEntryID")
@@ -93,9 +103,10 @@ def observe(loaded, cameras, radios, controllers):
     steady = loaded_once(loaded, WIFI, "1.0.0", STEADY_UUID)
     relay = loaded_once(loaded, WIFI, "1.0.0", RELAY_UUID)
     mesh = loaded_once(loaded, WIFI, "1.0.0", MESH_UUID)
-    late = mesh or relay or steady or visit or loaded_once(loaded, WIFI, "1.0.0", RUN_UUID)
+    start = loaded_once(loaded, WIFI, "1.0.0", START_UUID)
+    late = start or mesh or relay or steady or visit or loaded_once(loaded, WIFI, "1.0.0", RUN_UUID)
     peer = late or loaded_once(loaded, WIFI, "1.0.0", PEER_UUID)
-    gpu = FENCED_UUID if mesh else POWER_UUID if relay else CAPTURE_UUID if peer else ONE_GPU_UUID
+    gpu = FENCED_UUID if mesh or start else POWER_UUID if relay else CAPTURE_UUID if peer else ONE_GPU_UUID
     data = {"fusion_trial": "auto", "auto_video": "unconfirmed", "auto_radio": "unconfirmed",
             "auto_gtx_loaded": loaded_once(loaded, GPU, "0.1.0", gpu)}
     passive = loaded_once(loaded, CAMERA, "0.1.0", PASSIVE_UUID)
@@ -117,6 +128,10 @@ def observe(loaded, cameras, radios, controllers):
     if policy or loaded_once(loaded, WIFI, "1.0.0", WIFI_UUID):
         try:
             data.update(station(radios, controllers))
+            if late and "auto_radio" in data and not data.get("fusion_peer"):
+                # Diagnostic only. Do not set any of the role or permission flags.
+                data["auto_station_family"] = next(name for name, uuid in DESKTOP.items()
+                                                   if loaded_once(loaded, WIFI, "1.0.0", uuid))
             if policy and data.get("fusion_peer") is True:
                 data["auto_policy"] = True
                 if mapped:
@@ -141,6 +156,8 @@ def observe(loaded, cameras, radios, controllers):
                     data["auto_relay"] = True
                 if mesh:
                     data["auto_mesh"] = True
+                if start:
+                    data["auto_start"] = True
         except (TypeError, ValueError, KeyError, AttributeError):
             pass
     return data

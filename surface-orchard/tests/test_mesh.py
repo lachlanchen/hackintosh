@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import stage_mesh as mesh
+import stage_start as start
 import stage_daily
 import stage_wireless
 
@@ -91,6 +92,24 @@ class MeshProfile(unittest.TestCase):
             (usb/"mesh.cfg").touch()
             self.assertEqual(mesh.defaults.direct_entries(usb),
                              [(mesh.MESH,391,mesh.TREE), (mesh.HCI,392,mesh.HCI_TREE)])
+            (usb/"start.cfg").touch()
+            self.assertEqual(mesh.defaults.direct_entries(usb)[-1], (mesh.START,392,mesh.START_TREE))
+            (usb/"hci.cfg").unlink()
+            self.assertRaises(ValueError, mesh.defaults.direct_entries, usb)
+
+    def test_start_changes_only_the_hci_station(self):
+        radio = mesh.review.WIFI_BIN
+        base = {str(i): "pin" for i in range(391)} | {radio: mesh.review.STATION_DIGEST}
+        expected = base | {radio: start.RADIO}
+        with patch.object(mesh, "HCI_TREE", mesh.fingerprint(base)), \
+             patch.object(mesh, "START_TREE", mesh.fingerprint(expected)):
+            self.assertEqual(start.project(base, start.RADIO), expected)
+            self.assertRaises(ValueError, start.project, base, mesh.review.STATION_DIGEST)
+            self.assertRaises(ValueError, start.project, base | {"4": "changed"}, start.RADIO)
+        self.assertEqual(stage_wireless.desktop("start.cfg"), (mesh.START, mesh.check_start))
+        self.assertEqual(mesh.START.shortcut, b"if chainloader /SB2/start/OpenCore.efi; then\n  boot\nfi\n")
+        self.assertRaises(ValueError, mesh.defaults.check, usb=Path("/"), start=True, mesh=True)
+        self.assertRaises(ValueError, mesh.defaults.check, usb=Path("/"), start=True, hci_staging=True)
 
     def test_live_hci_requires_matching_entry(self):
         variant = [(mesh.HCI,392,mesh.HCI_TREE)]

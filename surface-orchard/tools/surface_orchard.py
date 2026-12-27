@@ -122,8 +122,8 @@ def describe(data, version, awdl, active=None):
     scene = camera.get("scene_build")
     print("macOS build:", data.get("macos_build","unknown"))
     if "fusion_trial" in data:
-        from fusion_state import UNKNOWN_PROFILE, automatic_profile, profile_name, wifi_status
-        label=automatic_profile(data) if data["fusion_trial"] == "auto" else profile_name(data)
+        from fusion_state import UNKNOWN_PROFILE, station_label, profile_name, wifi_status
+        label=station_label(data) if data["fusion_trial"] == "auto" else profile_name(data)
         if data["fusion_trial"] == "auto":
             print("Automatic boot:", mesh_label() if label == "mesh.cfg" else label)
         else:

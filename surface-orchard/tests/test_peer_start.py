@@ -200,6 +200,34 @@ class Desktop(unittest.TestCase):
             login["auto_relay"] = True
             self.assertRaises(ValueError, request.current)
 
+    def test_start_requires_its_own_peer_and_fenced_status_build(self):
+        live = dict(self.live, auto_start=True, auto_gtx_loaded=True, auto_camera=4)
+        radio = self.radio.replace(auto.RUN_UUID.encode(), auto.START_UUID.encode())
+        gpu = self.gpu.replace(auto.CAPTURE_UUID.encode(), auto.FENCED_UUID.encode())
+        with (patch.object(request.air, "report", return_value=live),
+              patch.object(board, "login_snapshot", return_value=live), patch.object(ir, "attend"),
+              patch.object(ir, "snapshot", return_value=self.session),
+              patch.object(ir.camera, "run", return_value=radio+gpu) as drivers,
+              patch.object(ir.camera, "registry", return_value=[self.card])):
+            self.assertEqual(request.current()[3], "start.cfg")
+            self.assertEqual(board.check_live(power=True), (live, "start.cfg"))
+            self.assertRaises(ValueError, board.check_live)
+            drivers.return_value = radio
+            self.assertEqual(request.current()[3], "start.cfg")
+            self.assertRaises(ValueError, board.check_live, power=True)
+            drivers.return_value = radio.replace(auto.START_UUID.encode(), auto.MESH_UUID.encode()) + gpu
+            self.assertRaises(ValueError, request.current)
+            self.assertRaises(ValueError, board.check_live, power=True)
+
+    def test_start_cannot_mix_a_mesh_client_and_new_dialog(self):
+        with (patch("stage_start.helper", side_effect=lambda name: "new-" + name),
+              patch("stage_mesh.helper", side_effect=lambda name: "old-" + name),
+              patch.object(request.subprocess, "run") as run):
+            self.assertEqual(request.reader(None, "start.cfg"), "new-request-peer")
+            self.assertRaises(ValueError, request.prompt_helper, "old-request-peer", local=True,
+                              profile="start.cfg")
+            run.assert_not_called()
+
     def test_cancelled_ir_only_releases_matching_steady_peer_not_gtx(self):
         live = dict(self.live, auto_steady=True, auto_gtx_loaded=True, auto_camera=4)
         radio = self.radio.replace(auto.RUN_UUID.encode(), auto.STEADY_UUID.encode())
@@ -269,6 +297,9 @@ class Desktop(unittest.TestCase):
         bound = dict(legacy, OrchardPeerBindHistory=3)
         self.assertTrue(check(relay, bound))
         self.assertTrue(check(dict(self.live, auto_mesh=True), bound))
+        self.assertTrue(check(dict(self.live, auto_start=True), bound))
+        self.assertFalse(check(dict(self.live, auto_start=True), legacy))
+        self.assertFalse(check(dict(self.live, auto_start=True, auto_mesh=True), bound))
         self.assertFalse(check(dict(self.live, auto_mesh=True), legacy))
         self.assertFalse(check(dict(relay, auto_mesh=True), bound))
         self.assertTrue(check(self.live, legacy))

@@ -121,13 +121,14 @@ def observer(work, llvm, *, alternate=False):
 
 def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False,
           all_devices=False, choice=False, work_profile=False, clock=None, home=None, wireless=False, share=False,
-          ready=False, peer=False, desktop=False, visit=False, steady=False, relay=False, mesh=False, hci=False):
+          ready=False, peer=False, desktop=False, visit=False, steady=False, relay=False, mesh=False, hci=False,
+          start=False):
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
 
     if (wireless and home is None) or (share and not wireless) or (ready and not share) or (peer and not ready):
         raise ValueError("Wireless trial requires the independent cache reader")
-    direct = sum((desktop, visit, steady, relay, mesh, hci))
+    direct = sum((desktop, visit, steady, relay, mesh, hci, start))
     if direct > 1:
         raise ValueError("Select one direct desktop")
     if direct and (grub is None or clock is not None or home is not None or fusion or all_devices or
@@ -165,7 +166,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         install(daily if choice or work_profile else "EFI/OC", False, probe)
         slug = ("peer" if peer else "ready" if ready else "share" if share else "wifi" if wireless else "home" if home is not None else "clock" if clock is not None else "work" if work_profile else
                 choice if choice in (*WORK_MENUS,"next") else "go" if choice else
-                "all" if all_devices else "fusion" if fusion else "hci" if hci else "mesh" if mesh else "relay" if relay else "steady" if steady else "visit" if visit else "run" if desktop else "compute")
+                "all" if all_devices else "fusion" if fusion else "start" if start else "hci" if hci else "mesh" if mesh else "relay" if relay else "steady" if steady else "visit" if visit else "run" if desktop else "compute")
         install("SB2/"+slug, not work_profile, trial)
         base = "SB2/"+slug if emulate else "SB2/native" if work_profile else "EFI/OC"
         shortcut = slug+".cfg" if emulate or choice else "native.cfg" if work_profile else "control.cfg"
@@ -320,8 +321,8 @@ def archive_data(archive):
 
 
 def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False, choice=False,
-        work_profile=False, desktop=False, visit=False, steady=False, relay=False, mesh=False, hci=False):
-    selected=sum((fusion,all_devices,bool(choice),work_profile,desktop,visit,steady,relay,mesh,hci))
+        work_profile=False, desktop=False, visit=False, steady=False, relay=False, mesh=False, hci=False, start=False):
+    selected=sum((fusion,all_devices,bool(choice),work_profile,desktop,visit,steady,relay,mesh,hci,start))
     if choice not in (False,True,"next",*WORK_MENUS):
         raise ValueError("Unexpected timed menu")
     if selected>1 or (selected and grub_dir is None):
@@ -352,7 +353,7 @@ def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=F
             for label, emulate, saved, legacy, expected in cases:
                 disk = media(work, z, probe, emulate, saved, legacy, grub=grub, trial=trial,
                              fusion=fusion, all_devices=all_devices, choice=choice, work_profile=work_profile,
-                             desktop=desktop, visit=visit, steady=steady, relay=relay, mesh=mesh, hci=hci)
+                             desktop=desktop, visit=visit, steady=steady, relay=relay, mesh=mesh, hci=hci, start=start)
                 if work_profile:
                     # The two daily loaders must both ignore stale trial variable files.
                     expected=b"after:old:nv\n"
@@ -364,7 +365,7 @@ def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=F
                     hotkey = "t" if choice=="one" else "a"
                 elif choice=="one" and label=="return":
                     hotkey = "a"
-                result = guest(qemu, bios, work, disk, manual=hotkey, virtual_usb=desktop or visit or steady or relay or mesh or hci)
+                result = guest(qemu, bios, work, disk, manual=hotkey, virtual_usb=desktop or visit or steady or relay or mesh or hci or start)
                 if result != expected:
                     raise ValueError(f"{label}: unexpected virtual variable result {result[:32]!r}")
                 if sha256(disk.read_bytes()).digest() != before:
@@ -392,6 +393,7 @@ if __name__ == "__main__":
     choice.add_argument("--relay", action="store_true", help="Check direct relay.cfg on a synthetic Kingston")
     choice.add_argument("--mesh", action="store_true", help="Check direct mesh.cfg on a synthetic Kingston")
     choice.add_argument("--hci", action="store_true", help="Check direct hci.cfg on a synthetic Kingston")
+    choice.add_argument("--start", action="store_true", help="Check direct start.cfg on a synthetic Kingston")
     choice.add_argument("--visit", action="store_true", help="Check direct visit.cfg on a synthetic Kingston")
     choice.add_argument("--all-devices", action="store_true", help="Check the exact all.cfg path with GRUB")
     choice.add_argument("--choice", action="store_true", help="Test both go.cfg timeout and manual A selection")
@@ -423,4 +425,4 @@ if __name__ == "__main__":
     run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm,
         grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices, choice=args.choice,
         work_profile=args.work, desktop=args.desktop, visit=args.visit, steady=args.steady, relay=args.relay,
-        mesh=args.mesh, hci=args.hci)
+        mesh=args.mesh, hci=args.hci, start=args.start)

@@ -60,7 +60,7 @@ def paired(inputs, name, original):
     return first / binary, files[binary]
 
 
-def compile_request(folder, identity, *, dialog=False):
+def compile_request(folder, identity, *, dialog=False, expected=None):
     # Compile a matching user client twice, never launch or install it.
     args = peer_command(identity, dialog=dialog)
     outputs = []
@@ -70,12 +70,18 @@ def compile_request(folder, identity, *, dialog=False):
         subprocess.run([*args, "-o", target], check=True, timeout=120)
         require(identity.encode() in target.read_bytes(), "Missing exact station UUID")
         outputs.append(digest(target))
-    require(outputs[0] == outputs[1] == (BUTTON_DIGEST if dialog else CLIENT_DIGEST), "Unreviewed desktop client")
+    if expected is None:
+        expected = BUTTON_DIGEST if dialog else CLIENT_DIGEST
+    require(outputs[0] == outputs[1] == expected, "Unreviewed desktop client")
     return outputs[0]
 
 
 def menu_probe(root, identity):
     require(identity == STATION, "Not the isolated menu candidate")
+    build_menu(root, identity)
+
+
+def build_menu(root, identity):
     source = root / "menu"
     source.mkdir()
     for path in sorted((ROOT / "menu").glob("*.swift")):
@@ -95,6 +101,7 @@ def menu_probe(root, identity):
     for mode in ("refresh", "native-power", "airpods", "autojoin"):
         subprocess.run([binary, "--test-" + mode], check=True, timeout=30)
     require(verify_menu(binary) == contents, "Menu changed during checks")
+    return binary
 
 
 def kit_manifest(expected):

@@ -50,10 +50,14 @@ Do not interpret working audio there as a successful integrity check.
 [Mesh](docs/FUSION.md#mesh) selected USB and passed six Marvell HTTPS
 checks. A direct HCI command reached the real Bluetooth chip, but
 macOS left it powered off. The owner reported a subsequent blackout.
-The [HCI variant](docs/FUSION.md#hci) is now a separate test entry
-on the original Kingston. All 392 files passed readback. It tests
-internal USB matching without BlueToolFixup. Bluetooth power, audio
-and peer transfers on this profile are **not yet verified**.
+On the [HCI boot](docs/FUSION.md#hci), the Marvell gate stopped
+before mapping. Neither the Wi-Fi port nor the Bluetooth USB device
+appeared, so this boot could not test the new controller match.
+Bluetooth on this machine depends on the combo card's firmware.
+The color camera service, touchscreen client and typing guard remained
+available. The [Start trial](docs/FUSION.md#start) adds a bounded
+wait for stable AC before the first claim and checks that the original
+peer interface survives the bind. It is not a verified connection fix.
 
 On the [Work boot](docs/NATIVE-WIFI.md#early-usb-startup), Wi-Fi
 published at 103 seconds and passed a bound HTTPS request. The owner

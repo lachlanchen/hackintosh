@@ -23,13 +23,22 @@ VISIT_HELPER = "69d05f6545dfaa6d47a099089f0b60c3ed59e7278a51556b9312c3c463d3077e
 STEADY_HELPER = "d153281d625de8088d29e6f607fb48262c45f39837692a8488acbe1ff0cf221d"
 RELAY_HELPER = "a4a58ce855ecdf4f458d3d58abf2d9f14e6002c4d255a56ef333705396558fd9"
 FINDER = Path("/System/Library/CoreServices/Finder.app/Contents/Applications/AirDrop.app")
+BIND_PROFILES = ("relay.cfg", "mesh.cfg", "start.cfg")
+
+
+def paired_client(profile, name):
+    if profile == "start.cfg":
+        from stage_start import helper
+    else:
+        require(profile == "mesh.cfg", "Unknown paired client")
+        from stage_mesh import helper
+    return helper(name)
 
 
 def reader(root, profile="run.cfg"):
     require(profile in auto.DESKTOP, "Unknown peer station")
-    if profile == "mesh.cfg":
-        from stage_mesh import helper
-        return helper("request-peer")
+    if profile in ("mesh.cfg", "start.cfg"):
+        return paired_client(profile, "request-peer")
     prefix, pin = {"run.cfg": ("late", HELPER), "visit.cfg": ("visit", VISIT_HELPER),
                    "steady.cfg": ("steady", STEADY_HELPER), "relay.cfg": ("relay", RELAY_HELPER)}[profile]
     for path in sorted((root / "build").glob(f"station-{prefix}.????????/request-peer")):
@@ -50,7 +59,7 @@ def current():
     status = ir.snapshot()
     require(status and status[0] == live["boot_session"] and
             (status[2] in (state.IDLE, ir.DONE) or
-             (status[2] == ir.CANCELLED and profile in ("steady.cfg", "relay.cfg", "mesh.cfg") and
+             (status[2] == ir.CANCELLED and profile in ("steady.cfg", "relay.cfg", "mesh.cfg", "start.cfg") and
               type(live.get("auto_camera")) is int and live["auto_camera"] == status[1])),
             "Camera client, unresolved IR request or different boot")
     drivers = ir.camera.run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
@@ -219,16 +228,15 @@ def recorded_start(parent, helper):
 
 
 def prompt_helper(helper, *, local, profile="relay.cfg"):
-    require(profile in ("mesh.cfg", "relay.cfg"), "Unknown peer dialog")
+    require(profile in BIND_PROFILES, "Unknown peer dialog")
     if local:
         from device_dialogs import selected
-        from stage_mesh import helper as mesh_helper
 
         def dialog():
             if profile == "relay.cfg":
                 return selected("peer-consent")
-            require(helper == mesh_helper("request-peer"), "Unrecognized peer client")
-            return mesh_helper("peer-consent")
+            require(helper == paired_client(profile, "request-peer"), "Unrecognized peer client")
+            return paired_client(profile, "peer-consent")
         candidate = dialog()
         # This command returns before IOService lookup. The same client
         # must still receive explicit consent during --start-recorded.
@@ -254,7 +262,7 @@ def run(usb=None, *, start=False, finder=False, local=False):
     with (HELPERS / "request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         original = current()
-        require(original[3] in ("relay.cfg", "mesh.cfg"), "Run, Visit and Steady are observation only after desktop stalls")
+        require(original[3] in BIND_PROFILES, "Run, Visit and Steady are observation only after desktop stalls")
         helper = reader(lease.base.ROOT, original[3])
         require(subprocess.run([helper], timeout=12).returncode == 0,
                 "Need the joined desktop station, AC, Intel panel and separate en1 default route")

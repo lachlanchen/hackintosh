@@ -670,13 +670,13 @@ def claimed_history(node):
 def binding_complete(data, node):
     """A Skywalk name alone is not a completed desktop bind."""
     key = "OrchardPeerBindHistory"
-    if "auto_late" not in data and "auto_relay" not in data and "auto_mesh" not in data:
+    if not any(key in data for key in ("auto_late", "auto_relay", "auto_mesh", "auto_start")):
         return key not in node  # Pre-desktop builds do not publish these steps.
     profile = automatic_profile(data)
     if (data.get("fusion_trial") != "auto" or type(node.get("OrchardPeerStartHistory")) is not int or
             node["OrchardPeerStartHistory"] != 11):
         return False
-    if profile in ("relay.cfg", "mesh.cfg"):
+    if profile in ("relay.cfg", "mesh.cfg", "start.cfg"):
         return type(node.get(key)) is int and node[key] == 3
     return profile in ("run.cfg", "visit.cfg", "steady.cfg") and key not in node
 

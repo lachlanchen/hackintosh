@@ -1,5 +1,61 @@
 # One boot for three attended tests
 
+## Start
+
+**December 27, 24G720.** The reported HCI boot loaded the Mesh/HCI
+station, passive camera and fenced GTX binaries. The station stopped at
+`startup-blocked` with `automatic-pending`, before the mapping check.
+There was no published Wi-Fi port, Bluetooth USB device or AWDL pair.
+The Apple Bluetooth service verified. The earlier profile report of
+`plus.cfg` was incorrect: it inferred a profile from the camera when
+the radio had not published its roles. The new diagnostic reports the
+loaded family without granting a peer or GPU request. When the USB device
+is absent we cannot distinguish the two codeless variants at runtime.
+
+The battery manager logged startup about 21 seconds after system boot.
+The old gate delayed 4.5 seconds from its own start, then waited up to
+five seconds for AC. Its actual start time and exact failing predicate
+were not recorded. Slow AC detection is a hypothesis, not a diagnosis.
+The [Start gate](../radio/fusion/IndependentGate.inc) retains the initial
+delay, then samples for up to 120 intervals of 250 ms before claiming
+the device. It requires two consecutive AC samples, retains the existing
+single claim and mapper checks, and reports the failing stage. No retry
+after starting the mapping or firmware. A failed automatic gate cannot
+be reset with the menu switch.
+
+The only change in the 392-file HCI tree is the Marvell executable.
+It also includes the [peer child identity check](NATIVE-WIFI.md#desktop-peer-startup).
+The HS06 rule, color cameras on demand, separate passive IR approval,
+400 ms typing guard, and [fenced GTX status driver](NVIDIA-RESEARCH.md#single-open-power-visit)
+are unchanged. The new single-open GPU object is **not** this driver.
+No automatic GPU command, peer activation or sensor exposure.
+
+Maintainer procedure for the original private workspace:
+
+1. Use the [combined build](#combined-rehearsal) with `--child-id`.
+   Build twice with the two sanitizer modes. The menu and requests
+   must match the new binary, not Mesh. The GRUB fixture takes
+   `--start`; seven synthetic cases passed without changing the stored
+   synthetic boot arguments. This does not test the Surface.
+2. Run `python3 -B tools/stage_start.py prepare --radios "$R1" "$R2"`
+   with the two output directories. `menu` stages the signed menu for
+   next login, preserving the previous version. Neither operation
+   modifies the recovery drive or restarts the running service.
+3. Only after reviewing the inputs, `python3 -B tools/stage_start.py publish`
+   adds an entry once to the paired Kingston and checks it by readback.
+   `python3 -B tools/stage_start.py check` repeats verification without
+   publishing. Do not select a shortcut after any failure.
+4. After verification, shut down completely. Keep AC, the keyboard
+   base, Kingston and separate adapter attached. Hold Volume Down at
+   power-on. At GRUB press `c`, enter `configfile /start.cfg`, then
+   select macOS. No second hotkey. Sign in promptly with Camera closed.
+   Clean is the maintenance fallback, not a guaranteed wireless connection.
+5. Check `./orchard startup`, then Bluetooth health and controller,
+   Marvell-bound HTTPS and `./orchard continuity --events`. Stop for
+   a blackout, integrity error or failed startup. Discovery is not an
+   AirDrop receipt. Verify receiving a file and pasting a new text
+   sample on each device separately.
+
 ## HCI
 
 **December 27, 24G720, optional Kingston trial.** The [Mesh result](references/STALLS.md#mesh-and-plain-restart)
@@ -1069,7 +1125,7 @@ There is **no second shortcut**. Stay at the computer for the first startup:
 early PCI initialization can stall the machine. To roll back, shut down and
 remove the Kingston before powering on. No internal loader is replaced.
 
-- The mapped Marvell gate waits 4.5 seconds and allows up to five more
+- The original mapped Marvell gate waits 4.5 seconds and allows up to five more
   seconds for AC enumeration. A single worker checks the PCI lifetime and
   device mapper, then dispatches firmware and station initialization once.
   There is no GPU request, camera release, login script or Wi-Fi button

@@ -14,12 +14,19 @@ static uint64_t visitTime() {
     return ns;
 }
 
-bool OrchardGP106PowerVisit::ready() const {
-    if (!__atomic_load_n(&registered,__ATOMIC_ACQUIRE) ||
-        __atomic_load_n(&phase,__ATOMIC_ACQUIRE)!=confirmed) return false;
-    const auto paired=__atomic_load_n(&receipt,__ATOMIC_ACQUIRE);
+OrchardGP106PowerVisit::Poll OrchardGP106PowerVisit::poll() {
+    if (!__atomic_load_n(&registered,__ATOMIC_ACQUIRE)) return Poll::refused;
+    const auto state=__atomic_load_n(&phase,__ATOMIC_ACQUIRE);
+    if (state!=waiting && state!=initial && state!=on && state!=confirmed) return Poll::refused;
+    const auto paired=state==confirmed ? __atomic_load_n(&receipt,__ATOMIC_ACQUIRE) : 0;
     const auto now=visitTime();
-    return paired>=began && now>=paired && now-began<250000000;
+    if (now<lastPoll || now-began>=250000000 ||
+        (state==confirmed && (paired<began || now<paired))) {
+        cancel();
+        return Poll::refused;
+    }
+    lastPoll=now;
+    return state==confirmed ? Poll::ready : Poll::waiting;
 }
 
 void OrchardGP106PowerVisit::unpin(IOPCIDevice &pci) {
@@ -66,6 +73,7 @@ bool OrchardGP106PowerVisit::enroll(IOPCIDevice &pci) {
 #endif
     began=visitTime();
     if (!began) return false;
+    lastPoll=began;
     retain();
     pci.retain();
     __atomic_store_n(&provider_,&pci,__ATOMIC_RELEASE);
@@ -95,7 +103,7 @@ orchard::pascal::frame::PowerVisit::Result OrchardGP106PowerVisit::finish(
     if (!__atomic_exchange_n(&registered,false,__ATOMIC_ACQ_REL)) return Result::refused;
     orchard::pascal::pmu::Status sample{};
     auto result=current && matches(&pci) && advance(confirmed,working) ?
-        visit.take(pci,*this,sample,began,__atomic_load_n(&receipt,__ATOMIC_ACQUIRE)) : Result::refused;
+        visit.take(pci,*this,sample,began,lastPoll) : Result::refused;
     // A notification can arrive synchronously in either registration call.
     if (pci.deRegisterInterestedDriver(this)!=kIOReturnSuccess) {
         cancel();

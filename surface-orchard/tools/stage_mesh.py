@@ -24,6 +24,8 @@ from usb_gpu_visibility import inventory
 
 MESH = Trial("mesh", RELAY.driver, "Guarded peer, native USB Bluetooth and fenced power status", "-1")
 HCI = Trial("hci", MESH.driver, "Mesh with HS06 internal Bluetooth matching", "-1")
+START = Trial("start", HCI.driver, "HS06, stable AC startup and peer child identity", "-1")
+START_TREE = "3c08add4d6afec208b1c5e9556c9c2148343b94fc7b8883de7b961687250853f"
 HCI_TREE = "a1c36e1bc2fcfcb3731ea6d8bcddd8ceb9398f471d66a3a2014b7f5f70ab4bd1"
 TREE = "0cf51e1c4ba192f4b8d18cc94e825c04403f98d8bf9be54877ffbaf73c9086c7"
 TRANSPORT = "bt-transport-override=0"
@@ -128,6 +130,11 @@ def hci_project(original, raw):
 def check_hci(folder, files):
     require(folder.resolve(strict=True) == folder and len(files) == 392 and
             fingerprint(files) == HCI_TREE and inventory(folder) == files, "Unexpected HCI payload")
+
+
+def check_start(folder, files):
+    require(folder.resolve(strict=True) == folder and len(files) == 392 and
+            fingerprint(files) == START_TREE and inventory(folder) == files, "Unexpected Start payload")
 
 
 def hci_trial(action, original):

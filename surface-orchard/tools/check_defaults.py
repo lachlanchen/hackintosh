@@ -35,6 +35,7 @@ VISIT_MENU = "6ba89e2c7ce98ad8ac69de2a7e2c0fedf1949c39d77b771403255058cd5cdbdd"
 STEADY_MENU = "68dfb488cb8af53d7fef8796d9e6dc9f32db0ff3ccebe4d4b575b67fda4b4e78"
 RELAY_MENU = "e8229e53dfbbd17b175e5f7207e7b4caa89bcda042fd085ce9183fe2c2cdfdfa"
 MESH_MENU = "139646b95795b2173ecf2b67ce89d70ded01b59f1073a1833d7a0cf23061c837"
+START_MENU = "c9372b9c688ff656d9350a579d6e94166ba867e7a5a7737959294d867a2b5d4d"
 
 
 def payload_state(files):
@@ -104,9 +105,9 @@ def hci_staging_dispatch():
     return repaired_inputs()
 
 
-def menu(*, visit=False, steady=False, relay=False, mesh=False):
-    revisions = (MENU, VISIT_MENU, STEADY_MENU, RELAY_MENU, MESH_MENU)
-    pins = revisions[4 if mesh else 3 if relay else 2 if steady else 1 if visit else 0:]
+def menu(*, visit=False, steady=False, relay=False, mesh=False, start=False):
+    revisions = (MENU, VISIT_MENU, STEADY_MENU, RELAY_MENU, MESH_MENU, START_MENU)
+    pins = revisions[5 if start else 4 if mesh else 3 if relay else 2 if steady else 1 if visit else 0:]
     return agent("wifi-menu", "Menu", "OrchardWiFi") and sha256(existing()[1]).hexdigest() in pins
 
 
@@ -122,9 +123,11 @@ def direct_entries(usb):
     for trial, expected, _ in direct_profiles().values():
         shortcut, folder = usb / (trial.slug + ".cfg"), usb / "SB2" / trial.slug
         if os.path.lexists(shortcut) or os.path.lexists(folder):
-            extra = isinstance(trial, PrimaryTrial) or trial.slug == "hci"
+            extra = isinstance(trial, PrimaryTrial) or trial.slug in ("hci", "start")
             present.append((trial, 392 if extra else 391, expected))
     slugs = {trial.slug for trial, _, _ in present}
+    if "start" in slugs and "hci" not in slugs:
+        raise ValueError("Start requires the HCI fallback")
     if "hci" in slugs and "mesh" not in slugs:
         raise ValueError("HCI requires the Mesh fallback")
     return present
@@ -237,7 +240,9 @@ def check_usb(usb, *, recommend=True, live=None):
             print("Peer: macOS progress-bar stall reported. Do not retry that profile.")
         if direct[-1][0].slug in ("run", "visit", "steady"):
             print("Run, Visit and Steady: desktop stalls reported. Do not retry peer startup.")
-        if preferred and preferred.slug == "hci":
+        if preferred and preferred.slug == "start":
+            print("Start is an optional AC trial. Verify with python3 -B tools/stage_start.py check")
+        elif preferred and preferred.slug == "hci":
             print("HCI is an optional Mesh variant. Verify with python3 -B tools/stage_mesh.py check --hci")
         elif preferred and preferred.slug == "mesh":
             print('Mesh is an optional trial. Check helpers and recovery: ./orchard check-defaults --usb "$KINGSTON" --mesh')
@@ -269,14 +274,13 @@ def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
     peer.check_launcher()
     print(f"  OK: {profile} files, recovery pair, desktop peer helper and signed AirDrop launcher.")
     ir.helpers()
-    if profile in ("visit.cfg", "steady.cfg", "relay.cfg", "mesh.cfg"):
+    if profile in ("visit.cfg", "steady.cfg", "relay.cfg", "mesh.cfg", "start.cfg"):
         ir.local_tools()
         print("  OK: local indicator and consent dialogs. No Terminal answers needed for IR.")
     print("  OK: passive infrared helpers. No light or camera request.")
-    if profile in ("relay.cfg", "mesh.cfg"):
-        if profile == "mesh.cfg":
-            from stage_mesh import helper
-            helper("peer-consent")
+    if profile in ("relay.cfg", "mesh.cfg", "start.cfg"):
+        if profile in ("mesh.cfg", "start.cfg"):
+            peer.paired_client(profile, "peer-consent")
         board.reader(root, power=True)
         print("  OK: GTX status-only helper, no cache slot, ROM request or automatic GPU action.")
     else:
@@ -292,13 +296,15 @@ def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
         raise ValueError("Recovery volumes changed during desktop preflight")
 
 
-def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=False, mesh=False, hci_staging=False):
+def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=False, mesh=False,
+          start=False, hci_staging=False):
     if hci_staging and (not mesh or usb is None or esp is not None):
         raise ValueError("HCI staging checks only apply to the separate Mesh USB payload")
-    desktop = sum((run, visit, steady, relay, mesh))
+    desktop = sum((run, visit, steady, relay, mesh, start))
     if desktop > 1 or (desktop and usb is None):
         raise ValueError("Verify one desktop profile with its Kingston mount")
-    name = "Mesh" if mesh else "Relay" if relay else "Steady" if steady else "Visit" if visit else "Run"
+    name = next((label for label, active in (("Start", start), ("Mesh", mesh), ("Relay", relay),
+                                             ("Steady", steady), ("Visit", visit)) if active), "Run")
     if not os.getuid() or not os.geteuid():
         raise ValueError("Check the login jobs as the desktop user, without sudo")
     data = report()
@@ -319,7 +325,8 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         "Recorded macOS 24G720": lambda: data.get("macos_build") == "24G720",
         ("Radio files for offline HCI preparation only" if hci_staging else
          "Normal radio dispatch, helper files and job"): hci_staging_dispatch if hci_staging else dispatch,
-        "Native Wi-Fi menu for next login": lambda: menu(mesh=True) if mesh else menu(visit=visit, steady=steady, relay=relay),
+        "Native Wi-Fi menu for next login": lambda: menu(visit=visit, steady=steady, relay=relay,
+                                                         mesh=mesh, start=start),
         "Camera startup files and job": camera_job,
         "Matching camera viewer and active extension": lambda: bool(verify_stream_release(PASSIVE_RELEASES)),
         "Surface touch login agent and legacy startup exclusion": touch,
@@ -365,7 +372,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
                 passed = False
             if hci_staging:
                 run_inputs(usb, "mesh.cfg", hci_staging=True)
-            elif mesh or relay or steady or visit:
+            elif start or mesh or relay or steady or visit:
                 run_inputs(usb, name.lower() + ".cfg")
             elif run:
                 run_inputs(usb)
@@ -392,7 +399,9 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
             print("Plain boot: disconnect Kingston while powered off. No CFG command or separate adapter required.")
     if desktop:
         if passed:
-            if mesh:
+            if start:
+                print("Start inputs verified. This is not a live Wi-Fi or Bluetooth result.")
+            elif mesh:
                 print("Mesh inputs verified. Previous blackout reported; not a boot recommendation.")
             elif relay:
                 print("Relay inputs verified: configfile /relay.cfg with no second hotkey. Recheck devices after login.")

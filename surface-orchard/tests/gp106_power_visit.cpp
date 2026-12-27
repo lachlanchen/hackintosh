@@ -125,6 +125,41 @@ void checkService() {
     }
 }
 
+void checkPolling() {
+    using Poll=OrchardGP106PowerVisit::Poll;
+    for (unsigned i=0;i<6;++i) {
+        Fixture f;
+        OrchardGP106PowerVisit service;
+        IOWorkLoop loop;
+        service.provider=&f.pci;
+        service.loop=&loop;
+        f.pci.transition=nullptr;
+        assert(service.enroll(f.pci));
+        assert(service.poll()==Poll::waiting);
+        if (i==1) board_clock::back=board_clock::calls+1;
+        if (i==2) board_clock::step=250000000;
+        assert(service.poll()==((i==1 || i==2) ? Poll::refused : Poll::waiting));
+        board_clock::step=100;
+        service.powerStateWillChangeTo(kIOPMPowerOn,kIOPCIDeviceOnState,&f.pci);
+        service.powerStateDidChangeTo(kIOPMPowerOn,kIOPCIDeviceOnState,&f.pci);
+        if (i==3) board_clock::back=board_clock::calls+1;
+        if (i==4) board_clock::step=250000000;
+        if (i==5) {
+            board_clock::step=1000;
+            assert(service.ready());
+            // Still later than the receipt, but earlier than the last successful poll.
+            board_clock::step=100;
+        }
+        assert(service.poll()==(i==0 ? Poll::ready : Poll::refused));
+        board_clock::step=1000;
+        assert(service.ready()==(i==0));
+        assert(service.finish(f.pci,f.sample)==(i==0 ? Result::observed : Result::refused));
+        assert(!f.pci.subscriber && !service.refs && !f.pci.refs);
+        assert(i==0 || (!f.pci.opens && !f.pci.statusCalls && f.sample.word==sentinel));
+    }
+    puts("Power polling: delayed pair and five terminal clock faults passed.");
+}
+
 void checkRegistration() {
     for (unsigned i=0;i<8;++i) {
         Fixture f;
@@ -169,6 +204,7 @@ int main() {
     IOMapper::gSystem=&system;
     checkService();
     checkRegistration();
+    checkPolling();
     Fixture good;
     assert(good.take()==Result::observed && orchard_power_reason(good.sample.word)==OrchardQuiet);
     assert((good.sample.word&0x3ffff)==(63|(89<<9)));

@@ -10,23 +10,33 @@ static void startup(thread_call_param_t owner,thread_call_param_t) {
     auto parent=self->copyParentEntry(gIOServicePlane);
     auto device=OSDynamicCast(IOPCIDevice,parent);
     const auto id=device ? device->getRegistryEntryID() : 0;
-    // Only wait on AC enumeration, before touching the device. There is
-    // exactly one dispatch and no requeue path during stop or power change.
-    for (unsigned i=0;i<20 && self->trial.live() && !self->isInactive() && !stationAC();++i)
-        IOSleep(250);
-    const auto current=[&]() {
+    const auto live=[&]() {
         return id && self->trial.live() && !self->isInactive() && device && !device->isInactive() &&
-            self->getProvider()==device && id==device->getRegistryEntryID() && !device->isOpen() &&
+            self->getProvider()==device && id==device->getRegistryEntryID();
+    };
+    const auto current=[&]() {
+        return live() && !device->isOpen() &&
             !device->getProperty("orchard,native-wifi-ready") && !self->getProperty("OrchardClassMismatch") &&
             !differentClass() && stationAC() && self->trial.live();
     };
-    const bool started=self->boot.start(current,[&]() {
-        return surfaceRadio(device) && !device->getProperty("iommu-parent") &&
-            self->checkMap(*device)==kIOReturnSuccess;
+    self->setProperty("OrchardStartupCheck","waiting-ac");
+    const bool ready=self->boot.waitForAC(live,stationAC,[]{ IOSleep(250); });
+    const char *step=ready ? "preflight" : live() ? "ac-timeout" : "provider-lost";
+    const bool started=ready && self->boot.start(current,[&]() {
+        step="pci-identity";
+        if (!surfaceRadio(device)) return false;
+        step="mapper-present";
+        if (device->getProperty("iommu-parent")) return false;
+        step="map";
+        if (self->checkMap(*device)!=kIOReturnSuccess) return false;
+        step="post-map";
+        return true;
     },[&]() {
+        step="mapped-claim";
         if (!surfaceRadio(device,true) || !self->retained(*device,false) ||
             !self->trial.claimMapped(id,self->parentID(*device)) || !current() ||
             !self->retained(*device,true)) return false;
+        step="publish";
         UInt8 one=1;
         if (!device->setProperty("orchard,native-wifi-ready",&one,1) ||
             !self->retained(*device,true) || !self->setProperty("OrchardNativeState","matching"))
@@ -38,6 +48,7 @@ static void startup(thread_call_param_t owner,thread_call_param_t) {
         self->invalidateTrial();
         self->setProperty("OrchardNativeState","startup-blocked");
     }
+    self->setProperty("OrchardStartupCheck",started ? "matched" : step);
     OSSafeReleaseNULL(parent);
 }
 

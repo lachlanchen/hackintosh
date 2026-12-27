@@ -17,7 +17,7 @@ class OrchardGP106PowerVisit final : public IOService {
     unsigned phase=fresh;
     IOPCIDevice *provider_=nullptr;
     bool registered=false;
-    uint64_t began=0;
+    uint64_t began=0, lastPoll=0;
     alignas(8) uint64_t receipt=0;
     bool advance(Phase before,Phase after);
     static Phase power(IOPMPowerFlags,unsigned long);
@@ -27,7 +27,11 @@ class OrchardGP106PowerVisit final : public IOService {
     void unpin(IOPCIDevice &);
 public:
     [[nodiscard]] bool enroll(IOPCIDevice &);
-    bool ready() const;
+    // Only the serialized worker polls. Failed clock samples are terminal;
+    // a caller polling before a callback must not renew the transaction.
+    enum class Poll { waiting, ready, refused };
+    [[nodiscard]] Poll poll();
+    bool ready() { return poll()==Poll::ready; }
     [[nodiscard]] Visit::Result finish(IOPCIDevice &,orchard::pascal::pmu::Status &);
     IOReturn powerStateWillChangeTo(IOPMPowerFlags,unsigned long,IOService *) override;
     IOReturn powerStateDidChangeTo(IOPMPowerFlags,unsigned long,IOService *) override;

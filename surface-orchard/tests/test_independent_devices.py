@@ -37,6 +37,20 @@ class Automatic(unittest.TestCase):
         data = auto.observe(self.loaded, [], [self.radio], [self.card])
         return dict(data, macos_build="24G720", marvell_interface_published=True)
 
+    def test_blocked_hci_reports_driver_not_plus_or_ready_roles(self):
+        self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.MESH_UUID)
+        del self.radio["orchard,native-wifi-ready"]
+        self.radio["IORegistryEntryChildren"] = [self.gate]
+        self.gate.update(OrchardNativeState="startup-blocked", OrchardRadioMapState="automatic-pending")
+        result = auto.observe(self.loaded, [], [self.radio], []) | {"auto_passive": True}
+        self.assertEqual(state.automatic_profile(result), "private channel observer")
+        self.assertIn("Mesh/HCI drivers", state.wifi_status(result))
+        self.assertIn("before mapping; cause unknown", state.wifi_status(result))
+        self.assertNotIn("fusion_peer", result)
+        self.assertNotIn("auto_mesh", result)
+        self.gate["OrchardStartupCheck"] = "ac-timeout"
+        self.assertIn("ac-timeout", state.wifi_status(auto.observe(self.loaded, [], [self.radio], [])))
+
     def test_station_without_gpu_or_camera(self):
         data = self.observation()
         self.assertTrue(state.station_matches(data, [self.card]))

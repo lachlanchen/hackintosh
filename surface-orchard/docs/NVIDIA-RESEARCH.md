@@ -4901,6 +4901,22 @@ personality. No register, VRAM or CUDA result from physical hardware
 on this boot. The [system-file hold](references/STALLS.md#after-maintenance)
 still applies.
 
+**December 27, HCI follow-up.** The live status driver reported
+`state-v11`, waiting for identity. The non-requesting client recognized
+the observer. No released result was present. Do not treat those states
+as an executed power query. No PCI command was sent during this check.
+
+In the separate single-open object, the serialized owner now polls for
+a pending, ready or refused receipt. A clock reversal or expiration while
+waiting or after confirmation cancels the transaction permanently. The
+first hardware deadline check uses the last successful poll as its floor,
+not just the earlier callback timestamp. Even a refused poll still requires
+`finish` for an enrolled provider. A delayed callback pair and five clock
+faults passed under both sanitizer configurations; rejected cases did not
+open the fixture device, read its status or change the output. Both objects
+matched, with the same 307 boot imports. No changes to a loaded kext,
+no GPU instructions executed and no CUDA or NVML result.
+
 #### Peer board copies
 
 **Historical route: [Steady](FUSION.md#steady).** This diagnostic

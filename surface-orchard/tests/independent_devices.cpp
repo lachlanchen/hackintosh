@@ -12,6 +12,28 @@
 using Boot=orchard::radio::IndependentBoot;
 
 static void startup() {
+    for (unsigned scenario=0;scenario<8;++scenario) {
+        Boot boot;
+        unsigned ticks=0,reads=0;
+        const auto live=[&] { return scenario!=4 || ticks<5; };
+        const bool ready=boot.waitForAC(live,[&] {
+            ++reads;
+            if (scenario==6 && ticks==1) boot.stop();
+            switch (scenario) {
+                case 0: return true;
+                case 1: return ticks>=84;
+                case 2: return ticks>=119;
+                case 3: return ticks==120;
+                case 5: return ticks==0 || ticks>=2;
+                case 6: return true;
+                default: return false;
+            }
+        },[&] { ++ticks; });
+        const unsigned expected[]={1,85,120,120,5,3,1,120};
+        assert(ticks==expected[scenario] && reads==ticks+(scenario!=4));
+        assert(ready==(scenario<=2 || scenario==5));
+        assert(boot.state()==(scenario==6 ? Boot::stopped : Boot::idle));
+    }
     for (unsigned fault=0;fault<10;++fault) {
         Boot boot;
         unsigned probes=0,maps=0,claims=0;
@@ -32,6 +54,7 @@ static void startup() {
             return fault!=9;
         };
         assert(boot.start(current,map,attach)==(fault==0));
+        assert(!boot.waitForAC([]{return true;},[]{assert(false);return true;},[]{}));
         assert(!boot.start(current,map,attach));
         assert(maps==(fault==0 || fault==3 || fault>=5));
         assert(claims==(fault==0 || fault>=8));
