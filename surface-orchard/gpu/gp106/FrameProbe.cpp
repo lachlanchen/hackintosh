@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "FrameProbe.hpp"
+#ifdef ORCHARD_POWER_VISIT
+#include "PowerVisit.hpp"
+#endif
 #include "PCIState.hpp"
 #include <IOKit/IOMapper.h>
 #include <IOKit/IOMemoryDescriptor.h>
@@ -46,6 +49,9 @@ constexpr unsigned pageCount=sizeof(grPages)/sizeof(grPages[0]);
 #ifndef ORCHARD_PMU_STATUS
 #error "Per-access checks apply only to the separate status-only build"
 #endif
+#ifdef ORCHARD_POWER_VISIT
+using WindowBudget=VisitBudget;
+#else
 struct WindowBudget {
     BoardAudit *audit;
     uint64_t start=0,prior=0;
@@ -64,6 +70,7 @@ struct WindowBudget {
     }
 };
 #endif
+#endif
 
 // The caller owns a quiesced, already decoded GP106. No fallback mapper,
 // power transition or method to enable decode exists in this adapter.
@@ -75,6 +82,9 @@ struct Source {
 #ifdef ORCHARD_PMU_FENCED
     Config state(uint64_t generation,uint32_t base,uint16_t command,WindowBudget &timeLeft) {
         auto permit=[&]() {
+#ifdef ORCHARD_POWER_VISIT
+            if (!d.drain.running()) return false;
+#endif
             return timeLeft() && __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==generation &&
                 !d.owner.isInactive() && !d.pci.isInactive() && d.owner.getProvider()==&d.pci &&
                 d.pci.isOpen(&d.owner) && !d.mapper.isInactive() &&
@@ -219,7 +229,9 @@ bool vacant(Source &source,uint32_t base,View id,View top,View fifo,
 }
 
 #if defined(ORCHARD_INVENTORY_ONLY) || defined(ORCHARD_COLD_COPY)
+#ifndef ORCHARD_POWER_VISIT
 #include "InventoryProbe.inc"
+#endif
 #ifdef ORCHARD_BOARD_WINDOW
 #ifdef ORCHARD_PMU_STATUS
 #include "PowerWindow.inc"

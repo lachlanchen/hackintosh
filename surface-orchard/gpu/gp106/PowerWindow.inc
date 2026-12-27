@@ -6,7 +6,11 @@ bool BoardWindow::take(Device device,Lease lease,pmu::Status &out) {
         return audit.fail("ownership");
     Source source{device};
 #ifdef ORCHARD_PMU_FENCED
+#ifdef ORCHARD_POWER_VISIT
+    auto &timeLeft=device.budget;
+#else
     WindowBudget timeLeft(&audit);
+#endif
     auto current=[&]() {
         const auto state=source.state(lease.generation,lease.base,lease.command,timeLeft);
         if (!timeLeft()) return false;
@@ -73,8 +77,19 @@ bool BoardWindow::take(Device device,Lease lease,pmu::Status &out) {
         const auto power=source.power();
         if (!power.valid(lease.base+pmu::page) || power.words==id.words ||
             power.words==top.words || power.words==xve.words) return audit.fail("mapping");
+#ifdef ORCHARD_POWER_VISIT
+        // diagnose is synchronous with no external calls between fields.
+        // Reuse the preceding full post-check, but still check the lease
+        // and PCI state again immediately before each register read.
+        bool checked=false;
+#endif
         auto read=[&](pmu::Field field,uint32_t &word) {
+#ifdef ORCHARD_POWER_VISIT
+            if (checked ? !current() : !intact()) return false;
+            checked=true;
+#else
             if (!intact()) return false;
+#endif
             word=Probe::load(power.words+uint32_t(field)/4);
             return intact();
         };

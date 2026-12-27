@@ -22,6 +22,9 @@ auto c=fencedConfig(d.pci,command,permit);
 if (!c.card || !permit() || d.pci.configRead32(kIOPCIConfigBaseAddress0)!=base || !permit()) return no;
 auto current=d.pci.getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0);
 if (!permit()) return no;
+#ifdef ORCHARD_POWER_VISIT
+if (current!=d.expectedBar) return no;
+#endif
 #else
 auto c=pciState(&d.pci);
 if (!c.card || c.power || d.pci.configRead32(kIOPCIConfigBaseAddress0)!=base) return no;

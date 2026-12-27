@@ -56,6 +56,9 @@ ONE = (AUDIT[0], "09b7eed2f8fd3a40534ed0d713108b9c801cfbef2202ce136ae48cd25efb22
 CAPTURE = (AUDIT[0], "958204ba37503ed5c1a6696ab2f57a8139a480161fdcfa45d5cfe5da7a4535fa", (244,74,4,2))
 POWER_STATE = (AUDIT[0], "f9cbd087be09aa5f1967a8fc67d1d6f564349159ac02d0f0cc5bd20004f55fc5", (246,70,4,1))
 POWER_FENCED = (POWER_STATE[0], "52939302da13b6169f3f5c3fea820045cec3630590d12611ae3fc440bb5004c6", POWER_STATE[2])
+POWER_VISIT_OBJECT = "55cd3d5e874b3065b4b4792e8318c027af4bfa88ca7d792e368bde3afd9a3d5f"
+POWER_VISIT_NAMES = "bd947c263e34598a388a9fbec2fd03a032d0624f7642046c5cce4c6014a2917c"
+POWER_VISIT_PROVIDERS = "d30a54b096f32eab36161bfdefec50018337f8fbdd737f6c8ffb62c24845565a"
 AUDIT_IMPORTS = "1e3f0ff58c979a7c6d047edca1761d98ae128dd07bd353844313fc2e67af5696"
 WORD_OBJECT = "cc3b8b4a4d07c1d836592f5248756984d996428d57545187ad975467afd506f8"
 WORD_WRITE = "__ZN11IOPCIDevice21extendedConfigWrite16Eyt"
@@ -346,7 +349,21 @@ def verify_word(path, *, build=False):
             forbidden={LEAD_SYMBOL}, table=word_table, build=build)
 
 
-def _object(path, label, filename, expected, counts, owners, forbidden=frozenset(), *, table=None, build=False):
+def verify_power_visit(path, *, build=False):
+    def names(required):
+        if sha256("\n".join(sorted(required)).encode("ascii")).hexdigest() != POWER_VISIT_NAMES:
+            raise ValueError("Changed power visit imports")
+
+    owners = {k: v for k, v in PMU_PORT_IMPORTS.items() if k not in {"___bzero", "_memcpy"}}
+    owners[ACK_SYMBOL] = "com.apple.kpi.iokit"
+    counts = {"com.apple.kpi.iokit": 240, "com.apple.kpi.libkern": 61,
+              "com.apple.iokit.IOPCIFamily": 3, "com.apple.kpi.mach": 3}
+    _object(path, "power visit", "PowerVisitDriver.o", POWER_VISIT_OBJECT, counts, owners,
+            forbidden={LEAD_SYMBOL, WORD_WRITE}, table=names, build=build, providers=POWER_VISIT_PROVIDERS)
+
+
+def _object(path, label, filename, expected, counts, owners, forbidden=frozenset(), *,
+            table=None, build=False, providers=None):
     """Check the preflight object against the qualification driver's library declaration."""
     path = path.absolute()
     if (path.name != filename or path.resolve(strict=True) != path or
@@ -367,6 +384,10 @@ def _object(path, label, filename, expected, counts, owners, forbidden=frozenset
         print(f"Matched pinned {label} object and {len(required)} names. Boot import check still required.")
         return
     found = check(reference_report(required, libraries), required, libraries)
+    if providers is not None:
+        rows = "\n".join(n + " " + found[n] for n in sorted(required))
+        if sha256(rows.encode("ascii")).hexdigest() != providers:
+            raise ValueError(f"Changed GP106 {label} providers")
     if (Counter(found.values()) != counts or any(found[n] != provider for n, provider in owners.items())
             or digest(path) != expected):
         raise ValueError(f"{label} providers or object changed")
@@ -440,6 +461,8 @@ if __name__ == "__main__":
     args=parser.parse_args()
     if args.mode in ("audit-word", "audit-word-build"):
         verify_word(args.bundle, build=args.mode=="audit-word-build")
+    elif args.mode in ("power-visit", "power-visit-build"):
+        verify_power_visit(args.bundle, build=args.mode=="power-visit-build")
     elif args.mode == "copy":
         verify_copy(args.bundle)
     elif args.mode == "acr-memory":

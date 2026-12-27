@@ -183,6 +183,9 @@ protected:
 };
 #endif
 
+#ifdef ORCHARD_POWER_VISIT
+struct VisitBudget;
+#endif
 // Borrowed, retained by the owner. No public user client, attachment or
 // request path. An epoch change invalidates the entire observation.
 struct Device {
@@ -191,6 +194,11 @@ struct Device {
     IOMapper &mapper;
     MapperBinding binding;
     const uint64_t &epoch;
+#ifdef ORCHARD_POWER_VISIT
+    IODeviceMemory *expectedBar;
+    const PowerDrain &drain;
+    VisitBudget &budget;
+#endif
 #if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_POST)
     const SurveyFence *fence=nullptr;
 #endif

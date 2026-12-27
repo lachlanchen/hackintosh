@@ -57,28 +57,31 @@ enum { kIOPCIConfigVendorID=0, kIOPCIConfigCommand=4, kIOPCIConfigRevisionID=8,
 #define OSDynamicCast(t,x) static_cast<t *>(x)
 #define OSSafeReleaseNULL(x) do { if (x) (x)->release(); (x)=nullptr; } while (0)
 
-#if defined(ORCHARD_PMU_POLL) || defined(ORCHARD_PMU_HOST)
+#if defined(ORCHARD_PMU_POLL) || defined(ORCHARD_PMU_HOST) || defined(ORCHARD_POWER_VISIT)
 struct IOWorkLoop {
     bool own=false,on=false;
     bool inGate() const { return own; }
     bool onThread() const { return on; }
 };
 #endif
-#ifdef ORCHARD_COLD_WATCH
+#ifdef ORCHARD_POWER_VISIT
+using IOReturn=int;
+#endif
+#if defined(ORCHARD_COLD_WATCH) || defined(ORCHARD_POWER_VISIT)
 using IOPMPowerFlags=unsigned long;
 constexpr IOPMPowerFlags kIOPMPowerOn=2,kIOPMInitialDeviceState=256,kIOPMDeviceUsable=0x8000;
 constexpr unsigned kIOPCIDeviceOnState=2;
 #endif
 class IOService {
 public:
-#ifdef ORCHARD_COLD_SERVICE
+#if defined(ORCHARD_COLD_SERVICE) || defined(ORCHARD_POWER_VISIT)
     unsigned terminations=0,stops=0;
     virtual int powerStateWillChangeTo(IOPMPowerFlags,unsigned long,IOService *) { return -1; }
     virtual int powerStateDidChangeTo(IOPMPowerFlags,unsigned long,IOService *) { return -1; }
     virtual bool willTerminate(IOService *,IOOptionBits) { ++terminations; return true; }
     virtual void stop(IOService *) { ++stops; }
 #endif
-#ifdef ORCHARD_PMU_POLL
+#if defined(ORCHARD_PMU_POLL) || defined(ORCHARD_POWER_VISIT)
     IOWorkLoop *loop=nullptr;
     IOWorkLoop *getWorkLoop() const { return loop; }
 #endif
@@ -92,7 +95,7 @@ public:
     bool isInactive() const { return !active; }
     IOService *getProvider() { return provider; }
 };
-#ifdef ORCHARD_COLD_SERVICE
+#if defined(ORCHARD_COLD_SERVICE) || defined(ORCHARD_POWER_VISIT)
 struct IOLock;
 struct IOSimpleLock;
 void IOLockLock(IOLock *);
@@ -356,7 +359,7 @@ public:
 };
 class IOPCIDevice : public IOService {
 public:
-#ifdef ORCHARD_COLD_WATCH
+#if defined(ORCHARD_COLD_WATCH) || defined(ORCHARD_POWER_VISIT)
     IOService *subscriber=nullptr;
     IOPMPowerFlags interestResult=kIOPMDeviceUsable;
     int removeResult=kIOReturnSuccess;
@@ -370,6 +373,9 @@ public:
     }
     int deRegisterInterestedDriver(IOService *owner) {
         assert(subscriber==owner && owner);
+#ifdef ORCHARD_POWER_VISIT
+        if (transition) transition(4);
+#endif
         if (removeResult==kIOReturnSuccess) subscriber=nullptr;
         return removeResult;
     }
@@ -378,6 +384,47 @@ public:
     IOMapper *parent=nullptr;
     IODeviceMemory bar;
     unsigned checks=0,loseAt=0,revision=0x030200a1,power=0,command=2;
+#ifdef ORCHARD_POWER_VISIT
+    unsigned opens=0,closes=0,enables=0,disables=0,acks=0;
+    bool busy=false,foreignDecode=false,stuck=false;
+    IODeviceMemory *replacement=nullptr;
+    void (*transition)(unsigned)=nullptr;
+    bool open(IOService *x) {
+        assert(x && !client && !opens && !(command&6));
+        ++opens;
+        if (busy) return false;
+        client=x;
+        if (transition) transition(0);
+        return true;
+    }
+    void close(IOService *x) {
+        assert(x && x==client && !closes);
+        ++closes;
+        client=nullptr;
+        if (transition) transition(3);
+    }
+    bool setMemoryEnable(bool enable) {
+        assert(client && !(command&~0x402u));
+        if (enable && foreignDecode) command|=2;
+        const bool previous=command&2;
+        if (enable) {
+            assert(!enables);
+            ++enables;
+            command|=2;
+        } else {
+            assert(enables==1 && previous && !foreignDecode && !disables);
+            ++disables;
+            if (!stuck) command&=~2u;
+        }
+        if (transition) transition(enable ? 1 : 2);
+        return previous;
+    }
+    int acknowledgePowerChange(IOService *x) {
+        assert(x && x->provider==this && !client && !acks);
+        ++acks;
+        return kIOReturnSuccess;
+    }
+#endif
 #ifdef ORCHARD_PMU_STATUS
     uint64_t *statusEpoch=nullptr;
     unsigned statusCalls=0,revokeAt=0,afterLoss=0;
@@ -539,6 +586,9 @@ public:
         statusAccess();
 #endif
         assert(reg==16);
+#ifdef ORCHARD_POWER_VISIT
+        if (replacement && enables) return replacement;
+#endif
 #ifdef ORCHARD_COLD_OPEN
         if (lateBar && checks==replaceAt) return lateBar;
 #endif

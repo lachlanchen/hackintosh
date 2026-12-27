@@ -54,6 +54,28 @@ class BootImportTests(unittest.TestCase):
         self.check_exact_providers("PmuPortTrace.o", gpu.PMU_PORT_OBJECT,
                                    gpu.verify_pmu_port, owners, "_kernel_task")
 
+    def test_power_visit_rejects_replaced_import_and_swapped_inherited_owners(self):
+        owners = {n: v for n, v in gpu.PMU_PORT_IMPORTS.items() if n not in ("___bzero", "_memcpy")}
+        owners[gpu.ACK_SYMBOL] = "com.apple.kpi.iokit"
+        for lib, count in (("iokit", 240), ("libkern", 61)):
+            name = "com.apple.kpi." + lib
+            missing = count - list(owners.values()).count(name)
+            owners.update({f"_{lib}{i}": name for i in range(missing)})
+        self.assertEqual(len(owners), 307)
+        names = "\n".join(sorted(owners))
+        pairs = "\n".join(n + " " + owners[n] for n in sorted(owners))
+        with patch.object(gpu, "POWER_VISIT_NAMES", gpu.sha256(names.encode()).hexdigest()), \
+             patch.object(gpu, "POWER_VISIT_PROVIDERS", gpu.sha256(pairs.encode()).hexdigest()):
+            self.check_exact_providers("PowerVisitDriver.o", gpu.POWER_VISIT_OBJECT,
+                                       gpu.verify_power_visit, owners, "_iokit0", "_libkern0")
+            with tempfile.TemporaryDirectory() as tmp, patch.object(gpu, "nm") as imports, \
+                 patch.object(gpu, "digest", return_value=gpu.POWER_VISIT_OBJECT):
+                obj = Path(tmp).resolve()/"PowerVisitDriver.o"
+                obj.touch()
+                imports.return_value = set(owners) - {"_iokit0"} | {"_Unexpected"}
+                self.assertRaisesRegex(ValueError, "Changed power visit imports",
+                                       gpu.verify_power_visit, obj, build=True)
+
     def test_pmu_host_adds_only_simple_lock_and_delay(self):
         owners = gpu.PMU_HOST_IMPORTS
         self.assertEqual(17, len(owners))

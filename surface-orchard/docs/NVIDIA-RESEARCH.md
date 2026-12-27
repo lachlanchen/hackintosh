@@ -4837,6 +4837,54 @@ The earlier released Relay status payload remains separate. See the
 [combined rehearsal](FUSION.md#combined-rehearsal). No new physical
 observation, firmware execution, CUDA device or NVIDIA management API.
 
+##### Single-open power visit
+
+**December 27, 2026. Kernel object only.** Ordinary macOS still reported
+no 10DE:1C20 endpoint. A separate [IOKit service](../gpu/gp106/PowerVisitService.cpp)
+now tests the cold controller in [one open](../gpu/gp106/PowerVisit.cpp)
+instead of first opening the device for identity, training memory and
+engine inventory. This does not replace the evidence those operations
+provide. In particular the result is not a DMA, engine or boot grant.
+
+The serialized owner must pin the service and its provider. The kernel
+requires 24G720, the existing audit markers and a new, **absent** power
+visit marker. There is no matching personality, user client, boot entry
+or automatic request. After enrollment, a matching provider must report
+the same on-state transition in both callbacks. [XNU queues power
+interest](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IOServicePM.cpp#L1268-L1308);
+registration alone does not prove the GPU is on. An already powered GPU
+may never deliver the pair. Do not request sleep or toggle power to
+force it. A registered owner must finish even without a receipt; this
+withdraws interest without touching PCI configuration.
+
+Once admitted, require the original private device mapper, idle PCI
+command, D0 and verified 16 MiB physical BAR. Temporarily enable PCI
+memory decoding, **not bus mastering**. Map four read-only pages.
+Check the exact chip ID, cold marker and shadow state before reading
+the controller. Inside the synchronous status comparison, an intact
+post-check can serve as the next pre-check, with a fresh lease and PCI
+check before each read. The 250 ms observation deadline includes open
+and final readback. It cannot cancel a stuck bus transaction. Cleanup
+after notification is limited to an owned restore and the existing
+bounded acknowledgement protocol. A failed cleanup or deregistration
+requires retaining the owner. Do not retry the observation.
+
+```sh
+bash scripts/build_gp106.sh power-visit
+python3 -B tools/gp106_imports.py power-visit "$BUILD/PowerVisitDriver.o"
+```
+
+Use the build directory printed by the first command. Two builds matched
+byte for byte, including 307 resolved imports on the installed kernel.
+The [host tests](../tests/gp106_power_visit.cpp) covered 23 service
+scenarios, 906 removals, 906 power interruptions and 1,182 clock faults
+under ASan/UBSan and TSan. The quiet fixture went from 1,226 to 902
+instrumented PCI accesses, not a measurement of hardware latency.
+The earlier power-fenced build reproduced its pinned executable and
+personality. No register, VRAM or CUDA result from physical hardware
+on this boot. The [system-file hold](references/STALLS.md#after-maintenance)
+still applies.
+
 #### Peer board copies
 
 **Historical route: [Steady](FUSION.md#steady).** This diagnostic

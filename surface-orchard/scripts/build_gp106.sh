@@ -146,6 +146,29 @@ if [[ $mode == drain || $domain == true ]]; then
   done
 fi
 case ${1:-identity} in
+  power-visit)
+    python3 tools/build_pascal_launch.py
+    probe_headers
+    opts=(-std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch -DORCHARD_CAPACITY_ONLY
+          -DORCHARD_INVENTORY_ONLY -DORCHARD_BOARD_WINDOW -DORCHARD_BOOT_LIMITS
+          -DORCHARD_PMU_WINDOW -DORCHARD_BOARD_AUDIT -DORCHARD_POWER_DRAIN
+          -DORCHARD_PMU_STATUS -DORCHARD_PMU_FENCED -DORCHARD_POWER_VISIT
+          -DORCHARD_ENGINE_PATHS -DORCHARD_DOMAIN_LEASE -DORCHARD_HOST_SURVEY)
+    for sanitizer in address,undefined thread; do
+      xcrun clang++ "${opts[@]}" -I"$out/probe" -O1 -fsanitize="$sanitizer" -fno-sanitize-recover=all \
+        tests/gp106_power_visit.cpp gpu/gp106/{FrameProbe,PowerVisit,PowerVisitService}.cpp -o "$out/visit-test"
+      "$out/visit-test"
+    done
+    for source in FrameProbe PowerVisit PowerVisitService; do
+      xcrun clang++ "${flags[@]}" "${opts[@]}" -fno-rtti -fno-exceptions -fapple-kext \
+        -Wno-deprecated-declarations -Wframe-larger-than=1024 -fstack-usage \
+        -c "gpu/gp106/$source.cpp" -o "$out/$source.o"
+    done
+    xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 \
+      "$out/FrameProbe.o" "$out/PowerVisit.o" "$out/PowerVisitService.o" -o "$out/PowerVisitDriver.o"
+    python3 -B tools/gp106_imports.py power-visit-build "$out/PowerVisitDriver.o"
+    printf 'Power visit kernel object only: %s. No driver loaded.\n' "$out"
+    exit 0 ;;
   board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window)
     if [[ $mode == trailer-window || $mode == shape-window ]]; then mode=pace-window; fi
     python3 tools/build_pascal_launch.py
@@ -719,7 +742,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|capture|power-state|power-fenced|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|capture|power-state|power-fenced|power-visit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

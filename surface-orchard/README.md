@@ -62,6 +62,9 @@ verified 4,032 instruction words including padding, 324 initial data
 words and 5,347 table and script words on the host, **not** execution
 on the GTX. Keep the image private. Relay replaces the
 board reader with a [status-only check](docs/NVIDIA-RESEARCH.md#controller-status).
+The separate [one-open power reader](docs/NVIDIA-RESEARCH.md#single-open-power-visit)
+now builds against 24G720 without the host training-memory test. It is
+not installed, part of Relay, or a working CUDA driver.
 The [GTX check](docs/NVIDIA-RESEARCH.md#controller-status),
 [passive IR still](docs/CAMERA.md#independent-passive-infrared) and
 [peer request](docs/NATIVE-WIFI.md#desktop-peer-startup) are separate
