@@ -1,4 +1,6 @@
+import os
 from pathlib import Path
+import plistlib
 import sys
 import tempfile
 import unittest
@@ -10,6 +12,69 @@ import rehearse_station as review
 
 
 class Review(unittest.TestCase):
+    def test_kit_requires_reviewed_projection(self):
+        files = {name: "a"*64 for name in review.DRIVER_FILES}
+        files.update({str(i): "b"*64 for i in range(391-len(files))})
+        with patch.object(review, "PROJECTION", review.lease.base.fingerprint(files)):
+            pins = review.kit_manifest(files)
+            self.assertEqual(set(pins), set(review.DRIVER_FILES) | {"helpers/"+k for k in review.HELPERS})
+            self.assertRaises(ValueError, review.kit_manifest, files | {"config.plist": "d"*64})
+            self.assertRaises(ValueError, review.kit_manifest, files | {"OpenCore.efi": "e"*64})
+
+    def test_review_kit_readback_and_no_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp).resolve()
+            source = parent / "source"
+            for name in review.DRIVER_FILES:
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(name.encode())
+            config = {"Misc": {"Boot": {"ShowPicker": True, "Timeout": 5}},
+                      "UEFI": {"Quirks": {"RequestBootVarRouting": True}}}
+            (source / "config.plist").write_bytes(plistlib.dumps(config))
+            clients = {name: parent / name for name in review.HELPERS}
+            for name, path in clients.items():
+                path.write_bytes(name.encode())
+            files = review.lease.inventory(source)
+            pins = files | {"helpers/"+k: review.digest(v) for k, v in clients.items()}
+
+            def exclusive_rename(left, right, *, exclusive):
+                self.assertTrue(exclusive)
+                self.assertFalse(os.path.lexists(right))
+                left.rename(right)
+
+            with patch.object(review, "private_folder", return_value=parent), \
+                    patch.object(review, "kit_manifest", return_value=pins), \
+                    patch.object(review, "verify_menu"), \
+                    patch.object(review, "exchange", side_effect=exclusive_rename) as move:
+                final = parent / review.KIT
+                reader = clients["request-power"]
+                good = reader.read_bytes()
+                reader.write_bytes(b"wrong client")
+                self.assertRaises(ValueError, review.retain, source, clients, files)
+                self.assertFalse(final.exists())
+                reader.write_bytes(good)
+                review.retain(source, clients, files)
+                review.retain(source, clients, files)
+                move.assert_called_once()
+                self.assertEqual(review.lease.inventory(final), pins)
+                loader = final / "OpenCore.efi"
+                loader.write_bytes(b"unexpected")
+                self.assertRaises(ValueError, review.check_kit, final, files)
+                loader.unlink()
+                helper = final / "helpers/request-power"
+                helper.unlink()
+                self.assertRaises(OSError, review.check_kit, final, files)
+                helper.symlink_to(reader)
+                self.assertRaises(ValueError, review.check_kit, final, files)
+                helper.unlink()
+                helper.write_bytes(good)
+                helper.chmod(0o700)
+                (final / "config.plist").write_bytes(b"changed")
+                self.assertRaises(ValueError, review.retain, source, clients, files)
+                move.assert_called_once()
+                self.assertEqual((final / "config.plist").read_bytes(), b"changed")
+
     def test_only_two_executables(self):
         base = {str(i): "a"*64 for i in range(389)}
         base.update({review.WIFI_BIN: review.RELAY_BINARY, review.GPU_BIN: gp.POWER_STATE[1]})

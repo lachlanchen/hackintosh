@@ -82,16 +82,19 @@ def integrity(boot):
     return signature == "valid" and not any((crashes, failures, mismatches))
 
 
-def check(*, prepare=False):
+def check(*, prepare=False, checkpoint=None):
     try:
         folder = private_folder()
+        if checkpoint is not None and not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", checkpoint):
+            raise ValueError("Invalid checkpoint name")
         data = report()
         boot = UUID(str(data["boot_session"]))
         if (not boot.int or data.get("macos_build") != "24G720" or native.startup_profile(data) != "normal"
                 or data.get("compute_trial") or data.get("fusion_trial")):
             print("Expected this Surface's plain 24G720 boot. No trial or device request.")
             return 77
-        stamp = folder / "before-first-aid.sha256"
+        name = "before-first-aid.sha256" if checkpoint is None else f"plain-check-{checkpoint}.sha256"
+        stamp = folder / name
         same = baseline(stamp, boot, prepare)
     except ERRORS:
         print("Plain-boot comparison unavailable. Check the private baseline and startup status.")
@@ -100,8 +103,10 @@ def check(*, prepare=False):
         print("Still on the recorded boot. No post-restart result." if same else
               "A previous maintenance baseline exists. It was not replaced.")
         return 77
-    print("Pre-maintenance fingerprint recorded. No restart requested." if prepare else
-          "New plain boot. This does not prove that First Aid ran or repaired the filesystem.")
+    if prepare:
+        print("Plain boot fingerprint recorded. No restart requested.")
+    else:
+        print("Different plain boot. A changed boot does not prove a system repair.")
 
     def probe(label, operation):
         try:

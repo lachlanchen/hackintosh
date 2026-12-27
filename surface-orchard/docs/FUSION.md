@@ -199,6 +199,20 @@ experimental pair. [Queue and availability tests](NATIVE-WIFI.md#reference-compa
 are not proof of Apple service binding, AirDrop receipt or Universal
 Clipboard paste.
 
+To retain the exact reviewed inputs, append `--prepare` to the rehearsal
+command. On this Mac, `python3 -B tools/rehearse_station.py --check`
+then verifies the saved files against the unchanged private Relay
+reference without rebuilding. The nine private files are the original
+OpenCore configuration, both candidate bundles, the Wi-Fi menu, two
+peer requests and the GTX status helper. A missing, linked, modified
+or extra file fails verification. An existing kit is never replaced.
+
+This is **not a boot entry**. There is no loader or GRUB shortcut in
+the kit. Keep it out of Git and off the Kingston. The GPU bundle is
+the fenced status build, not the separate single-open service, a
+CUDA runtime or a compute test. Do not bypass the
+[system integrity hold](references/STALLS.md#after-maintenance).
+
 ## Steady
 
 **Historical only. Do not repeat the Steady peer request.** The

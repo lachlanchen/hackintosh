@@ -19,6 +19,7 @@ class DefaultTests(unittest.TestCase):
         import stage_dock as dock
         import stage_one as one
         import stage_work as work
+        import stage_native as native
         from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS
 
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()) as out:
@@ -29,11 +30,14 @@ class DefaultTests(unittest.TestCase):
                 path.parent.mkdir(parents=True,exist_ok=True)
                 path.write_bytes(name.encode())
                 boot[name] = defaults.digest(path)
-            for slug in ("work", "proof", "step", "bridge", "dock", "one"):
+            for slug in ("work", "native", "proof", "step", "bridge", "dock", "one"):
                 (root/"SB2"/slug).mkdir(parents=True)
             for slug in WORK_MENUS:
                 (root/(slug+".cfg")).write_bytes(Choice(slug,"","",MENU_REVISIONS[slug]).shortcut)
             (root/"work.cfg").write_bytes(work.WORK.shortcut)
+            fallback = root/"native.cfg"
+            fallback.write_bytes(native.NATIVE.shortcut)
+            fallback_files = {str(i):"f"*64 for i in range(385)}
             daily = {str(i):"a"*64 for i in range(388)}
             manual = {str(i):"b"*64 for i in range(391)}
             proposed = manual | {"extra":"c"*64}
@@ -44,16 +48,23 @@ class DefaultTests(unittest.TestCase):
             identity = root.stat().st_dev, "volume"
             with patch.object(base, "volume_identity", return_value=identity) as mounted, \
                  patch.object(defaults, "BOOT_FILES", boot), \
-                 patch.object(defaults,"inventory",side_effect=lambda d: {"work":daily,"one":proposed,
+                 patch.object(defaults,"inventory",side_effect=lambda d: {"work":daily,"native":fallback_files,"one":proposed,
                               "home":proposed,"wifi":wireless,"share":share,"ready":ready,"peer":peer}.get(d.name,manual)), \
                  patch.object(one,"TREE",defaults.fingerprint(proposed)), \
                  patch.object(work,"TREE",defaults.fingerprint(daily)), \
+                 patch.object(native,"TREE",defaults.fingerprint(fallback_files)), \
                  patch.object(owner,"PROOF_TREE",defaults.fingerprint(manual)), \
                  patch.object(owner,"BRIDGE_TREE",defaults.fingerprint(manual)), \
                  patch.object(dock,"TREE",defaults.fingerprint(manual)), \
                  patch.object(owner,"STEP_TREE",defaults.fingerprint(manual)):
                 defaults.check_usb(root)
                 self.assertIn("Work, Proof, Step, Bridge, Dock and One payloads matched",out.getvalue())
+                self.assertIn("native.cfg fallback", out.getvalue())
+                fallback.write_bytes(work.WORK.shortcut)
+                self.assertRaisesRegex(ValueError, "shortcut: native.cfg", defaults.check_usb, root)
+                fallback.write_bytes(native.NATIVE.shortcut)
+                with patch.dict(fallback_files, {"0": "3"*64}):
+                    self.assertRaisesRegex(ValueError, "native files", defaults.check_usb, root)
                 from stage_wireless import VISIT
                 visit = root / "visit.cfg"
                 visit_dir = root / "SB2/visit"

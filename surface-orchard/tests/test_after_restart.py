@@ -45,9 +45,9 @@ class ReturnFromMaintenance(unittest.TestCase):
         stub(audit.camera, "release_build", "13")
         self.video = stub(audit.camera, "camera_state", audit.camera.DUAL_VIDEO)
 
-    def run_check(self, prepare=False):
+    def run_check(self, prepare=False, checkpoint=None):
         with redirect_stdout(io.StringIO()) as stream:
-            result = audit.check(prepare=prepare)
+            result = audit.check(prepare=prepare, checkpoint=checkpoint)
         self.assertNotIn(self.data["boot_session"], stream.getvalue())
         return result
 
@@ -90,6 +90,29 @@ class ReturnFromMaintenance(unittest.TestCase):
         path.write_bytes(b"Z" * 64 + b"\n")
         path.chmod(0o600)
         self.assertEqual(self.run_check(), 77)
+        self.controller.assert_not_called()
+
+    def test_new_cycle_never_inherits_old_restart(self):
+        self.restart()
+        original, = self.folder.iterdir()
+        old = original.read_bytes()
+        self.assertEqual(self.run_check(checkpoint="daily-1"), 77)
+        self.signature.return_value = "invalid"
+        self.assertEqual(self.run_check(True, "daily-1"), 77)
+        self.signature.return_value = "valid"
+        self.assertEqual(self.run_check(checkpoint="daily-1"), 77)
+        self.assertEqual(self.run_check(True, "daily-1"), 0)
+        self.data["boot_session"] = str(UUID(int=33))
+        self.assertEqual(self.run_check(True, "daily-1"), 77)
+        self.assertEqual(self.run_check(checkpoint="daily-2"), 77)
+        self.controller.assert_not_called()
+        self.assertEqual(self.run_check(checkpoint="daily-1"), 0)
+        self.assertEqual(original.read_bytes(), old)
+
+    def test_checkpoint_must_be_a_short_local_name(self):
+        for invalid in ("", "../escape", "/tmp/x", "one/two", "Name", "a\n", "a"*32):
+            self.assertEqual(self.run_check(True, invalid), 77)
+        self.assertFalse(list(self.folder.iterdir()))
         self.controller.assert_not_called()
 
     def test_changed_build_trial_and_missing_identity(self):

@@ -124,6 +124,7 @@ def check_usb(usb, *, recommend=True, live=None):
     import stage_dock as dock
     import stage_one as one
     import stage_work as work
+    import stage_native as native
     from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS
 
     original = base.volume_identity(usb, internal=False)
@@ -152,7 +153,7 @@ def check_usb(usb, *, recommend=True, live=None):
             if not any(entry.slug == "clock" for entry, _, _ in direct):
                 raise ValueError("Optional GPU preflight needs Clock")
             inspect(usb, original[0])
-        for trial in [work.WORK, *menus, *(entry[0] for entry in direct)]:
+        for trial in [work.WORK, native.NATIVE, *menus, *(entry[0] for entry in direct)]:
             shortcut = usb / (trial.slug + ".cfg")
             if (not shortcut.is_file() or not base.plain(shortcut) or shortcut.stat().st_dev != original[0]
                     or shortcut.read_bytes() != trial.shortcut):
@@ -162,6 +163,7 @@ def check_usb(usb, *, recommend=True, live=None):
     # Keep old trial bundles off the time-sensitive path. Still hash every file
     # in Work and the active profile, and recheck both menu and volume identity.
     trials = selected if live is not None else [
+        (native.NATIVE, 385, native.TREE),
         (owner.PROOF, 391, owner.PROOF_TREE), (owner.STEP, 391, owner.STEP_TREE),
         (owner.BRIDGE, 391, owner.BRIDGE_TREE), (dock.DOCK, 391, dock.TREE),
         (one.ONE, 392, one.TREE), *direct]
@@ -180,6 +182,7 @@ def check_usb(usb, *, recommend=True, live=None):
         print(f"  OK: boot chain, menus, Work and {live} payloads. No archive audit.")
         return
     print(f"  OK: {len(menus)} reviewed five-second menus default to Work; Work, Proof, Step, Bridge, Dock and One payloads matched.")
+    print("  OK: native.cfg fallback shortcut and 385 driver and boot files matched.")
     if direct:
         print("  OK: direct automatic profiles:", ", ".join(t.slug + ".cfg" for t, _, _ in direct))
         if has_cache_check:

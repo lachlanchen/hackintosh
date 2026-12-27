@@ -125,8 +125,12 @@ mistake a baseline for permission to run experiments.
 After signing back in on AC, the maintainer runs
 `./orchard after-restart`. It refuses the same boot, absent or unsafe
 markers, a different OS build and trial markers. It never replaces a
-previous baseline. Archive the private marker separately before a future
-maintenance cycle. A boot change alone cannot prove First Aid ran.
+previous baseline. For a later cycle, use a new short lowercase name
+with `./orchard after-restart --prepare --checkpoint daily-1`, then
+`./orchard after-restart --checkpoint daily-1` on return. Neither
+operation replaces the original First Aid record. A missing named
+record does not fall back to it. A boot change alone cannot prove
+First Aid ran.
 
 The check reports the Marvell startup claim and existing IPv4 link,
 the matched dual camera extension and idle drivers, touchscreen client
@@ -151,6 +155,19 @@ executable still failed. The controller check reads the registry, not
 controller power, pairing or audio. Any current-boot SIGBUS now stops
 trial readiness even without an APFS diagnostic. The available full
 installers did not include 24G720. No system file was replaced.
+
+**December 27, reboot preparation.** The read-only internal EFI matched
+the original daily files, stock Type Cover and five-second picker.
+The Kingston and read-only Ubuntu copy verified all 1,042 recovery files
+and the rollback helpers. `./orchard daily-base --rehearse` completed a
+fallback, interrupted switch and exact restoration on a disposable copy.
+The three fresh private copies (internal, Work and Native) matched their
+respective references. A full `check-defaults --usb` now checks the
+original `native.cfg` shortcut and 385 files as well as the 388-file
+Work profile. The short live check still hashes only Work and the
+running trial. No boot media changed. The current `daily-1` checkpoint
+recorded the unresolved service failure in the check output, not as a
+repair result. Stay on plain macOS; another trial boot is not a fix.
 
 ## Steady desktop
 

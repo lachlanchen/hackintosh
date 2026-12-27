@@ -57,6 +57,8 @@ def main(argv=None):
                                   help="read-only check after returning from Disk Utility to the daily boot")
     restart.add_argument("--prepare", action="store_true",
                          help="record only a private boot fingerprint before maintenance; do not restart")
+    restart.add_argument("--checkpoint", metavar="NAME",
+                         help="use a separate write-once plain boot record; repeat the same name after restart")
     for action in checks:
         cmd = commands.add_parser(action, allow_abbrev=False, help=f"read-only {action} checks")
         if action == "gpu":
@@ -291,7 +293,7 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.action == "after-restart":
         from after_restart import check
-        return check(prepare=args.prepare)
+        return check(prepare=args.prepare, checkpoint=args.checkpoint)
     if args.action == "graphics":
         return graphics_health.report()
     if args.action == "camera-call":

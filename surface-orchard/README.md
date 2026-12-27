@@ -48,6 +48,10 @@ startup to address this. A powered controller is not a clean integrity
 check. Use `./orchard bluetooth --health`. See the
 [short First Aid guide](docs/FIRST-AID.md) and
 [before/after boot checks](docs/references/STALLS.md#after-maintenance).
+The internal picker, USB Work and Native fallback files and recovery
+copy matched. The [candidate drivers and desktop helpers](docs/FUSION.md#combined-rehearsal)
+were prepared privately for review, **not installed**.
+
 One Instant Hotspot attempt
 timed out over Bluetooth before Wi-Fi authentication. The new
 [Orchard Hotspot app](docs/DAILY-USE.md#iphone-hotspot) offers a manual
