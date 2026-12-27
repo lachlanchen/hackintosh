@@ -316,10 +316,10 @@ def main(argv=None):
             print("Daily startup checks do not apply to this boot.")
             return 77
         if data.get("marvell_build") == "native-binding-trial":
-            from check_native_startup import startup, startup_profile
+            from check_native_startup import profile_label, startup, startup_profile
             profile = startup_profile(data)
             if profile:
-                print("Boot profile:", "plain (normal station)" if profile == "normal" else "native.cfg")
+                print("Boot profile:", profile_label(profile))
             healthy = bool(data.get("boot_session")) and bluetooth_health.check(data["boot_session"])
             touch = touch_status.check() == 0
             if not profile or version not in PASSIVE_RELEASES or active != version or not startup(normal=profile=="normal"):

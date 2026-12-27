@@ -47,6 +47,21 @@ def startup_profile(data):
     return None
 
 
+def profile_label(profile):
+    if profile == "normal":
+        return "plain (normal station)"
+    if profile != "native":
+        return "unconfirmed"
+    import typing_status
+    try:
+        rows = registry("-c", typing_status.CLASS, 1)
+        if typing_status.status(rows)[0] == 0 and rows[0]["QuietTimeAfterTyping"] == 400:
+            return "work.cfg (USB station and typing guard)"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return "USB station (Work or native.cfg; guard not confirmed)"
+
+
 def startup(*, normal=False):
     data = report()
     roots = registry("-k", "orchard,native-wifi-trial", 3)
@@ -61,6 +76,16 @@ def startup(*, normal=False):
         print("Marvell reports an active Wi-Fi link. IPv4 and traffic not tested." if linked_port(controllers)
               else "Marvell station registered. No active Wi-Fi link observed.")
     claimed = token(data["boot_session"])
+    if claimed and registered:
+        from station_update import claim_tail, publication_timing
+        try:
+            timing = publication_timing(claim_tail(data["boot_session"])[0], usb=not normal)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            timing = None
+        if timing:
+            claim, request, published = timing
+            print(f"Radio uptime: claim {claim}s, firmware request {request}s, Wi-Fi published {published}s.")
+            print(f"Claim to request: {request-claim}s. Request to port: {published-request}s. Not join timing.")
     dispatch = (trusted(RADIO/SCRIPT, COMBO_SCRIPT) or trusted(RADIO/SCRIPT, NORMAL_SCRIPT) or
                 (not normal and trusted(RADIO/SCRIPT, NATIVE_SCRIPT)))
     usb = data.get("marvell_bluetooth_usb") is True

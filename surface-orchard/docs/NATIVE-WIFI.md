@@ -1227,6 +1227,38 @@ onto the internal disk. The old rescue helper cannot restore this pair.
 
 ### Early USB startup
 
+**December 27, physical Work boot, 24G720.** The USB station marker
+plus the active 400 ms Type Cover guard identified Work. The helper
+started at 12 seconds, waited for the backup route and console, claimed
+at 36 seconds, requested firmware at 97 seconds and published the port
+at 103 seconds. That leaves 61 seconds between claim and request, not
+61 seconds uploading firmware. There is no per-operation breakdown for
+that interval. A later HTTPS request bound to the Marvell port returned
+200. The owner reported automatic Wi-Fi and Bluetooth power. The Apple
+Bluetooth service still failed [verification](references/STALLS.md#after-maintenance).
+No firmware retry, AWDL interface or clipboard transfer.
+
+`./orchard startup` now distinguishes Work from a generic USB marker
+and reports these intervals from complete current-boot records. The
+normal installer does not accept USB log records. A published port is
+not a join timestamp.
+
+**Build-only registry reader.** `sh scripts/build_native_boot.sh registry-usb`
+and `sh scripts/build_native_boot.sh registry` build separate candidates.
+Run the generated sibling `compare-registry` as the desktop user, not
+the startup executable. [One traversal](../radio/StationRegistry.swift)
+per readiness sample replaces repeated class queries. PCI marker and
+ownership checks, power, independent route, camera, timing and one-shot
+requirements still apply. Discard an invalidated traversal. No registry
+entry or property is cached between samples.
+
+On this running Work desktop, three [comparisons](../tests/station_registry.swift)
+matched all six classes by registry ID and relevant properties before
+and after each legacy sample. The six direct traversals took 317 to 548 ms
+each; three rounds of six `ioreg` calls took 912 to 1,189 ms per round.
+This does not measure a cold boot. Both installed helper builds still
+reproduce their original digests. Neither new build is installed.
+
 **2026-12-19, Work on the recorded Surface, 24G720.** The installed
 [USB helper](../trials/early-usb.patch) shares the [normal startup
 checks](#early-normal-startup) but requires the USB station marker,
@@ -3355,6 +3387,26 @@ Both sanitizer configurations rejected all four substitutions. A fifth
 [test](../tests/peer_port.cpp) changes the port inside the finalizer.
 Restoring the original handle allows cleanup without a second finalizer
 call. This is a host test of cleanup, not a physical AirDrop session.
+
+**December 27, registration identity.** A different BSD child could
+reuse the registered address, index, name and unit before inspection
+or publication. With `ORCHARD_PEER_REPLACEMENT_TEST` on the TX-yield
+fixture, five of six substitutions advanced, three wrote a replacement
+address and two prepared the wrong child. Add `--child-id` to the
+[combined radio build](FUSION.md#combined-rehearsal) for the isolated
+fix. The port records identity at registration, before either queue
+wait, and only operates on a freshly borrowed matching handle. This
+does not protect against reuse of the same pointer value. ASan/UBSan
+and TSan both reported zero advances, writes or preparations on the
+six replacements. This is not evidence of the cause of a particular
+stall or a successful Apple transfer. Do not stage this variant as Relay.
+
+The private x86-64 kernel build linked 1,084 imports, identical to the
+TX-yield candidate. Both executables rejected the other's child identity
+policy. Neither the installed menu nor the previous desktop clients
+authorize this new radio. The full build used ASan/UBSan host tests;
+the isolated port fixture also passed TSan. No driver load or live
+peer request was made.
 
 Under `ORCHARD_PEER_STEADY`, the standby path in
 [PeerLifecycle](../radio/peer/PeerLifecycle.inc) prepares the port under

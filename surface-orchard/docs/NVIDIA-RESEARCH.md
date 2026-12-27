@@ -4839,6 +4839,22 @@ observation, firmware execution, CUDA device or NVIDIA management API.
 
 ##### Single-open power visit
 
+**December 27 follow-up, still isolated.** The service now retains both
+objects from enrollment until confirmed cleanup. The caller still owns
+its references across the calls and must finish even without a receipt.
+An on-state callback pair can arrive while registration is returning.
+It cannot authorize inspection before registration succeeds. The
+250 ms budget starts before registration, includes the wait, and is
+not renewed by the first read. Refuse a missing or expired receipt or
+backward clock. An unconfirmed cleanup retains the pins.
+
+Eight additional [registration cases](../tests/gp106_power_visit.cpp)
+cover early notifications, failed registration, invalid flags,
+expiration, clock reversal, duplicate completion and off-gate cleanup.
+Both sanitizer runs passed. Two builds were identical and the original
+307 boot imports resolved. Work does not enumerate the GTX; these
+are not physical status readings, GPU execution or CUDA results.
+
 **December 27, 2026. Kernel object only.** Ordinary macOS still reported
 no 10DE:1C20 endpoint. A separate [IOKit service](../gpu/gp106/PowerVisitService.cpp)
 now tests the cold controller in [one open](../gpu/gp106/PowerVisit.cpp)
@@ -4846,7 +4862,7 @@ instead of first opening the device for identity, training memory and
 engine inventory. This does not replace the evidence those operations
 provide. In particular the result is not a DMA, engine or boot grant.
 
-The serialized owner must pin the service and its provider. The kernel
+The serialized owner must hold the service and its provider. The kernel
 requires 24G720, the existing audit markers and a new, **absent** power
 visit marker. There is no matching personality, user client, boot entry
 or automatic request. After enrollment, a matching provider must report

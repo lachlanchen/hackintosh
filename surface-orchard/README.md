@@ -52,6 +52,13 @@ The internal picker, USB Work and Native fallback files and recovery
 copy matched. The [candidate drivers and desktop helpers](docs/FUSION.md#combined-rehearsal)
 were prepared privately for review, **not installed**.
 
+On the later [Work boot](docs/NATIVE-WIFI.md#early-usb-startup), Wi-Fi
+published at 103 seconds and passed a bound HTTPS request. The owner
+reported Wi-Fi and Bluetooth came on automatically. The
+[peer interface fix](docs/NATIVE-WIFI.md#desktop-peer-startup), faster
+registry reader and [GTX power check](docs/NVIDIA-RESEARCH.md#single-open-power-visit)
+are build results, not a new boot option.
+
 One Instant Hotspot attempt
 timed out over Bluetooth before Wi-Fi authentication. The new
 [Orchard Hotspot app](docs/DAILY-USE.md#iphone-hotspot) offers a manual

@@ -4,9 +4,9 @@
 #include <IOKit/pci/IOPCIDevice.h>
 
 // Kernel-only, no automatic request, matching personality or user client.
-// One serialized off-gate owner pins both objects through deregistration.
-// After enroll(), finish() also closes a missing or cancelled receipt.
-// An unconfirmed deregistration must keep both pins.
+// A serialized off-gate caller owns both arguments across each call.
+// A successful enroll adds transaction pins. Always finish, even when
+// ready() stays false; an unconfirmed cleanup deliberately keeps the pins.
 class OrchardGP106PowerVisit final : public IOService {
 #ifdef KERNEL
     OSDeclareDefaultStructors(OrchardGP106PowerVisit)
@@ -17,14 +17,17 @@ class OrchardGP106PowerVisit final : public IOService {
     unsigned phase=fresh;
     IOPCIDevice *provider_=nullptr;
     bool registered=false;
+    uint64_t began=0;
+    alignas(8) uint64_t receipt=0;
     bool advance(Phase before,Phase after);
     static Phase power(IOPMPowerFlags,unsigned long);
     bool matches(IOService *);
     bool offGate();
     void cancel();
+    void unpin(IOPCIDevice &);
 public:
     [[nodiscard]] bool enroll(IOPCIDevice &);
-    bool ready() const { return __atomic_load_n(&phase,__ATOMIC_ACQUIRE)==confirmed; }
+    bool ready() const;
     [[nodiscard]] Visit::Result finish(IOPCIDevice &,orchard::pascal::pmu::Status &);
     IOReturn powerStateWillChangeTo(IOPMPowerFlags,unsigned long,IOService *) override;
     IOReturn powerStateDidChangeTo(IOPMPowerFlags,unsigned long,IOService *) override;

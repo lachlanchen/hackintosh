@@ -1,10 +1,32 @@
 // SPDX-License-Identifier: MIT
 #include "PowerVisitService.hpp"
+#include <kern/clock.h>
 #ifdef KERNEL
 #include "MapperSession.hpp"
 #include <IOKit/IOWorkLoop.h>
 OSDefineMetaClassAndStructors(OrchardGP106PowerVisit,IOService)
 #endif
+
+static uint64_t visitTime() {
+    uint64_t ticks=0,ns=0;
+    clock_get_uptime(&ticks);
+    absolutetime_to_nanoseconds(ticks,&ns);
+    return ns;
+}
+
+bool OrchardGP106PowerVisit::ready() const {
+    if (!__atomic_load_n(&registered,__ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&phase,__ATOMIC_ACQUIRE)!=confirmed) return false;
+    const auto paired=__atomic_load_n(&receipt,__ATOMIC_ACQUIRE);
+    const auto now=visitTime();
+    return paired>=began && now>=paired && now-began<250000000;
+}
+
+void OrchardGP106PowerVisit::unpin(IOPCIDevice &pci) {
+    __atomic_store_n(&provider_,static_cast<IOPCIDevice *>(nullptr),__ATOMIC_RELEASE);
+    pci.release();
+    release();
+}
 
 bool OrchardGP106PowerVisit::advance(Phase before,Phase after) {
     unsigned expected=before;
@@ -42,37 +64,51 @@ bool OrchardGP106PowerVisit::enroll(IOPCIDevice &pci) {
     auto marker=OSDynamicCast(OSData,pci.getProperty("orchard,gp106-power-visit-trial"));
     if (!marker || !marker->isEqualTo(&one,1) || !matchesTrial(&pci,true)) return false;
 #endif
+    began=visitTime();
+    if (!began) return false;
+    retain();
+    pci.retain();
     __atomic_store_n(&provider_,&pci,__ATOMIC_RELEASE);
-    // XNU queues insertion; its return value alone cannot authorize a read.
+    // Accept a paired notification racing registration, but never expose
+    // it to the worker until registration itself has returned successfully.
+    if (!advance(adding,waiting)) {
+        unpin(pci);
+        return false;
+    }
     const auto flags=pci.registerInterestedDriver(this);
-    registered=flags!=0;
-    if (flags!=kIOPMDeviceUsable || !advance(adding,waiting)) cancel();
-    return registered;
+    if (flags!=kIOPMDeviceUsable) cancel();
+    if (!flags) {
+        unpin(pci);
+        return false;
+    }
+    __atomic_store_n(&registered,true,__ATOMIC_RELEASE);
+    return true;
 }
 
 orchard::pascal::frame::PowerVisit::Result OrchardGP106PowerVisit::finish(
     IOPCIDevice &pci,orchard::pascal::pmu::Status &out) {
     using Result=Visit::Result;
-    if (!registered) return Result::refused;
+    if (!__atomic_load_n(&registered,__ATOMIC_ACQUIRE)) return Result::refused;
     if (!offGate() || __atomic_load_n(&provider_,__ATOMIC_ACQUIRE)!=&pci)
         return Result::cleanupUnconfirmed;
-    registered=false;
+    const bool current=ready();
+    if (!__atomic_exchange_n(&registered,false,__ATOMIC_ACQ_REL)) return Result::refused;
     orchard::pascal::pmu::Status sample{};
-    const auto result=matches(&pci) && advance(confirmed,working) ?
-        visit.take(pci,*this,sample) : Result::refused;
+    auto result=current && matches(&pci) && advance(confirmed,working) ?
+        visit.take(pci,*this,sample,began,__atomic_load_n(&receipt,__ATOMIC_ACQUIRE)) : Result::refused;
     // A notification can arrive synchronously in either registration call.
     if (pci.deRegisterInterestedDriver(this)!=kIOReturnSuccess) {
         cancel();
         return Result::cleanupUnconfirmed;
     }
-    if (result!=Result::observed) {
-        cancel();
-        return result;
+    if (result==Result::observed) {
+        if (!matches(&pci) || isInactive() || pci.isInactive() || pci.isOpen() ||
+            !advance(working,done)) result=Result::interrupted;
+        else out=sample;
     }
-    if (!matches(&pci) || isInactive() || pci.isInactive() || pci.isOpen() ||
-        !advance(working,done)) return Result::interrupted;
-    out=sample;
-    return Result::observed;
+    if (result!=Result::observed) cancel();
+    if (result!=Result::cleanupUnconfirmed) unpin(pci);
+    return result;
 }
 
 IOReturn OrchardGP106PowerVisit::powerStateWillChangeTo(IOPMPowerFlags flags,unsigned long index,IOService *source) {
@@ -90,7 +126,10 @@ IOReturn OrchardGP106PowerVisit::powerStateWillChangeTo(IOPMPowerFlags flags,uns
 
 IOReturn OrchardGP106PowerVisit::powerStateDidChangeTo(IOPMPowerFlags flags,unsigned long index,IOService *source) {
     const auto expected=power(flags,index);
-    if (!matches(source) || expected==cancelled || !advance(expected,confirmed)) cancel();
+    uint64_t empty=0;
+    if (!matches(source) || expected==cancelled ||
+        !__atomic_compare_exchange_n(&receipt,&empty,visitTime(),false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE) ||
+        !advance(expected,confirmed)) cancel();
     return kIOPMAckImplied;
 }
 

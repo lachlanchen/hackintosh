@@ -15,6 +15,21 @@ import orchard_setup
 
 
 class NativeStartup(unittest.TestCase):
+    def test_work_label_requires_a_live_guard_and_usb_marker(self):
+        with patch.object(audit, "registry", return_value=[{"QuietTimeAfterTyping": 400}]) as rows, \
+                patch("typing_status.status", return_value=(0, "matched")) as guard:
+            self.assertIn("plain", audit.profile_label("normal"))
+            self.assertEqual(audit.profile_label(None), "unconfirmed")
+            rows.assert_not_called()
+            self.assertIn("work.cfg", audit.profile_label("native"))
+            rows.return_value[0]["QuietTimeAfterTyping"] = 401
+            self.assertNotIn("work.cfg", audit.profile_label("native"))
+            rows.return_value[0]["QuietTimeAfterTyping"] = 400
+            guard.return_value = (77, "unconfirmed")
+            self.assertNotIn("work.cfg", audit.profile_label("native"))
+            rows.side_effect = OSError
+            self.assertNotIn("work.cfg", audit.profile_label("native"))
+
     def test_native_runtime_is_not_an_ordinary_lab_station(self):
         props = [{audit.START: b"\x0c"}]
         camera = dict(front_scene=audit.SCENE_ATTACHED, scene_build=audit.DUAL_VIDEO, front_field="full")

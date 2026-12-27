@@ -43,7 +43,8 @@ class OrchardPeerPort final : public IOEthernetInterface {
     bool accepted=false;
     uint64_t flagSerial=0,running=0;
     uint64_t groupSerial=0,groupsQueued=0;
-    ifnet_t assigned=nullptr; // borrowed only between successful attach and withdrawal
+    // Identity only. Always borrow a fresh handle from the stack for use.
+    ifnet_t assigned=nullptr;
     unsigned index=0,unit=0;
     bool paired(ifnet_t) const;
     bool online(ifnet_t) const;
@@ -67,6 +68,9 @@ class OrchardPeerPort final : public IOEthernetInterface {
     uint8_t checkedStation[6]{};
     bool registered() const;
 #ifdef ORCHARD_PEER_BIND_GUARD
+#ifdef ORCHARD_PEER_CHILD_ID
+    bool originalChild(ifnet_t) const;
+#endif
     bool sameChild(ifnet_t) const;
     bool bindRegistered(UInt32 &,OrchardPeerBindCheck);
 #else

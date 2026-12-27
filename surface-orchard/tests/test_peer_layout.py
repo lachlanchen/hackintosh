@@ -53,6 +53,8 @@ class PeerLayoutTests(unittest.TestCase):
             check(None, None, None, late_notice=True)
         with self.assertRaisesRegex(ValueError, "Peer TX yield requires"):
             check(None, None, None, tx_yield=True)
+        with self.assertRaisesRegex(ValueError, "Peer child identity requires"):
+            check(None, None, None, child_id=True)
 
     def test_linked_bind_variants_must_not_mix(self):
         from build_peer_device import check_bind_symbols
@@ -76,6 +78,12 @@ class PeerLayoutTests(unittest.TestCase):
                   "__ZNK12OrchardInfra21canRepeatAvailabilityEv", "__ZN12OrchardInfra12availabilityEbb")
         before = {*guarded, parser, *notice}
         after = before | {"_orchard_peer_yield_once"}
+        guarded_child = after | {"__ZNK15OrchardPeerPort13originalChildEP7__ifnet"}
+        policy = dict(relay=True, bind_guard=True, hotspot=True, late_notice=True, tx_yield=True)
+        check_bind_symbols(guarded_child, child_id=True, **policy)
+        for symbols, flag in ((after, True), (guarded_child, False)):
+            with self.assertRaisesRegex(ValueError, "peer child identity"):
+                check_bind_symbols(symbols, child_id=flag, **policy)
         for symbols, enabled in ((before, False), (after, True)):
             check_bind_symbols(symbols, relay=True, bind_guard=True, hotspot=True, late_notice=True, tx_yield=enabled)
             with self.assertRaisesRegex(ValueError, "peer TX yield"):

@@ -13,6 +13,18 @@ import station_update as update
 
 
 class RefusalTests(unittest.TestCase):
+    def test_work_clock_is_separate_from_the_normal_installer(self):
+        claim = b"Orchard USB: claim, console=system, uptime=36s\n"
+        request = b"Orchard USB: firmware request, console=user, uptime=97s\n"
+        port = b"Orchard USB: native port published, console=user, uptime=103s\n"
+        full = claim+request+port
+        self.assertEqual(update.publication_timing(full, usb=True), (36, 97, 103))
+        self.assertIsNone(update.publication_timing(full))
+        self.assertFalse(update.refusal(claim+update.STOP+b"\n"))
+        for bad in (claim+request.replace(b"USB", b"normal")+port, full+claim, full[:-1],
+                    claim+port, claim+request+request+port):
+            self.assertIsNone(update.publication_timing(bad, usb=True))
+
     def test_publication_requires_ordered_terminal_evidence(self):
         claim = b"Orchard normal: claim, console=system, uptime=27s\n"
         wait = b"Orchard normal: waiting before firmware: console, console=user, uptime=40s\n"

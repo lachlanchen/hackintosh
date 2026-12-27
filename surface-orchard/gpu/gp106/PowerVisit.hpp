@@ -28,6 +28,6 @@ public:
     enum class Result { refused, interrupted, cleanupUnconfirmed, observed };
     unsigned willChange();
     void invalidate();
-    [[nodiscard]] Result take(IOPCIDevice &, IOService &, pmu::Status &);
+    [[nodiscard]] Result take(IOPCIDevice &, IOService &, pmu::Status &, uint64_t began=0, uint64_t receipt=0);
 };
 }

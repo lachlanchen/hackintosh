@@ -450,6 +450,45 @@ static void check_group_port() {
 
 #ifdef ORCHARD_PEER_RELAY
 #ifdef ORCHARD_PEER_BIND_GUARD
+#if defined(ORCHARD_PEER_CHILD_ID) || defined(ORCHARD_PEER_REPLACEMENT_TEST)
+static bool bindReplacement() {
+    unsigned advanced=0,changed=0,prepared=0;
+    for (unsigned i=0;i<6;++i) {
+        Harness h;
+        h.bind();
+        assert(!h.port.attachToDataLinkLayer(0,nullptr));
+        h.port.state=kIONetworkInterfaceRegisteredState;
+        assert(h.advance() && h.step==1);
+        if (i>=3) assert(h.advance() && h.step==2);
+        const auto before=h.step;
+        struct Swap { Harness &h; Ifnet copy; } swap{h,h.child};
+        swap.copy.changes=0;
+        h.queue.checkpoint=&swap;
+        auto replace=[](void *ctx) {
+            auto &s=*static_cast<Swap *>(ctx);
+            s.h.port.fn=&s.copy;
+        };
+        switch (i%3) {
+        case 0: replace(&swap); break;
+        case 1: h.queue.beforeWait=replace; break;
+        case 2: h.queue.afterWait=replace; break;
+        }
+        const bool ok=h.advance();
+        advanced+=unsigned(ok || h.step!=before || h.port.published());
+        changed+=swap.copy.changes;
+        prepared+=unsigned(h.peer.network==&swap.copy);
+        h.queue.beforeWait=h.queue.afterWait=nullptr;
+        h.port.fn=h.peer.network ? h.peer.network : &h.child;
+        assert(h.port.quiesce());
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained() && h.port.leaves==1 && h.peer.prepares==h.peer.finalizes);
+    }
+    std::printf("Peer replacement: %u/6 advanced, %u address writes, %u replacement preparations.\n",
+                advanced,changed,prepared);
+    return !advanced && !changed && !prepared;
+}
+#endif
+
 static bool withdrawalIdentity() {
     unsigned wrong=0;
     for (unsigned i=0;i<4;++i) {
@@ -673,6 +712,9 @@ int main() {
     if (!bindGuardCases()) return 8;
     if (!detachAcrossBind()) return 9;
     if (!withdrawalIdentity()) return 10;
+#if defined(ORCHARD_PEER_CHILD_ID) || defined(ORCHARD_PEER_REPLACEMENT_TEST)
+    if (!bindReplacement()) return 11;
+#endif
     bindIdentity();
 #endif
 #ifdef ORCHARD_PEER_RELAY

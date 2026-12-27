@@ -74,20 +74,22 @@ def startup_reason(tail):
     return None
 
 
-def publication_timing(tail):
+def publication_timing(tail, *, usb=False):
     """Only summarize a complete final attempt. Never use log text to authorize a driver."""
     lines = tail.split(b"\n")
     if len(lines) < 4 or lines[-1]:
         return None
-    claim = next((i for i in range(len(lines)-2, -1, -1) if CLAIM.fullmatch(lines[i])), None)
+    prefix = b"Orchard USB: " if usb else b"Orchard normal: "
+    header = re.compile(prefix + rb"claim, console=(system|user), uptime=([0-9]{1,9})s")
+    claim = next((i for i in range(len(lines)-2, -1, -1) if header.fullmatch(lines[i])), None)
     if claim is None:
         return None
-    start = previous = int(CLAIM.fullmatch(lines[claim])[2])
+    start = previous = int(header.fullmatch(lines[claim])[2])
     pending = None
     requested = published = None
     before_firmware = False
     for line in lines[claim+1:-1]:
-        record = re.fullmatch(rb"Orchard normal: (.+), console=(?:system|user|unknown), uptime=([0-9]{1,9})s", line)
+        record = re.fullmatch(prefix + rb"(.+), console=(?:system|user|unknown), uptime=([0-9]{1,9})s", line)
         if not record or published is not None:
             return None
         event, tick = record[1], int(record[2])

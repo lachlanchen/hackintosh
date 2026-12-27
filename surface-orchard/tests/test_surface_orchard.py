@@ -227,7 +227,8 @@ class DiagnosticsTests(unittest.TestCase):
                 self.assertEqual("check-compute-boot --inventory" in output.getvalue(),phase==waiting)
                 self.assertEqual("./orchard gpu" in output.getvalue(),phase!=waiting)
 
-    def test_automatic_station_audits_only_the_matching_marker(self):
+    @patch("check_native_startup.registry", return_value=[])
+    def test_automatic_station_audits_only_the_matching_marker(self, cover):
         data={"marvell_build":"native-binding-trial", "boot_session":"current"}
         with patch.object(app,"report",return_value=data), \
                 patch.object(app.platform,"system",return_value="Darwin"), \
@@ -249,7 +250,9 @@ class DiagnosticsTests(unittest.TestCase):
                 self.assertEqual(app.main(["--check-startup"]),0)
                 audit.assert_called_with(normal=label=="normal")
             self.assertIn("Boot profile: plain", out.getvalue())
-            self.assertIn("Boot profile: native.cfg", out.getvalue())
+            cover.assert_called_once_with("-c", "SurfaceTypeCoverHIDEventDriver", 1)
+            self.assertIn("Boot profile: USB station (Work or native.cfg; guard not confirmed)", out.getvalue())
+            self.assertNotIn("Boot profile: native.cfg", out.getvalue())
             touch.return_value=77
             self.assertEqual(app.main(["--check-startup"]),77)
             touch.return_value=0

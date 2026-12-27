@@ -2,6 +2,11 @@
 # Build and test one local policy. No installation or startup.
 set -eu
 mode=${1:-usb}
+registry=false
+case "$mode" in
+    registry) mode=settled; registry=true ;;
+    registry-usb) mode=settled-usb; registry=true ;;
+esac
 case "$mode" in
     usb) name=native-boot; set -- ;;
     early-usb) name=native-boot; set -- -DORCHARD_EARLY -DORCHARD_EARLY_USB radio/EarlyStation.swift ;;
@@ -41,6 +46,11 @@ fi
 "$tmp/test-boot"
 if [ "$mode" = settled ] || [ "$mode" = settled-usb ]; then
     set -- "$@" radio/StationReadiness.swift
+fi
+if [ "$registry" = true ]; then
+    set -- "$@" -DORCHARD_REGISTRY radio/StationRegistry.swift
+    /usr/bin/xcrun swiftc -O -warnings-as-errors -parse-as-library \
+        radio/StationRegistry.swift tests/station_registry.swift -o "$tmp/compare-registry"
 fi
 /usr/bin/xcrun swiftc "$@" -O -warnings-as-errors -parse-as-library \
     "$src/StationBoot.swift" "$src/NativeBoot.swift" -o "$tmp/$name"

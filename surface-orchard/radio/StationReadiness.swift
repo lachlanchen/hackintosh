@@ -32,17 +32,27 @@ extension NativeBoot {
             link: SCDynamicStoreCopyValue(store, "State:/Network/Interface/en1/Link" as CFString) as? Node)
             else { return .route }
         guard try nodes("-k", "orchard,normal-station").isEmpty else { return .profile }
-        if EarlyStation.console() == 0,
-           try !EarlyStation.workCover(nodes("-c", "SurfaceTypeCoverHIDEventDriver")) { return .cover }
 #else
         _ = store
 #endif
-        guard try nodes("-c", "IntelAccelerator").count == 1 else { return .accelerator }
-        guard try nodes("-c", "IOMapper").isEmpty else { return .mapper }
+#if ORCHARD_REGISTRY
+        let sample: StationRegistry
+        do { sample = try StationRegistry() }
+        catch StationRegistry.Failure.changed { return .configuration }
+        func rows(_ name: String) throws -> [Node] { sample[name] }
+#else
+        func rows(_ name: String) throws -> [Node] { try nodes("-c", name) }
+#endif
+#if ORCHARD_EARLY_USB
+        if EarlyStation.console() == 0,
+           try !EarlyStation.workCover(rows("SurfaceTypeCoverHIDEventDriver")) { return .cover }
+#endif
+        guard try rows("IntelAccelerator").count == 1 else { return .accelerator }
+        guard try rows("IOMapper").isEmpty else { return .mapper }
         guard try nodes("-k", "orchard,lab-trial").isEmpty else { return .profile }
-        guard try nodes("-c", "OrchardFrontVideoClient").isEmpty else { return .cameraClient }
-        guard try StationBoot.cameraIdle(nodes("-c", "OrchardFrontVideo")) else { return .cameraState }
-        guard try StationBoot.media(nodes("-c", "IOUSBHostDevice")) else { return .media }
+        guard try rows("OrchardFrontVideoClient").isEmpty else { return .cameraClient }
+        guard try StationBoot.cameraIdle(rows("OrchardFrontVideo")) else { return .cameraState }
+        guard try StationBoot.media(rows("IOUSBHostDevice")) else { return .media }
         try files()
         return powerBlock(early)
     }

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#if defined(ORCHARD_PEER_CHILD_ID) && !defined(ORCHARD_PEER_TX_YIELD)
+#error "Child identity requires the reviewed guarded TX path"
+#endif
 #if defined(ORCHARD_PEER_TX_YIELD) && !defined(ORCHARD_PEER_BIND_GUARD)
 #error "A deferred output requires the guarded desktop binding"
 #endif

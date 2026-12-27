@@ -517,7 +517,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False, defer_home=False,
           peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False,
           peer_start=False, late=False, home_receipts=False, single_visit=False, steady=False, relay=False,
-          bind_guard=False, hotspot=False, late_notice=False, tx_yield=False):
+          bind_guard=False, hotspot=False, late_notice=False, tx_yield=False, child_id=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -546,6 +546,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not hotspot or bind_guard, "Hotspot overlay requires guarded binding")
     require(not late_notice or hotspot, "Late station notice requires guarded hotspot overlay")
     require(not tx_yield or late_notice, "Peer TX yield requires the late-notice candidate")
+    require(not child_id or tx_yield, "Peer child identity requires the TX yield candidate")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -624,6 +625,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         standby_flags.append("-DORCHARD_PEER_BIND_GUARD")
     if tx_yield:
         standby_flags.append("-DORCHARD_PEER_TX_YIELD")
+    if child_id:
+        standby_flags.append("-DORCHARD_PEER_CHILD_ID")
     for name, obj in (("PeerVirtual", peer_object), ("PeerPort", port_object)):
         clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
                "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",

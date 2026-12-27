@@ -329,9 +329,17 @@ bool OrchardPeerPort::registered() const {
 }
 
 #ifdef ORCHARD_PEER_BIND_GUARD
+#ifdef ORCHARD_PEER_CHILD_ID
+bool OrchardPeerPort::originalChild(ifnet_t fn) const {
+    return fn && assigned==fn && getIfnet()==fn;
+}
+#endif
 // The port turn pins lifetime, not registration or the BSD identity.
 // Check the original index and unit after each external callback.
 bool OrchardPeerPort::sameChild(ifnet_t fn) const {
+#ifdef ORCHARD_PEER_CHILD_ID
+    if (!originalChild(fn)) return false;
+#endif
     if (!fn || !index || getIfnet()!=fn || isInactive() || !registered() ||
         !__atomic_load_n(&baseAttached,__ATOMIC_ACQUIRE) ||
         __atomic_load_n(&closed,__ATOMIC_ACQUIRE)) return false;
@@ -391,6 +399,12 @@ bool OrchardPeerPort::bindRegistered(UInt32 &progress) {
         index=ifnet_index(fn);
         unit=ifnet_unit(fn);
         if (!index) return false;
+#ifdef ORCHARD_PEER_CHILD_ID
+        // An index and unit can be reused while the worker waits for the
+        // gate. Preserve the original identity before any address change.
+        if (assigned || getIfnet()!=fn) return false;
+        assigned=fn;
+#endif
         bindingStep=Bind::registered;
     } else if (index!=ifnet_index(fn) || unit!=ifnet_unit(fn)) {
         return false;

@@ -33,11 +33,12 @@ void PowerVisit::invalidate() {
     __atomic_add_fetch(&epoch,1,__ATOMIC_ACQ_REL);
 }
 
-PowerVisit::Result PowerVisit::take(IOPCIDevice &pci,IOService &owner,pmu::Status &out) {
+PowerVisit::Result PowerVisit::take(IOPCIDevice &pci,IOService &owner,pmu::Status &out,
+                                    uint64_t began,uint64_t receipt) {
     if (__atomic_exchange_n(&claimed,true,__ATOMIC_ACQ_REL) || !drain.enter()) return Result::refused;
     BoardWindow probe;
-    const auto start=nanoseconds();
-    VisitBudget timeLeft{probe.audit,start,start};
+    if (!began) began=receipt=nanoseconds();
+    VisitBudget timeLeft{probe.audit,began,receipt};
     const auto system=[] { return reinterpret_cast<uintptr_t>(
         __atomic_load_n(&IOMapper::gSystem,__ATOMIC_ACQUIRE)); };
     const MapperBinding binding{system()};

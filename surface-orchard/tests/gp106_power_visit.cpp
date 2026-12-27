@@ -100,6 +100,7 @@ void checkService() {
         }; break;
         }
         const bool registered=service.enroll(f.pci);
+        assert(service.refs==unsigned(registered) && f.pci.refs==service.refs);
         assert(!service.ready() && !service.enroll(f.pci));
         if (registered && i!=15) {
             const auto flags=kIOPMPowerOn|(i==16 ? kIOPMInitialDeviceState : 0);
@@ -118,9 +119,48 @@ void checkService() {
         if (i==10 || i==13) assert(result==Result::cleanupUnconfirmed);
         if (i==12 || i==14) assert(!f.pci.enables);
         assert((f.pci.subscriber!=nullptr)==(i==10));
+        assert(service.refs==unsigned(result==Result::cleanupUnconfirmed) && f.pci.refs==service.refs);
         assert(!f.pci.client && !f.mapper.refs);
         assert(service.finish(f.pci,f.sample)==Result::refused);
     }
+}
+
+void checkRegistration() {
+    for (unsigned i=0;i<8;++i) {
+        Fixture f;
+        OrchardGP106PowerVisit service;
+        IOWorkLoop loop;
+        service.provider=&f.pci;
+        service.loop=&loop;
+        f.pci.transition=nullptr;
+        f.pci.duringInterest=[](void *,IOService *owner,IOPCIDevice *pci) {
+            auto *s=static_cast<OrchardGP106PowerVisit *>(owner);
+            assert(s->refs==1 && pci->refs==1);
+            s->powerStateWillChangeTo(kIOPMPowerOn,kIOPCIDeviceOnState,pci);
+            s->powerStateDidChangeTo(kIOPMPowerOn,kIOPCIDeviceOnState,pci);
+            assert(!s->ready() && !pci->statusCalls);
+        };
+        if (i==1) f.pci.interestResult=0;
+        if (i==2) f.pci.interestResult=kIOPMPowerOn;
+        if (i==3) board_clock::step=250000000;
+        if (i==4) board_clock::back=2;
+        if (i==5) board_clock::back=3;
+        const bool registered=service.enroll(f.pci);
+        assert(registered==(i!=1));
+        if (i==6) service.powerStateDidChangeTo(kIOPMPowerOn,kIOPCIDeviceOnState,&f.pci);
+        if (i==7) {
+            loop.own=true;
+            assert(service.finish(f.pci,f.sample)==Result::cleanupUnconfirmed);
+            assert(service.refs==1 && f.pci.refs==1 && !f.pci.statusCalls);
+            loop.own=false;
+        }
+        const bool accepted=i==0 || i==7;
+        const auto result=service.finish(f.pci,f.sample);
+        assert(result==(accepted ? Result::observed : Result::refused));
+        assert(!f.pci.subscriber && !f.pci.refs && !service.refs && !service.ready());
+        assert(accepted || (!f.pci.statusCalls && !f.pci.opens && f.sample.word==sentinel));
+    }
+    puts("Power registration: eight callback races, clock and ownership cases passed.");
 }
 }
 
@@ -128,6 +168,7 @@ int main() {
     IOMapper system;
     IOMapper::gSystem=&system;
     checkService();
+    checkRegistration();
     Fixture good;
     assert(good.take()==Result::observed && orchard_power_reason(good.sample.word)==OrchardQuiet);
     assert((good.sample.word&0x3ffff)==(63|(89<<9)));
