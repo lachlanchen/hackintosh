@@ -56,7 +56,7 @@ def profile_label(profile):
     try:
         rows = registry("-c", typing_status.CLASS, 1)
         if typing_status.status(rows)[0] == 0 and rows[0]["QuietTimeAfterTyping"] == 400:
-            return "work.cfg (USB station and typing guard)"
+            return "work.cfg or clean.cfg (USB station and typing guard)"
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
     return "USB station (Work or native.cfg; guard not confirmed)"

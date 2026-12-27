@@ -2,6 +2,10 @@
 
 ## Bluetooth system file
 
+**Update:** After First Aid, the separately mounted System volume passed
+verification. See [Bluetooth plugin isolation](#bluetooth-plugin-isolation)
+before planning a repair installation on this machine.
+
 **December 26, 2026, macOS 24G720.** The running station matched the
 plain boot marker and binding-12, not Relay. The Marvell USB controller
 was present while launchd reported repeated bus errors restarting
@@ -99,6 +103,52 @@ For an **attended** maintenance boot on this specific installation:
    still fails, plan a compatible system repair, not an experimental
    USB boot. A backup and clean filesystem metadata alone do not
    demonstrate that the executable is readable and valid.
+
+### Bluetooth plugin isolation
+
+**December 27, Work, macOS 15.7.7 (24G720).** The running system used
+an APFS snapshot. A second, read-only mount of the corresponding sealed
+System volume had the same build, inode and size for `/usr/sbin/bluetoothd`.
+Strict all-architecture verification against Apple's anchor passed there,
+but failed on the running path. One comparison found a single differing
+byte. A later comparison found four differing 4 KiB pages. At that check
+`BlueTool`, `airportd` and `sharingd` matched and verified on both mounts.
+The temporary mount was removed. Current-boot SIGBUS count at inspection:
+zero. This comparison is not a full disk check, nor are the two mounts
+guaranteed to expose identical snapshots.
+
+Work loaded Lilu 1.7.2 and BlueToolFixup 2.6.9. Upstream reports describe
+[Bluetooth APFS page-in failures](https://github.com/acidanthera/BrcmPatchRAM/pull/46)
+and [unintended changes on macOS 15.4+](https://github.com/acidanthera/BrcmPatchRAM/pull/45).
+These are leads, not proof of cause on this build. Neither proposed patch
+was installed. No Apple file, signature policy or crash report was changed.
+
+The separate Kingston entry `clean.cfg` changes only the Enabled flag
+for BlueToolFixup in the 388-file Work profile. The plugin stays on the
+stick but is not selected. No new kernel extension, boot argument, default
+or firmware request. The same automatic station, camera services, Intel
+display and typing guard remain selected. Bluetooth power and audio
+without the plugin need a real test. This option is not a GPU or peer trial.
+
+1. On this original installation only, the maintainer uses
+   `python3 -B tools/stage_clean.py prepare` for the private copy and
+   `publish` once on the affected Work boot with the paired recovery volumes.
+   Use `check` for readback. A failed health check still blocks hardware trials.
+2. After confirmed readback, save work and shut down. Keep Kingston,
+   keyboard base, AC and independent en1 attached. Hold Volume Down on
+   power-on. At GRUB press `c`, enter `configfile /clean.cfg`, then choose
+   macOS and sign in promptly. Leave Camera closed.
+3. The maintainer runs `python3 -B tools/stage_clean.py after`. It requires
+   a different boot, the USB station and 400 ms guard, and a recognized
+   extension inventory without the plugin. It checks strict verification
+   and recent bus errors before requesting controller power, then rechecks
+   after that query. Review service integrity separately from Wi-Fi,
+   controller power, audio and video. Recheck `./orchard bluetooth --health`
+   after normal use. No new crash in a short interval is not proof of repair.
+4. If startup or Bluetooth regresses, return to the unchanged `work.cfg`
+   or ordinary internal boot. Those profiles still include the suspect
+   plugin. Do not promote the change to the internal EFI without evidence
+   of both integrity and working devices.
 
 ### After maintenance
 

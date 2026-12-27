@@ -108,6 +108,11 @@ def check(*, prepare=False, checkpoint=None):
     else:
         print("Different plain boot. A changed boot does not prove a system repair.")
 
+    return observe(data, boot, prepare=prepare)
+
+
+def observe(data, boot, *, prepare):
+    """Read the shared station services after the caller confirms the boot and its baseline."""
     def probe(label, operation):
         try:
             ok = bool(operation())

@@ -40,14 +40,14 @@ not a pairing or audio test. Both color cameras were registered and
 one touchscreen client was active. This boot did not test USB Work,
 enhanced palm rejection or live video.
 
-**Hardware trials remain paused on the original Surface.** A
-[system file verification failure](docs/references/STALLS.md#bluetooth-system-file)
-accompanied repeated Bluetooth crashes on plain macOS. The signature
-still fails after First Aid. Do not boot [Relay](docs/FUSION.md#relay) or repeat firmware
-startup to address this. A powered controller is not a clean integrity
-check. Use `./orchard bluetooth --health`. See the
-[short First Aid guide](docs/FIRST-AID.md) and
-[before/after boot checks](docs/references/STALLS.md#after-maintenance).
+**Bluetooth integrity: hardware trials remain paused.** On Work, Apple's
+`bluetoothd` failed strict verification through the running system but
+passed through a separate read-only mount of the same Mac's System volume.
+The [clean.cfg isolation check](docs/references/STALLS.md#bluetooth-plugin-isolation)
+omits BlueToolFixup on a separate Work copy. It is not a confirmed repair.
+Do not boot [Relay](docs/FUSION.md#relay), repeat firmware startup or
+reinstall macOS based on the live signature failure alone. Check
+`./orchard bluetooth --health` separately from controller power.
 The internal picker, USB Work and Native fallback files and recovery
 copy matched. The [candidate drivers and desktop helpers](docs/FUSION.md#combined-rehearsal)
 were prepared privately for review, **not installed**.

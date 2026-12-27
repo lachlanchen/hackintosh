@@ -100,6 +100,11 @@ def add_profile(usb, installed, trial, files, verify):
     if trial.slug in MENU_REVISIONS:
         if type(trial) is not Choice or MENU_REVISIONS[trial.slug] != trial.revision:
             raise ValueError("The combined entry requires the timed daily menu")
+    elif trial.slug == "clean":
+        from stage_clean import CLEAN, TREE, verify as verify_clean
+        if type(trial) is not Trial or trial != CLEAN or fingerprint(files) != TREE:
+            raise ValueError("Expected the reviewed Bluetooth isolation profile")
+        verify = verify_clean
     elif entry := direct_profiles().get(trial.slug):
         reviewed, expected, verify = entry
         if type(trial) is not type(reviewed) or trial != reviewed or fingerprint(files) != expected:

@@ -49,7 +49,8 @@ class DefaultTests(unittest.TestCase):
             with patch.object(base, "volume_identity", return_value=identity) as mounted, \
                  patch.object(defaults, "BOOT_FILES", boot), \
                  patch.object(defaults,"inventory",side_effect=lambda d: {"work":daily,"native":fallback_files,"one":proposed,
-                              "home":proposed,"wifi":wireless,"share":share,"ready":ready,"peer":peer}.get(d.name,manual)), \
+                              "home":proposed,"wifi":wireless,"share":share,"ready":ready,"peer":peer,
+                              "clean":daily}.get(d.name,manual)), \
                  patch.object(one,"TREE",defaults.fingerprint(proposed)), \
                  patch.object(work,"TREE",defaults.fingerprint(daily)), \
                  patch.object(native,"TREE",defaults.fingerprint(fallback_files)), \
@@ -60,6 +61,19 @@ class DefaultTests(unittest.TestCase):
                 defaults.check_usb(root)
                 self.assertIn("Work, Proof, Step, Bridge, Dock and One payloads matched",out.getvalue())
                 self.assertIn("native.cfg fallback", out.getvalue())
+                import stage_clean as clean
+                shortcut, folder = root/"clean.cfg", root/"SB2/clean"
+                shortcut.write_bytes(clean.CLEAN.shortcut)
+                self.assertRaisesRegex(ValueError, "Incomplete Bluetooth", defaults.check_usb, root)
+                folder.mkdir()
+                self.assertRaisesRegex(ValueError, "clean files", defaults.check_usb, root)
+                with patch.object(clean, "TREE", defaults.fingerprint(daily)):
+                    defaults.check_usb(root, recommend=False)
+                    shortcut.write_bytes(work.WORK.shortcut)
+                    self.assertRaisesRegex(ValueError, "shortcut: clean.cfg", defaults.check_usb, root)
+                shortcut.unlink()
+                self.assertRaisesRegex(ValueError, "Incomplete Bluetooth", defaults.check_usb, root)
+                folder.rmdir()
                 fallback.write_bytes(work.WORK.shortcut)
                 self.assertRaisesRegex(ValueError, "shortcut: native.cfg", defaults.check_usb, root)
                 fallback.write_bytes(native.NATIVE.shortcut)

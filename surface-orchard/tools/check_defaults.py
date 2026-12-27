@@ -124,6 +124,7 @@ def check_usb(usb, *, recommend=True, live=None):
     import stage_dock as dock
     import stage_one as one
     import stage_work as work
+    import stage_clean as clean
     import stage_native as native
     from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS
 
@@ -139,6 +140,14 @@ def check_usb(usb, *, recommend=True, live=None):
             raise ValueError("Need one matching desktop entry for a live check")
     has_cache_check = os.path.lexists(usb / "gpu")
 
+    def isolation_present():
+        pair = [os.path.lexists(p) for p in (usb/"clean.cfg", usb/"SB2"/"clean")]
+        if pair[0] != pair[1]:
+            raise ValueError("Incomplete Bluetooth isolation profile")
+        return pair[0]
+
+    isolation = [clean.CLEAN] if isolation_present() else []
+
     def check_menus():
         for name, expected in BOOT_FILES.items():
             path = usb/name
@@ -153,7 +162,9 @@ def check_usb(usb, *, recommend=True, live=None):
             if not any(entry.slug == "clock" for entry, _, _ in direct):
                 raise ValueError("Optional GPU preflight needs Clock")
             inspect(usb, original[0])
-        for trial in [work.WORK, native.NATIVE, *menus, *(entry[0] for entry in direct)]:
+        if isolation_present() != bool(isolation):
+            raise ValueError("Bluetooth isolation profile changed")
+        for trial in [work.WORK, native.NATIVE, *isolation, *menus, *(entry[0] for entry in direct)]:
             shortcut = usb / (trial.slug + ".cfg")
             if (not shortcut.is_file() or not base.plain(shortcut) or shortcut.stat().st_dev != original[0]
                     or shortcut.read_bytes() != trial.shortcut):
@@ -167,6 +178,8 @@ def check_usb(usb, *, recommend=True, live=None):
         (owner.PROOF, 391, owner.PROOF_TREE), (owner.STEP, 391, owner.STEP_TREE),
         (owner.BRIDGE, 391, owner.BRIDGE_TREE), (dock.DOCK, 391, dock.TREE),
         (one.ONE, 392, one.TREE), *direct]
+    if isolation and live is None:
+        trials.append((clean.CLEAN, 388, clean.TREE))
     for entry, count, expected in [(work.WORK, 388, work.TREE), *trials]:
         directory = usb / "SB2" / entry.slug
         if not directory.is_dir() or directory.resolve(strict=True) != directory or directory.stat().st_dev != original[0]:
@@ -183,6 +196,8 @@ def check_usb(usb, *, recommend=True, live=None):
         return
     print(f"  OK: {len(menus)} reviewed five-second menus default to Work; Work, Proof, Step, Bridge, Dock and One payloads matched.")
     print("  OK: native.cfg fallback shortcut and 385 driver and boot files matched.")
+    if isolation:
+        print("  OK: optional clean.cfg and 388 files matched. Not a default or a hardware trial.")
     if direct:
         print("  OK: direct automatic profiles:", ", ".join(t.slug + ".cfg" for t, _, _ in direct))
         if has_cache_check:
