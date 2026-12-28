@@ -303,10 +303,14 @@ def station_label(data):
 def wifi_status(data):
     """Distinguish independent startup from a manual handoff. Neither proves connectivity."""
     if data.get("fusion_trial") == "auto":
+        # A binary UUID alone cannot distinguish a codeless USB variant.
+        label = station_label(data)
+        if label in ("start.cfg", "start.cfg driver"):
+            label = "Start/Combo/Twin drivers"
         if data.get("marvell_interface_published") is True and data.get("fusion_station"):
-            return automatic_profile(data) + ": native station published. Link and traffic need separate checks."
+            return label + ": native station published. Link and traffic need separate checks."
         step = data.get("auto_start_check")
-        return (station_label(data) + ": AC station startup: " + str(data.get("auto_radio", "unconfirmed"))
+        return (label + ": AC station startup: " + str(data.get("auto_radio", "unconfirmed"))
                 + (f" ({step})" if step else ""))
     if data.get("fusion_trial")=="stopped":
         return "Stopped for this boot. No radio or GPU requests."

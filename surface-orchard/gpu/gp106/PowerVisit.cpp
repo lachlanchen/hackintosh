@@ -115,6 +115,7 @@ PowerVisit::Result PowerVisit::take(IOPCIDevice &pci,IOService &owner,pmu::Statu
         exit==PowerDrain::Exit::ackFailed || exit==PowerDrain::Exit::expired) return Result::cleanupUnconfirmed;
     if (exit!=PowerDrain::Exit::complete || !current()) return Result::interrupted;
     if (!released) return Result::refused;
+    releasedAt=timeLeft.previous;
     out=sample;
     return Result::observed;
 }

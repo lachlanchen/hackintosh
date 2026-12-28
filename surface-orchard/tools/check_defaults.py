@@ -12,7 +12,7 @@ from check_native_startup import startup_profile
 from check_restart import BOOT_FILES
 from check_startup import (COMBO_SCRIPT, EARLY_PENDING, EARLY_USB_PENDING, LEGACY_RADIO, NORMAL_SCRIPT, RADIO,
                            agent, camera_job, early_installed, radio_job)
-from fusion_state import wifi_status
+from fusion_state import station_label, wifi_status
 from native_startup import SCRIPT, trusted
 from normal_front import mounted
 from orchard_postboot import report
@@ -123,9 +123,11 @@ def direct_entries(usb):
     for trial, expected, _ in direct_profiles().values():
         shortcut, folder = usb / (trial.slug + ".cfg"), usb / "SB2" / trial.slug
         if os.path.lexists(shortcut) or os.path.lexists(folder):
-            extra = isinstance(trial, PrimaryTrial) or trial.slug in ("hci", "start", "combo")
+            extra = isinstance(trial, PrimaryTrial) or trial.slug in ("hci", "start", "combo", "twin")
             present.append((trial, 392 if extra else 391, expected))
     slugs = {trial.slug for trial, _, _ in present}
+    if "twin" in slugs and "combo" not in slugs:
+        raise ValueError("Twin requires the Combo fallback")
     if "combo" in slugs and "start" not in slugs:
         raise ValueError("Combo requires the Start fallback")
     if "start" in slugs and "hci" not in slugs:
@@ -147,12 +149,17 @@ def mesh_variant(direct):
 
 def start_variant(direct):
     from camera_runtime import registry
-    from surface_bluetooth import CONFIGURED, interfaces, selection
+    from surface_bluetooth import CONFIGURED, interfaces, legacy_label, selection
     ports = registry("-c", "AppleUSBHostPort", 3)
     match = selection(ports)
     if match == "selected":
         return []
     variant = [row for row in direct if row[0].slug == "combo"]
+    if match == "twin":
+        twin = [row for row in direct if row[0].slug == "twin"]
+        if len(twin) != 1 or len(variant) != 1 or legacy_label(ports, registry("-c", "IOUSBDevice", 1)) != "matched":
+            raise ValueError("Need both HS06 labels and the matching Twin and Combo recovery files")
+        return variant + twin
     if match != "composite" or len(variant) != 1 or interfaces(ports) != CONFIGURED:
         raise ValueError("No matching Start/Combo controller and recovery files")
     return variant
@@ -257,7 +264,9 @@ def check_usb(usb, *, recommend=True, live=None):
             print("Peer: macOS progress-bar stall reported. Do not retry that profile.")
         if direct[-1][0].slug in ("run", "visit", "steady"):
             print("Run, Visit and Steady: desktop stalls reported. Do not retry peer startup.")
-        if preferred and preferred.slug == "combo":
+        if preferred and preferred.slug == "twin":
+            print("Twin tests the legacy USB label. Verify with python3 -B tools/stage_combo.py check --twin")
+        elif preferred and preferred.slug == "combo":
             print("Combo is a USB configuration test. Verify with python3 -B tools/stage_combo.py check")
         elif preferred and preferred.slug == "start":
             print("Start is an optional AC trial. Verify with python3 -B tools/stage_start.py check")
@@ -333,6 +342,9 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
     elif status == "native":
         print("Running: native USB trial marker, not the direct-start marker.")
     elif data.get("fusion_trial"):
+        if data["fusion_trial"] == "auto" and station_label(data) in ("start.cfg", "start.cfg driver"):
+            from surface_orchard import start_label
+            print("USB profile:", start_label())
         print("Running:", wifi_status(data))
     elif data.get("compute_trial"):
         print("Running: GPU test profile. It does not enable the normal radio and camera pair.")

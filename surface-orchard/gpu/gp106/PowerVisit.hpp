@@ -20,6 +20,7 @@ struct VisitBudget {
 class PowerVisit final {
     PowerDrain drain;
     alignas(8) uint64_t epoch=1;
+    uint64_t releasedAt=0;
     bool claimed=false;
 public:
     PowerVisit()=default;
@@ -28,6 +29,8 @@ public:
     enum class Result { refused, interrupted, cleanupUnconfirmed, observed };
     unsigned willChange();
     void invalidate();
+    // Serialized worker only, after take() reports a released sample.
+    uint64_t releaseTime() const { return releasedAt; }
     [[nodiscard]] Result take(IOPCIDevice &, IOService &, pmu::Status &, uint64_t began=0, uint64_t receipt=0);
 };
 }

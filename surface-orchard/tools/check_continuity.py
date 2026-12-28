@@ -455,7 +455,7 @@ def observe(*, events=False, handoff_only=False):
     healthy = bool(boot) and bluetooth_health.check(boot)
     original = station()
     port = usb()
-    check_power = healthy and visible and port in ("original", "selected", "composite")
+    check_power = healthy and visible and port in ("original", "selected", "composite", "twin")
     powered = peer.powered_controller() if check_power else None
     first = listeners() if handoff_only else None
     processes = agents()

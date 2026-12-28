@@ -81,13 +81,15 @@ def hci_connected():
 def controller():
     """Explicit power check. Never start firmware or toggle a Bluetooth device."""
     from check_airdrop import powered_controller, registry
-    from surface_bluetooth import interfaces, selection
+    from surface_bluetooth import interfaces, legacy_label, selection
     ports=lambda: registry("-c","AppleUSBHostPort",3)
     snapshot=ports()
     before=selection(snapshot)
     print("Surface USB HCI match:",before)
-    if before not in ("original","selected","composite"):
+    if before not in ("original","selected","composite","twin"):
         return 77
+    if before in ("composite", "twin"):
+        print("HS06 legacy USB label:", legacy_label(snapshot, registry("-c","IOUSBDevice",1)))
     power=powered_controller(diagnostic=True)
     after=ports()
     if selection(after)!=before:

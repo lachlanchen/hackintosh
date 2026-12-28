@@ -3552,7 +3552,10 @@ succeed. This readback issues no second request. It is local evidence,
 not proof of synchronization, file delivery or clipboard exchange.
 
 The optional `--finder` on this same request checks the Apple-signed
-AirDrop launcher and powered controller before starting. Two matching
+AirDrop launcher and powered controller before graphics and thermal
+sampling, and checks for the same powered controller again afterwards.
+Combo had two USB interfaces but no Bluetooth power. That case now
+stops before the additional sampling or any peer submission. Two matching
 observations of the offer or claim, finished worker, two roles and
 wireless medium precede opening Finder. The helper checks the original
 camera state, Bluetooth controller, link and peer again before opening.

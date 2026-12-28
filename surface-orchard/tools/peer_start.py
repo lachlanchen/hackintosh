@@ -287,9 +287,13 @@ def run(usb=None, *, start=False, finder=False, local=False):
         require(air.observe(station_only=True, expected_link=original[1], require_home=True) == 0,
                 "No eligible 20 MHz channel. No peer request sent.")
         station = original[0]
+        # A visible HCI may still be powered off after a BlueTool timeout.
+        # Avoid graphics/thermal sampling when Finder cannot run this trial.
+        bt = finder_preflight() if finder else None
         graphics_health.trial_check(station[0])
         ir.attend()
-        bt = finder_preflight() if finder else None
+        if finder:
+            require(finder_preflight() == bt, "Bluetooth changed during preflight. No peer request sent.")
         require(current() == original and lease.base.mounted_identity(mounts) == pair and
                 reader(lease.base.ROOT, original[3]) == helper, "Station, helper or recovery drive changed")
         request = prompt_helper(helper, local=local, profile=original[3])

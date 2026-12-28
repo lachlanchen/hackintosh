@@ -12,6 +12,7 @@ inline uint64_t step=1;
 inline unsigned calls=0,back=0;
 #ifdef ORCHARD_POWER_VISIT
 inline void (*sleep)(unsigned)=nullptr;
+inline unsigned regressAt=0;
 #endif
 #ifdef ORCHARD_ROM_PASSES
 inline unsigned jumpAt=0;
@@ -33,6 +34,9 @@ inline void clock_get_uptime(uint64_t *result) {
     using namespace board_clock;
     ++calls;
     *result=(calls==back) ? 0 : calls*step;
+#ifdef ORCHARD_POWER_VISIT
+    if (calls==regressAt && calls>2) *result-=2*step;
+#endif
 #ifdef ORCHARD_ROM_PASSES
     if (jumpAt && calls>=jumpAt) *result+=2000000000ULL;
 #endif

@@ -455,6 +455,15 @@ class Desktop(unittest.TestCase):
                 run.assert_not_called()
                 current.return_value = snapshot
                 graphics.assert_not_called()
+                with patch.object(request, "finder_preflight", side_effect=ValueError("powered off")):
+                    self.assertRaisesRegex(ValueError, "powered off", request.run, root, start=True, finder=True)
+                    graphics.assert_not_called()
+                    dispatch.assert_not_called()
+                with patch.object(request, "finder_preflight", side_effect=[30, 31]):
+                    self.assertRaisesRegex(ValueError, "Bluetooth changed", request.run, root, start=True, finder=True)
+                    graphics.assert_called_once_with("boot")
+                    dispatch.assert_not_called()
+                graphics.reset_mock()
                 graphics.side_effect = ValueError("graphics")
                 self.assertRaisesRegex(ValueError, "graphics", request.run, root, start=True)
                 graphics.assert_called_once_with("boot")

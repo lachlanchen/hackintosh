@@ -15,6 +15,58 @@ import stage_wireless
 
 
 class MeshProfile(unittest.TestCase):
+    def test_twin_preserves_usb_descriptors_and_other_files(self):
+        bt = mesh.bt
+        source = {str(i): "same" for i in range(391)} | {bt.PLIST: sha256(bt.payload()).hexdigest()}
+        raw = bt.payload(composite=True, twin=True)
+        expected = source | {bt.PLIST: sha256(raw).hexdigest()}
+        with patch.object(mesh, "START_TREE", mesh.fingerprint(source)), \
+             patch.object(mesh, "TWIN_TREE", mesh.fingerprint(expected)):
+            self.assertEqual(combo.project(source, twin=True), (expected, raw))
+            self.assertRaises(ValueError, combo.project, expected, twin=True)
+        self.assertRaises(ValueError, bt.payload, twin=True)
+        twin = plistlib.loads(raw)
+        personalities = twin["IOKitPersonalities"]
+        legacy = personalities.pop("Surface Book 2 legacy HCI")
+        self.assertEqual(legacy["IOProviderClass"], "IOUSBDevice")
+        self.assertEqual(legacy["IOProviderMergeProperties"], {"USB Product Name":bt.HCI, bt.MARKER:bt.TWIN_MARKER})
+        self.assertEqual(legacy["IOPropertyMatch"], bt.PROPERTIES | {"USB Product Name":bt.PRODUCT,
+                                                                  "kUSBProductString":bt.PRODUCT})
+        self.assertTrue(bt.MATCH.items() <= legacy.items())
+        host = personalities["Surface Book 2 internal HCI"]["IOProviderMergeProperties"]
+        self.assertEqual(host[bt.MARKER], bt.TWIN_MARKER)
+        host[bt.MARKER] = bt.COMBO_MARKER
+        self.assertEqual(twin, plistlib.loads(bt.payload(composite=True)))
+        self.assertEqual(stage_wireless.desktop("twin.cfg"), (mesh.TWIN, mesh.check_twin))
+
+    def test_twin_requires_reciprocal_alias_and_correct_labels(self):
+        bt = mesh.bt
+        child = dict(IOObjectClass="IOUSBHostInterface", bInterfaceNumber=0, bConfigurationValue=1,
+                     bInterfaceClass=224, bInterfaceSubClass=1, bInterfaceProtocol=1)
+        common = bt.MATCH | bt.PROPERTIES | {"USB Product Name":bt.HCI, bt.MARKER:bt.TWIN_MARKER,
+                                            "kUSBCurrentConfiguration":1}
+        host = common | dict(IOObjectClass="IOUSBHostDevice", IORegistryEntryID=1,
+                             IOServiceLegacyMatchingRegistryID=2,
+                             IORegistryEntryChildren=[child,child | {"bInterfaceNumber":1}])
+        ports = [dict(IOObjectClass="AppleUSB20XHCIPort", IORegistryEntryName="HS06",
+                      UsbConnector=255, locationID=bt.PORT, IORegistryEntryChildren=[host])]
+        alias = common | dict(IOObjectClass="AppleUSBDevice", IORegistryEntryID=2,
+                              AppleUSBAlternateServiceRegistryID=1, kUSBProductString=bt.PRODUCT)
+        self.assertEqual(bt.legacy_label(ports, [alias]), "matched")
+        for bad in ([], [alias, alias], [alias | {"AppleUSBAlternateServiceRegistryID":True}],
+                    [alias | {"IORegistryEntryID":3}], [alias | {"locationID":1}],
+                    [alias | {"kUSBProductString":bt.HCI}], [alias | {"idVendor":0}]):
+            self.assertEqual(bt.legacy_label(ports, bad), "unconfirmed")
+        variants = [(mesh.COMBO,392,mesh.COMBO_TREE), (mesh.TWIN,392,mesh.TWIN_TREE)]
+        with patch("camera_runtime.registry", side_effect=[ports,[alias],ports, [alias,alias]]):
+            self.assertEqual(mesh.defaults.start_variant(variants), variants)
+            self.assertRaises(ValueError, mesh.defaults.start_variant, variants)
+        host[bt.MARKER] = bt.COMBO_MARKER
+        self.assertEqual(bt.legacy_label(ports, [alias]), "unconfirmed")
+        alias.pop(bt.MARKER)
+        alias["USB Product Name"] = bt.PRODUCT
+        self.assertEqual(bt.legacy_label(ports, [alias]), "original")
+
     def test_combo_changes_only_one_codeless_plist(self):
         bt = mesh.bt
         original = {str(i): "same" for i in range(391)} | {bt.PLIST: sha256(bt.payload()).hexdigest()}
@@ -59,7 +111,13 @@ class MeshProfile(unittest.TestCase):
 
     def test_label_does_not_infer_shortcut_from_executable(self):
         import surface_orchard
+        from fusion_state import wifi_status
+        self.assertIn("Start/Combo/Twin drivers", wifi_status({"fusion_trial":"auto",
+                                                              "auto_station_family":"start.cfg"}))
         with patch("camera_runtime.registry", return_value=[]), patch("surface_bluetooth.selection") as match:
+            for kind, label in (("composite","combo.cfg"), ("twin","twin.cfg"), ("selected","start.cfg")):
+                match.return_value = kind
+                self.assertTrue(surface_orchard.start_label().startswith(label))
             match.return_value = "selected"
             self.assertTrue(surface_orchard.mesh_label().startswith("hci.cfg"))
             for value in ("absent","original","ambiguous"):

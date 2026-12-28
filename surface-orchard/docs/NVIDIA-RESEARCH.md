@@ -4932,6 +4932,16 @@ This object was not loaded or included in [Combo](FUSION.md#combo).
 No physical status result, GPU workload, CUDA or NVML support follows
 from these checks.
 
+**December 28, release timing.** The serialized power visit now carries
+the last successful PCI release timestamp into the service cleanup.
+Previously a small regression between the final read and deregistration
+could remain later than the initial worker poll. A new one-tick rollback
+test withholds the sample even when all resources were released. Eleven
+worker cases and the fault sweeps passed under both sanitizer builds.
+Two kernel objects matched and retained the same 308 verified imports.
+This remains an isolated build. The Combo and Twin boot drivers are
+unchanged; neither the link speed nor mapped BAR sizes are a compute test.
+
 #### Peer board copies
 
 **Historical route: [Steady](FUSION.md#steady).** This diagnostic

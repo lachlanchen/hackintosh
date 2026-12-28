@@ -1,5 +1,48 @@
 # One boot for three attended tests
 
+## Twin
+
+**December 28, 2026, Kingston only.** Combo booted successfully from the
+repaired drive. The Marvell station joined on channel 36 and returned 200
+on an interface-bound HTTPS request. The independent route stayed primary.
+The first observed Orchard power-on request came about 109 seconds after
+boot. The [new system job](DAILY-USE.md#pre-login-wi-fi) was installed
+after this measurement. Earlier power and automatic join remain untested.
+
+On Combo both interfaces of the internal Bluetooth controller appeared
+without an auxiliary USB opener. Apple selected USB and passed strict file
+verification, but BlueTool timed out. A power-on request and a separate
+temporary firmware-boot opt-out did not bring up Bluetooth. The temporary
+file was removed. Do not install a service restart loop.
+
+The host and legacy USB entries reference each other by registry ID, but
+only the host reported the HCI label. A live legacy name request was
+refused with unchanged readback. Twin uses a second codeless match for
+the same built-in Marvell device via AppleUSBMergeNub. It preserves the
+real USB vendor, device and revision IDs, original product descriptor,
+HS06 composite setup and all executables. Only the Bluetooth plist
+differs from Combo. This is a hypothesis about selection, **not** proof
+of a working controller. Seven synthetic firmware cases passed. The new
+shortcut and all 392 profile files, the previous boot entries and the
+1,042 recovery files were verified by readback on the paired volumes.
+
+For this Surface only, follow the Combo shutdown procedure below, but run
+`configfile /twin.cfg`. No second key or firmware reader. The unchanged
+`configfile /combo.cfg` is the fallback. Verify the host marker in
+`./orchard startup`, then run `./orchard bluetooth --health` before
+`./orchard bluetooth --controller`. The legacy label must be `matched`,
+both interfaces present and power on. Hardware testing still needs an
+attended, stable desktop and independently verified recovery. The local
+maintainer check is `python3 -B tools/stage_combo.py check --twin`.
+
+Combo advertised both color formats and the locked IR format. Touch had
+one client and the 400 ms typing guard was present. The first-minute
+AirDrop event reported missing capability. The joined station passed
+`./orchard peer-start` without submitting a request; no AWDL port or
+clipboard transfer was confirmed. The GP106 PCIe link was present at
+8 GT/s x4 and the observer was ready, but no GTX transaction was issued.
+Twin leaves peer, IR and GTX activation manual.
+
 ## Combo
 
 **December 28, 2026, USB only.** The plain startup job stopped at

@@ -162,15 +162,21 @@ void checkPolling() {
 
 void checkWorker() {
     static unsigned mode, sleeps;
-    for (mode=0;mode<10;++mode) {
+    static unsigned beforeDeregister;
+    for (mode=0;mode<11;++mode) {
         Fixture f;
         OrchardGP106PowerVisit service;
         IOWorkLoop loop;
         service.provider=&f.pci;
         service.loop=&loop;
         sleeps=0;
+        // Regress by one tick across the successful release -> deregister
+        // boundary. This reading is still later than the last owner poll.
+        board_clock::regressAt=mode==10 ? beforeDeregister : 0;
         f.pci.transition=[](unsigned stage) {
             if (stage!=4) return;
+            if (mode==0) beforeDeregister=board_clock::calls;
+            if (mode==10) assert(beforeDeregister>2 && board_clock::calls==beforeDeregister);
             if (mode==6) board_clock::step=250000000;
             if (mode==7) board_clock::back=board_clock::calls+1;
         };
@@ -190,7 +196,8 @@ void checkWorker() {
         };
         const auto result=service.observe(f.pci,f.sample);
         board_clock::sleep=nullptr;
-        const bool opened=mode==0 || mode==4 || mode==6 || mode==7;
+        board_clock::regressAt=0;
+        const bool opened=mode==0 || mode==4 || mode==6 || mode==7 || mode==10;
         const auto expected=mode==0 ? Result::observed : mode==4 ? Result::cleanupUnconfirmed :
                             opened ? Result::interrupted : Result::refused;
         assert(result==expected);
@@ -201,7 +208,7 @@ void checkWorker() {
         assert(f.pci.refs==unsigned(mode==4) && service.refs==f.pci.refs);
         assert(service.observe(f.pci,f.sample)==Result::refused);
     }
-    puts("Power worker: ten single-open, cancellation, wait and cleanup cases passed.");
+    puts("Power worker: eleven single-open, cancellation, wait and cleanup cases passed.");
 }
 
 void checkRegistration() {

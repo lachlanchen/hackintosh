@@ -49,6 +49,53 @@ also defaults to that loader. Pressing A selects manual diagnostics,
   This tested the receiver, not a scene, streaming or facial authentication.
   No daily infrared stream. Keep the emitter off.
 
+## Pre-login Wi-Fi
+
+**December 28, 24G720.** On Combo, the Marvell driver initialized about
+21 seconds after boot. The Apple power-on request came from OrchardWiFi
+about 109 seconds after boot. On this machine the new opt-in
+[launchd helper](../radio/BootPower.swift) is installed for the next
+boot, without replacing the menu or firmware job. It is a separate
+system preference, not controlled by Turn On Wi-Fi at Login.
+
+It uses the same accepted driver builds and native station checks as
+the menu. On AC, before a console user signs in, two stable off samples
+on the same CoreWLAN service can trigger one power-on request. No scan,
+password, network selection, Bluetooth restart or firmware upload.
+The service stops at login, a changed station or 180 seconds of uptime.
+The original login menu remains the fallback. It cannot repair a missing
+station or guarantee that a saved network is accessible before login.
+
+The [installer](../tools/boot_power.py) accepts the exact signed helper
+reproduced by two local builds, not arbitrary replacements. Run it as
+the desktop user; installing and rolling back need an existing sudo session.
+For this workspace with the original Xcode and the macOS 15.2 SDK:
+
+```sh
+work=$(mktemp -d build/boot-power.XXXXXXXX)
+xcrun swiftc -swift-version 5 -O -warnings-as-errors -framework IOKit -framework CoreWLAN \
+  menu/StationLink.swift menu/AutoJoin.swift menu/NativePower.swift radio/BootPower.swift \
+  -o "$work/boot-power"
+codesign --sign - --identifier art.lazying.surface-orchard.boot-power "$work/boot-power"
+"$work/boot-power" --inspect
+```
+
+Use `python3 -B tools/boot_power.py enable "$work/boot-power"` only once,
+on the tested system. It never loads a job or requests power at install
+time. A different build must be reviewed separately. Verify installation
+and actual startup independently:
+
+```sh
+python3 -B tools/boot_power.py check
+launchctl print system/art.lazying.surface-orchard.boot-power
+./orchard wifi-link --https
+```
+
+The second command is meaningful only after a reboot. Check the time
+and issuer of the first power request separately from successful join
+and HTTPS. To remove the two reviewed files for the next boot, use
+`python3 -B tools/boot_power.py rollback`. The login menu stays installed.
+
 ## Bluetooth at boot
 
 **December 27.** There are three distinct checks: the shared station

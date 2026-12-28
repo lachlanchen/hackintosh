@@ -13,6 +13,7 @@ MARKER = "OrchardInternalHCI"
 PLUGIN = "as.acidanthera.BlueToolFixup"
 COMPOSITE = "com.apple.driver.usb.AppleUSBHostCompositeDevice"
 COMBO_MARKER = "hs06-composite-v1"
+TWIN_MARKER = "hs06-twin-v1"
 CONFIGURED = "configuration 1, HCI and audio present"
 
 
@@ -29,7 +30,7 @@ def plugin_loaded(output):
     return bool(rows)
 
 
-def payload(*, composite=False):
+def payload(*, composite=False, twin=False):
     # Codeless. Match the observed internal device, not Bluetooth devices in
     # general. Do not change USB descriptors, device IDs, entitlements or power.
     name = BUNDLE.split(".")[0]
@@ -38,6 +39,8 @@ def payload(*, composite=False):
                        IOPropertyMatch=PROPERTIES | {"USB Product Name":PRODUCT},
                        IOProviderMergeProperties={"USB Product Name":HCI,MARKER:"hs06-v1"})
     personalities = {"Surface Book 2 internal HCI": personality}
+    if twin and not composite:
+        raise ValueError("The legacy alias requires composite configuration")
     if composite:
         # The device reports wireless class 0xe0, not the composite driver's
         # usual class zero. Match the physical device regardless of whether
@@ -46,6 +49,15 @@ def payload(*, composite=False):
         personalities["Surface Book 2 HS06 configuration"] = dict(
             MATCH, CFBundleIdentifier=COMPOSITE, IOClass="AppleUSBHostCompositeDevice",
             IOProviderClass="IOUSBHostDevice", IOPropertyMatch=PROPERTIES.copy())
+    if twin:
+        # AppleUSBDevice is a separate legacy registry view. The host
+        # properties do not propagate to it even on the same HS06 port.
+        personality["IOProviderMergeProperties"][MARKER] = TWIN_MARKER
+        personalities["Surface Book 2 legacy HCI"] = dict(
+            MATCH, CFBundleIdentifier="com.apple.driver.AppleUSBMergeNub",
+            IOClass="AppleUSBMergeNub", IOProviderClass="IOUSBDevice",
+            IOPropertyMatch=PROPERTIES | {"USB Product Name":PRODUCT, "kUSBProductString":PRODUCT},
+            IOProviderMergeProperties={"USB Product Name":HCI, MARKER:TWIN_MARKER})
     return plistlib.dumps(dict(CFBundleIdentifier="art.lazying.driver."+name,
                                CFBundleName=name,CFBundleInfoDictionaryVersion="6.0",
                                CFBundlePackageType="KEXT", CFBundleVersion="1.0.0",
@@ -92,12 +104,41 @@ def selection(ports):
         return "selected"
     if node.get("USB Product Name")==HCI and node.get(MARKER)==COMBO_MARKER:
         return "composite"
+    if node.get("USB Product Name")==HCI and node.get(MARKER)==TWIN_MARKER:
+        return "twin"
+    return "unconfirmed"
+
+
+def legacy_label(ports, aliases):
+    """Require both registry views to identify the same physical HS06."""
+    if selection(ports) not in ("composite", "twin") or interfaces(ports) != CONFIGURED:
+        return "unconfirmed"
+    host, = [n for p in ports for n in p.get("IORegistryEntryChildren", [])
+             if n.get("idVendor") == MATCH["idVendor"] and n.get("idProduct") == MATCH["idProduct"]]
+    matches = [n for n in aliases if n.get("idVendor") == MATCH["idVendor"] and
+               n.get("idProduct") == MATCH["idProduct"]]
+    if len(matches) != 1:
+        return "unconfirmed"
+    alias, = matches
+    a, b = host.get("IORegistryEntryID"), alias.get("IORegistryEntryID")
+    if type(a) is not int or type(b) is not int or min(a, b) <= 0 or a == b:
+        return "unconfirmed"
+    expected = MATCH | PROPERTIES | {"IOObjectClass":"AppleUSBDevice", "kUSBCurrentConfiguration":1,
+                                      "kUSBProductString":PRODUCT, "AppleUSBAlternateServiceRegistryID":a}
+    reference = host.get("IOServiceLegacyMatchingRegistryID")
+    if (type(reference) is not int or reference != b or
+            any(type(alias.get(k)) is not type(v) or alias[k] != v for k, v in expected.items())):
+        return "unconfirmed"
+    if alias.get("USB Product Name") == PRODUCT and MARKER not in alias:
+        return "original"
+    if host[MARKER] == TWIN_MARKER and alias.get("USB Product Name") == HCI and alias.get(MARKER) == TWIN_MARKER:
+        return "matched"
     return "unconfirmed"
 
 
 def interfaces(ports):
     """Distinguish USB setup from Apple's controller selection and actual power."""
-    if selection(ports) not in ("original", "selected", "composite"):
+    if selection(ports) not in ("original", "selected", "composite", "twin"):
         return "unconfirmed"
     device, = [n for p in ports for n in p.get("IORegistryEntryChildren", [])
                if n.get("idVendor") == MATCH["idVendor"] and n.get("idProduct") == MATCH["idProduct"]]

@@ -1,4 +1,4 @@
-"""Isolated USB-only Start variant. Never change a running driver or normal boot."""
+"""USB-only Start variants. Never change a running driver or normal boot."""
 import argparse
 import os
 import shutil
@@ -10,23 +10,23 @@ from uuid import UUID
 import stage_mesh as mesh
 import stage_start as start
 import station_update as station
-from fusion_state import require
+from fusion_state import automatic_profile, require
 from stage_daily import add_profile, fingerprint
 from update_camera_app import exchange
 
 
-def project(original):
+def project(original, *, twin=False):
     bt = mesh.bt
     require(len(original) == 392 and fingerprint(original) == mesh.START_TREE and
             original.get(bt.PLIST) == mesh.sha256(bt.payload()).hexdigest(), "Unexpected Start source")
-    payload = bt.payload(composite=True)
+    payload = bt.payload(composite=True, twin=twin)
     files = original | {bt.PLIST: mesh.sha256(payload).hexdigest()}
-    require(fingerprint(files) == mesh.COMBO_TREE, "Unreviewed USB configuration")
+    require(fingerprint(files) == (mesh.TWIN_TREE if twin else mesh.COMBO_TREE), "Unreviewed USB configuration")
     return files, payload
 
 
-def prepare(original, files, payload):
-    source, target = mesh.START.profile, mesh.COMBO.profile
+def prepare(original, files, payload, trial, verify):
+    source, target = mesh.START.profile, trial.profile
     start.verify(source, original)
     if not os.path.lexists(target):
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
@@ -34,10 +34,10 @@ def prepare(original, files, payload):
             shutil.copytree(source, dest, symlinks=True, copy_function=shutil.copyfile)
             mesh.check_start(dest, original)
             (dest/mesh.bt.PLIST).write_bytes(payload)
-            mesh.check_combo(dest, files)
+            verify(dest, files)
             mesh.lease.base.validation(dest)
             exchange(dest, target, exclusive=True)
-    mesh.check_combo(target, files)
+    verify(target, files)
 
 
 def maintenance():
@@ -65,37 +65,68 @@ def maintenance():
     return identity
 
 
-def main(action):
+def combo_desktop():
+    from camera_runtime import registry
+    from check_airdrop import linked_port
+    import boot_power
+    data = station.report()
+    require(data.get("ac_power") is True and data.get("fusion_trial") == "auto"
+            and automatic_profile(data) == "start.cfg"
+            and data.get("marvell_interface_published") is True and data.get("marvell_bluetooth_usb") is True
+            and station.route_present() and station.radio_job(), "Need a working Combo station")
+    ports = registry("-c", "AppleUSBHostPort", 3)
+    require(mesh.bt.selection(ports) == "composite" and
+            mesh.bt.legacy_label(ports, registry("-c", "IOUSBDevice", 1)) == "original",
+            "Need the observed difference between USB views")
+    link = linked_port(registry("-c", "MarvellW8897Controller", 6))
+    require(link and mesh.defaults.bluetooth_health.check(data["boot_session"]) and
+            mesh.defaults.menu(start=True) and mesh.defaults.login_power() is not False and
+            mesh.defaults.touch() and mesh.defaults.camera_job() and
+            mesh.defaults.verify_stream_release(mesh.defaults.PASSIVE_RELEASES), "Check current Combo services")
+    boot_power.run("check")
+    return data["boot_session"], link
+
+
+def main(action, *, twin=False):
     require(action in ("prepare", "publish", "check") and
             mesh.lease.receipt.cover.checked_workspace() == mesh.COMBO.profile.parent and
             subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"]).strip() == b"24G720",
             "Expected the original desktop on build 24G720")
     original = mesh.inventory(mesh.START.profile)
-    files, payload = project(original)
+    files, payload = project(original, twin=twin)
+    trial, verify = (mesh.TWIN, mesh.check_twin) if twin else (mesh.COMBO, mesh.check_combo)
+    if twin:
+        fallback, _ = project(original)
+        mesh.check_combo(mesh.COMBO.profile, fallback)
     for name in start.CLIENTS:
         start.helper(name)
     if action == "prepare":
-        prepare(original, files, payload)
-        print("Private Combo profile verified. Only the HS06 personality file changed.")
+        prepare(original, files, payload, trial, verify)
+        print(f"Private {trial.slug} profile verified. Only the HS06 personality file changed.")
         return
     mesh.check_start(mesh.START.profile, original)
-    mesh.check_combo(mesh.COMBO.profile, files)
+    verify(trial.profile, files)
     pair = mesh.stage_clean.paired()
     usb, root = pair[0]
     if action == "publish":
-        initial = maintenance()
+        gate = combo_desktop if twin else maintenance
+        initial = gate()
         mesh.defaults.check_usb(usb, recommend=False)
         mesh.lease.checked_entry(usb, mesh.START, original, mesh.check_start)
-        require(mesh.stage_clean.paired() == pair and maintenance() == initial, "Mount or startup changed")
-        add_profile(usb, root, mesh.COMBO, files, mesh.check_combo)
+        if twin:
+            mesh.lease.checked_entry(usb, mesh.COMBO, fallback, mesh.check_combo)
+        require(mesh.stage_clean.paired() == pair and gate() == initial, "Mount or startup changed")
+        add_profile(usb, root, trial, files, verify)
     mesh.stage_clean.verify_inputs(usb, root)
-    mesh.lease.checked_entry(usb, mesh.COMBO, files, mesh.check_combo)
+    mesh.lease.checked_entry(usb, trial, files, verify)
     mesh.defaults.check_usb(usb, recommend=False)
     require(mesh.stage_clean.paired() == pair, "Recovery identity changed")
-    print("Combo, fallback and recovery read back. No hardware trial or boot selection.")
+    print(f"{trial.slug}, fallback and recovery read back. No hardware trial or boot selection.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("action", choices=("prepare", "publish", "check"))
-    main(parser.parse_args().action)
+    parser.add_argument("--twin", action="store_true", help="Check both HS06 registry views")
+    args = parser.parse_args()
+    main(args.action, twin=args.twin)

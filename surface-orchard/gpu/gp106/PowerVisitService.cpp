@@ -130,7 +130,8 @@ orchard::pascal::frame::PowerVisit::Result OrchardGP106PowerVisit::finish(
     }
     if (result==Result::observed) {
         const auto after=visitTime();
-        if (before<lastPoll || after<before || after-began>=250000000 ||
+        if (visit.releaseTime()<lastPoll || before<visit.releaseTime() ||
+            after<before || after-began>=250000000 ||
             !matches(&pci) || isInactive() || pci.isInactive() || pci.isOpen() ||
             !advance(working,done)) result=Result::interrupted;
         else out=sample;
