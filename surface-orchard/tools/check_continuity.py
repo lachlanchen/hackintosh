@@ -14,7 +14,7 @@ import bluetooth_health
 import check_airdrop as peer
 import check_bluetooth as bt
 from apple_preference import boolean
-from surface_bluetooth import selection
+from surface_bluetooth import KNOWN, selection
 
 PREF = Path("/Library/Preferences/com.apple.MobileBluetooth.debug.plist")
 AGENTS = ("com.apple.sharingd", "com.apple.rapportd", "com.apple.coreservices.useractivityd")
@@ -34,6 +34,8 @@ STARTUP_EVENTS = {
     "firmware timeout": "bluetool timed out running boot script!",
     "boot script completed": "bluetool finished running boot script",
     "init script completed": "bluetool finished running init script",
+    "vendor version request failed": "vsc read verbose config version info failed",
+    "HCI initialization restart (108)": 'reason=108, context="hci initialization failed"',
     "Marvell external match rejected": "idvendor = 0x1286, idproduct = 0x204c -- not broadcom",
     "USB lookup timeout": "still cannot find usb bluetooth controller after 15 seconds",
 }
@@ -92,7 +94,7 @@ def startup(pid):
     end = min(start + timedelta(seconds=60), datetime.now())
     if end <= start:
         return None
-    terms = " OR ".join(f'eventMessage CONTAINS[c] "{needle}"' for needle in EVENTS.values())
+    terms = " OR ".join(f'eventMessage CONTAINS[c] {json.dumps(needle)}' for needle in EVENTS.values())
     predicate = f'processID == {pid} AND subsystem == "com.apple.bluetooth" AND ({terms})'
     raw = read("/usr/bin/log", "show", "--start", str(start), "--end", str(end.replace(microsecond=0)),
                "--style", "ndjson",
@@ -455,7 +457,7 @@ def observe(*, events=False, handoff_only=False):
     healthy = bool(boot) and bluetooth_health.check(boot)
     original = station()
     port = usb()
-    check_power = healthy and visible and port in ("original", "selected", "composite", "twin")
+    check_power = healthy and visible and port in KNOWN
     powered = peer.powered_controller() if check_power else None
     first = listeners() if handoff_only else None
     processes = agents()

@@ -7,11 +7,13 @@ import plistlib
 import stat
 import subprocess
 import tempfile
+from uuid import uuid4
 
 LABEL = "art.lazying.surface-orchard.boot-power"
 HELPER = Path("/Library/Application Support/SurfaceOrchard/boot-power")
 JOB = Path("/Library/LaunchDaemons") / (LABEL + ".plist")
-PIN = "f4a970a9c1eb95dd2e140588910743d1b62ab0e18ccd9df3b4e2a2e166d42936"
+FIRST = "f4a970a9c1eb95dd2e140588910743d1b62ab0e18ccd9df3b4e2a2e166d42936"
+PIN = "f48dce7d2ba155fc0cebb4b1ab3350b12211d9c3a69265fd4716d045ae3f35be"
 
 
 def job():
@@ -36,8 +38,22 @@ def admin(*args):
     subprocess.run(["/usr/bin/sudo", "-n", *args], check=True, timeout=15)
 
 
+def swap(source, previous, new):
+    stage = HELPER.with_name(".boot-power-" + uuid4().hex)
+    verify(HELPER, previous, 0o755)
+    admin("/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "755", source, stage)
+    try:
+        verify(stage, new, 0o755)
+        verify(HELPER, previous, 0o755)
+        admin("/bin/mv", "-f", stage, HELPER)
+        verify(HELPER, new, 0o755)
+    finally:
+        if os.path.lexists(stage):
+            admin("/bin/rm", stage)
+
+
 def run(action, source=None):
-    if action not in ("check", "enable", "rollback") or os.geteuid() == 0 or os.getuid() != os.geteuid():
+    if action not in ("check", "enable", "upgrade", "restore", "rollback") or os.geteuid() == 0 or os.getuid() != os.geteuid():
         raise ValueError("Use the regular desktop account")
     contents = job()
     files = [(HELPER, PIN, 0o755), (JOB, sha256(contents).hexdigest(), 0o644)]
@@ -46,10 +62,32 @@ def run(action, source=None):
             mode = folder.lstat()
             if not stat.S_ISDIR(mode.st_mode) or mode.st_uid or mode.st_mode & 0o022:
                 raise ValueError("Unexpected startup folder: " + str(folder))
-    if action == "enable":
+    if action in ("enable", "upgrade"):
         if not source or source.name != "boot-power" or not source.is_file() or source.is_symlink() or (
                 sha256(source.read_bytes()).hexdigest() != PIN):
             raise ValueError("Expected exact reviewed helper")
+    if action in ("upgrade", "restore"):
+        backup = HELPER.with_name("boot-power-v1")
+        verify(*files[1])
+        if action == "restore":
+            verify(backup, FIRST, 0o755)
+            swap(backup, PIN, FIRST)
+            print("Restored the original helper for next boot.")
+            return
+        verify(HELPER, FIRST, 0o755)
+        if not os.path.lexists(backup):
+            admin("/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "755", HELPER, backup)
+        verify(backup, FIRST, 0o755)
+        swap(source.resolve(strict=True), FIRST, PIN)
+        try:
+            verify(*files[1])
+            inspect()
+        except BaseException:
+            swap(backup, PIN, FIRST)
+            raise
+        print("Updated only the pre-login helper. No job reload or power request.")
+        return
+    if action == "enable":
         if any(os.path.lexists(row[0]) for row in files):
             raise ValueError("Already installed or unexpected files; use check")
         with tempfile.TemporaryDirectory() as tmp:
@@ -85,7 +123,7 @@ def run(action, source=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("action", choices=("check", "enable", "rollback"))
+    parser.add_argument("action", choices=("check", "enable", "upgrade", "restore", "rollback"))
     parser.add_argument("helper", type=Path, nargs="?")
     try:
         args = parser.parse_args()

@@ -123,11 +123,13 @@ def direct_entries(usb):
     for trial, expected, _ in direct_profiles().values():
         shortcut, folder = usb / (trial.slug + ".cfg"), usb / "SB2" / trial.slug
         if os.path.lexists(shortcut) or os.path.lexists(folder):
-            extra = isinstance(trial, PrimaryTrial) or trial.slug in ("hci", "start", "combo", "twin")
+            extra = isinstance(trial, PrimaryTrial) or trial.slug in ("hci", "start", "combo", "twin", "port")
             present.append((trial, 392 if extra else 391, expected))
     slugs = {trial.slug for trial, _, _ in present}
     if "twin" in slugs and "combo" not in slugs:
         raise ValueError("Twin requires the Combo fallback")
+    if "port" in slugs and "twin" not in slugs:
+        raise ValueError("Port requires the Twin fallback")
     if "combo" in slugs and "start" not in slugs:
         raise ValueError("Combo requires the Start fallback")
     if "start" in slugs and "hci" not in slugs:
@@ -155,11 +157,14 @@ def start_variant(direct):
     if match == "selected":
         return []
     variant = [row for row in direct if row[0].slug == "combo"]
-    if match == "twin":
+    if match in ("twin", "port"):
         twin = [row for row in direct if row[0].slug == "twin"]
-        if len(twin) != 1 or len(variant) != 1 or legacy_label(ports, registry("-c", "IOUSBDevice", 1)) != "matched":
-            raise ValueError("Need both HS06 labels and the matching Twin and Combo recovery files")
-        return variant + twin
+        port = [row for row in direct if row[0].slug == "port" and match == "port"]
+        label = "legacy-compatible" if match == "port" else "matched"
+        if (len(twin) != 1 or len(variant) != 1 or (match == "port" and len(port) != 1)
+                or legacy_label(ports, registry("-c", "IOUSBDevice", 1)) != label):
+            raise ValueError("Need both HS06 views and matching profile and fallback files")
+        return variant + twin + port
     if match != "composite" or len(variant) != 1 or interfaces(ports) != CONFIGURED:
         raise ValueError("No matching Start/Combo controller and recovery files")
     return variant
@@ -264,7 +269,9 @@ def check_usb(usb, *, recommend=True, live=None):
             print("Peer: macOS progress-bar stall reported. Do not retry that profile.")
         if direct[-1][0].slug in ("run", "visit", "steady"):
             print("Run, Visit and Steady: desktop stalls reported. Do not retry peer startup.")
-        if preferred and preferred.slug == "twin":
+        if preferred and preferred.slug == "port":
+            print("Port tests legacy transport selection. Verify with python3 -B tools/stage_combo.py check --port")
+        elif preferred and preferred.slug == "twin":
             print("Twin tests the legacy USB label. Verify with python3 -B tools/stage_combo.py check --twin")
         elif preferred and preferred.slug == "combo":
             print("Combo is a USB configuration test. Verify with python3 -B tools/stage_combo.py check")

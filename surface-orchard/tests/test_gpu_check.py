@@ -116,6 +116,19 @@ class GpuAudit(unittest.TestCase):
         self.output = out.getvalue()
         return result
 
+    def test_missing_login_does_not_date_or_authorize_the_audit_driver(self):
+        import fusion_state as f
+        self.dev.pop("orchard,gp106-aperture-trial")
+        self.dev.update(f.marks(f.BOARD_KEYS+f.LEASE_KEYS+f.PMU_KEYS+f.AUDIT_KEYS+("gp106-manual-trial",)))
+        self.probe.update(IOObjectClass=gpu.MANUAL,CFBundleIdentifier=f.GPU,IORegistryEntryID=23,
+                          OrchardAperturePolicy="board-audit-v1",OrchardDomainPolicy="direct-survey-v1")
+        self.assertEqual(self.observe(), 77)
+        self.assertIn("current login observation unavailable", self.output)
+        self.assertNotIn("Previous BAR0", self.output)
+        self.probe["OrchardDomainPolicy"] = "unknown"
+        self.assertEqual(self.observe(), 77)
+        self.assertIn("does not match", self.output)
+
     def test_stopped_board_uses_current_registry_pair_without_gpu_request(self):
         import fusion_state as f
         self.dev.pop("orchard,gp106-aperture-trial")

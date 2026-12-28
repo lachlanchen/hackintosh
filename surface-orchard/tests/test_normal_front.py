@@ -18,6 +18,16 @@ import undo_front as undo
 
 
 class NormalFrontTests(unittest.TestCase):
+    def test_longer_second_read_only_for_timed_out_kext_inventory(self):
+        current = "20260000-0000-4000-8000-000000000002"
+        for cmd, extend in ((["/usr/bin/kmutil", "showloaded", "--list-only"], True),
+                            (["/usr/sbin/ioreg"], False), (["/usr/bin/kmutil"], False)):
+            with tempfile.TemporaryDirectory() as d, patch.object(observer,"run",return_value=current.encode()), \
+                 patch.object(observer, "report", side_effect=[subprocess.TimeoutExpired(cmd, 18),
+                              {"boot_session":current}]) as probe, patch.object(observer.time,"sleep"):
+                self.assertEqual(observer.login_check(Path(d)/"absent"), 0)
+                self.assertEqual([c.kwargs["retry_inventory"] for c in probe.call_args_list], [False, extend])
+
     def test_unarmed_login_replaces_stale_success_even_if_enumeration_is_empty(self):
         current="20260000-0000-4000-8000-000000000002"
         other="20260000-0000-4000-8000-000000000001"

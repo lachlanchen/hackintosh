@@ -45,7 +45,11 @@ class BootPowerTest(unittest.TestCase):
 
             def fake_admin(command, *args):
                 target = args[-1]
-                self.assertIn(target, (dest, job))
+                self.assertTrue(target in (dest, job, root/"boot-power-v1") or
+                                (target.parent == root and target.name.startswith(".boot-power-")))
+                if command == "/bin/mv":
+                    args[-2].replace(target)
+                    return
                 if command == "/bin/rm":
                     target.unlink()
                     return
@@ -67,6 +71,18 @@ class BootPowerTest(unittest.TestCase):
                 power.run("enable", source)
                 self.assertRaises(ValueError, power.run, "enable", source)
                 power.run("check")
+                with patch.object(power, "FIRST", sha256(b"prior").hexdigest()):
+                    dest.write_bytes(b"prior")
+                    inspect.side_effect = ValueError("not ready")
+                    self.assertRaisesRegex(ValueError, "not ready", power.run, "upgrade", source)
+                    self.assertEqual(dest.read_bytes(), b"prior")
+                    inspect.side_effect = None
+                    power.run("upgrade", source)
+                    power.run("check")
+                    power.run("restore")
+                    self.assertEqual(dest.read_bytes(), b"prior")
+                    power.run("upgrade", source)
+                    self.assertEqual((root/"boot-power-v1").read_bytes(), b"prior")
                 job.write_bytes(b"changed")
                 self.assertRaises(ValueError, power.run, "rollback")
                 self.assertTrue(dest.exists() and job.exists())

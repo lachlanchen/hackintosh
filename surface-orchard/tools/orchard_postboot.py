@@ -322,10 +322,14 @@ def lab_state(nodes, loaded, ports, bdf, camera, uuid):
     return LAB_PREVIEW if preview else LAB_PASSIVE
 
 
-def report(only_trial=False):
+def report(only_trial=False, *, retry_inventory=False):
     from cuda_pascal import surface_endpoint, surface_ports
     import independent_devices as auto
-    loaded = run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
+    inventory = ("/usr/bin/kmutil", "showloaded", "--list-only")
+    # A cold kmutil query on Twin exhausted both 18 s login windows.
+    # Extend only the observer's second read, never a driver operation.
+    loaded = (subprocess.check_output(inventory, stderr=subprocess.DEVNULL, timeout=45)
+              if retry_inventory else run(*inventory)).decode()
     radio = re.findall(r"\bbrainworks\.driver\.MarvellW8897\s+\([^)]*\)\s+([0-9A-Fa-f-]{36})\b", loaded)
     uuid = radio[0].upper() if len(radio)==1 else ""
     plugin = None
@@ -559,13 +563,16 @@ def login_check(request):
         failure["boot_session"] = str(UUID(run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip())).upper()
         armed = request.exists()
         save_report(request.parent, failure)
+        retry_inventory = False
         for attempt in (1,2):
             try:
-                result = report(only_trial=not armed)
+                result = report(only_trial=not armed, retry_inventory=retry_inventory)
                 if result is not None or attempt==2:
                     break
-            except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as e:
                 if attempt == 2: raise
+                retry_inventory = (isinstance(e, subprocess.TimeoutExpired) and isinstance(e.cmd, (list, tuple))
+                                   and tuple(e.cmd) == ("/usr/bin/kmutil", "showloaded", "--list-only"))
             # Early login can precede driver enumeration. Retry an empty
             # inventory, never a failed hardware action or an invalid triple.
             time.sleep(3)

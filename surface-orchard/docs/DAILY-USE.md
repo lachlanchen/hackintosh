@@ -51,6 +51,17 @@ also defaults to that loader. Pressing A selects manual diagnostics,
 
 ## Pre-login Wi-Fi
 
+**Twin, December 28.** The original job ended about 19 seconds after
+boot, before driver initialization at about 21 seconds. The Wi-Fi
+service powered on around 27 seconds and the saved network joined.
+The bound HTTPS check passed. This is not proof that the original job
+powered on the radio. Version 2, installed for the next boot, waits
+through unknown and transient system console owners without requesting
+power. It gives macOS five seconds after the native port appears, stops
+if already powered, and rechecks AC, the station and console immediately
+before any request. The firmware gate and per-user login fallback are
+unchanged. This cannot enable a driver missing from the selected profile.
+
 **December 28, 24G720.** On Combo, the Marvell driver initialized about
 21 seconds after boot. The Apple power-on request came from OrchardWiFi
 about 109 seconds after boot. On this machine the new opt-in
@@ -80,18 +91,24 @@ codesign --sign - --identifier art.lazying.surface-orchard.boot-power "$work/boo
 "$work/boot-power" --inspect
 ```
 
-Use `python3 -B tools/boot_power.py enable "$work/boot-power"` only once,
-on the tested system. It never loads a job or requests power at install
+Use `python3 -B tools/boot_power.py enable "$work/boot-power"` only for a
+first install. For the reviewed v1 installation use
+`python3 -B tools/boot_power.py upgrade "$work/boot-power"` instead. This
+keeps a verified root-owned v1 backup. Use
+`python3 -B tools/boot_power.py restore` to put v1 back; the check below
+requires v2. Installation never loads a job or requests power at install
 time. A different build must be reviewed separately. Verify installation
 and actual startup independently:
 
 ```sh
 python3 -B tools/boot_power.py check
 launchctl print system/art.lazying.surface-orchard.boot-power
+log show --last boot --predicate 'process == "boot-power"'
 ./orchard wifi-link --https
 ```
 
-The second command is meaningful only after a reboot. Check the time
+Check job state and events after reboot. A one-shot job may already
+have left launchd; its absence does not prove it never ran. Check the time
 and issuer of the first power request separately from successful join
 and HTTPS. To remove the two reviewed files for the next boot, use
 `python3 -B tools/boot_power.py rollback`. The login menu stays installed.

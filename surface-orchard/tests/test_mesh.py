@@ -15,6 +15,25 @@ import stage_wireless
 
 
 class MeshProfile(unittest.TestCase):
+    def test_port_changes_legacy_vendor_not_host_or_product(self):
+        bt = mesh.bt
+        source = {str(i): "same" for i in range(391)} | {bt.PLIST: sha256(bt.payload()).hexdigest()}
+        raw = bt.payload(composite=True, port=True)
+        expected = source | {bt.PLIST: sha256(raw).hexdigest()}
+        with patch.object(mesh, "START_TREE", mesh.fingerprint(source)), \
+             patch.object(mesh, "PORT_TREE", mesh.fingerprint(expected)):
+            self.assertEqual(combo.project(source, port=True), (expected, raw))
+            self.assertRaises(ValueError, combo.project, source, twin=True, port=True)
+            self.assertRaises(ValueError, combo.project, expected, port=True)
+        self.assertRaises(ValueError, bt.payload, port=True)
+        twin = plistlib.loads(bt.payload(composite=True, twin=True))
+        p = twin["IOKitPersonalities"]
+        p["Surface Book 2 internal HCI"]["IOProviderMergeProperties"] = {bt.MARKER:bt.PORT_MARKER}
+        p["Surface Book 2 legacy HCI"]["IOProviderMergeProperties"] = {
+            bt.MARKER:bt.PORT_MARKER, "idVendor":0x0a12}
+        self.assertEqual(twin, plistlib.loads(raw))
+        self.assertEqual(stage_wireless.desktop("port.cfg"), (mesh.PORT, mesh.check_port))
+
     def test_twin_preserves_usb_descriptors_and_other_files(self):
         bt = mesh.bt
         source = {str(i): "same" for i in range(391)} | {bt.PLIST: sha256(bt.payload()).hexdigest()}
@@ -66,6 +85,20 @@ class MeshProfile(unittest.TestCase):
         alias.pop(bt.MARKER)
         alias["USB Product Name"] = bt.PRODUCT
         self.assertEqual(bt.legacy_label(ports, [alias]), "original")
+        host.update({bt.MARKER:bt.PORT_MARKER, "USB Product Name":bt.PRODUCT})
+        alias.update({bt.MARKER:bt.PORT_MARKER, "idVendor":bt.LEGACY_VENDOR})
+        self.assertEqual(bt.legacy_label(ports, [alias]), "legacy-compatible")
+        for bad in ({"idVendor":0x1286}, {"idProduct":1}, {"USB Product Name":bt.HCI},
+                    {bt.MARKER:bt.TWIN_MARKER}, {"AppleUSBAlternateServiceRegistryID":3}):
+            self.assertEqual(bt.legacy_label(ports, [alias | bad]), "unconfirmed")
+        with patch("camera_runtime.registry", side_effect=[ports,[alias]] * 3):
+            self.assertRaises(ValueError, mesh.defaults.start_variant, variants)
+            variants.append((mesh.PORT,392,mesh.PORT_TREE))
+            self.assertRaises(ValueError, mesh.defaults.start_variant, variants[::2])
+            self.assertEqual(mesh.defaults.start_variant(variants), variants)
+        host["idVendor"] = bt.LEGACY_VENDOR
+        self.assertNotIn(bt.selection(ports), bt.KNOWN)
+        self.assertEqual(bt.legacy_label(ports, [alias]), "unconfirmed")
 
     def test_combo_changes_only_one_codeless_plist(self):
         bt = mesh.bt
@@ -112,10 +145,11 @@ class MeshProfile(unittest.TestCase):
     def test_label_does_not_infer_shortcut_from_executable(self):
         import surface_orchard
         from fusion_state import wifi_status
-        self.assertIn("Start/Combo/Twin drivers", wifi_status({"fusion_trial":"auto",
+        self.assertIn("Start/Combo/Twin/Port", wifi_status({"fusion_trial":"auto",
                                                               "auto_station_family":"start.cfg"}))
         with patch("camera_runtime.registry", return_value=[]), patch("surface_bluetooth.selection") as match:
-            for kind, label in (("composite","combo.cfg"), ("twin","twin.cfg"), ("selected","start.cfg")):
+            for kind, label in (("composite","combo.cfg"), ("twin","twin.cfg"), ("port","port.cfg"),
+                                ("selected","start.cfg")):
                 match.return_value = kind
                 self.assertTrue(surface_orchard.start_label().startswith(label))
             match.return_value = "selected"

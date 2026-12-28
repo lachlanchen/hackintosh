@@ -601,8 +601,10 @@ def observe():
         clients = [n for n in gpu.get("IORegistryEntryChildren",[]) if n.get("IOObjectClass")==MANUAL]
         if len(clients)==1:
             node = clients[0]
-            if not manual_policy(gpu,node,board,pmu=pmu,audit=audit):
-                print("Previous BAR0 qualification build. Do not repeat the identity request.")
+            if not login and manual_policy(gpu,node,True,pmu=True,audit=True):
+                print("Board-audit policy present; current login observation unavailable. No request authorized.")
+            elif not manual_policy(gpu,node,board,pmu=pmu,audit=audit):
+                print("BAR0 policy does not match the verified login profile. Do not repeat the identity request.")
             elif aperture["state"]=="unused-and-retired":
                 print("No BAR read requested on the station path.")
             else:

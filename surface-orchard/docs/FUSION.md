@@ -1,5 +1,59 @@
 # One boot for three attended tests
 
+## Port
+
+**December 28, 2026, 24G720.** On the physical Twin boot, native Wi-Fi
+joined on channel 36 and returned HTTP 200 bound to the Marvell address,
+with the independent route unchanged. The first power request came from
+macOS. See the [pre-login timing fix](DAILY-USE.md#pre-login-wi-fi).
+Both enhanced color formats were published. The touchscreen client
+and 400 ms typing guard were present. No frame or input test this boot.
+
+Both HS06 registry labels matched, with configuration 1 and HCI and
+audio interfaces present. Apple selected USB but BlueTool timed out.
+A temporary firmware-update opt-out let the Apple boot and init scripts
+finish. The next vendor-specific version read failed (status 718),
+followed by HCI initialization failure (reason 108) and repeated service
+launches. The opt-out was removed and the cached service restarted.
+No further launches occurred in the subsequent 45-second check.
+**Do not automate that experiment.** Strict Apple verification passed
+and Bluetooth remained **off**. During the first boot minute macOS
+reported AWDL creation failed for lack of a capability. No AirDrop,
+Universal Clipboard or Instant Hotspot success follows from a Wi-Fi join.
+
+Port changes only the [codeless HS06 match](../tools/surface_bluetooth.py).
+It preserves the physical Marvell device, the host vendor ID, product ID
+and USB names. The reciprocal legacy registry view alone gets a CSR
+compatibility vendor ID (0x0a12) to test generic USB transport selection.
+This is not a CSR chip, a firmware substitution, a controller command or
+evidence that macOS accepts this path. Require both registry views, the
+real internal location and matching configuration. Do not use the alias
+for firmware selection. No change to normal EFI or security policy.
+
+Seven synthetic firmware cases passed. The Kingston shortcut, all 392
+Port files, earlier entries, rollback helpers and 1,042 recovery files
+passed readback. No physical Port boot or Bluetooth power result yet.
+
+The GTX was present at 8 GT/s x4 with board-audit policy. The login
+observer hit its kmutil timeout. A missing observation is not evidence
+of an older driver. Only the second read of the loaded extension list
+gets a longer timeout after this exact failure. No login evidence is
+reconstructed. No GPU request, compute, IR capture or peer startup is
+automatic. The [Start stall](#start) remains unresolved.
+
+For this Surface only: save work, shut down fully, leave the Kingston,
+base, charger and independent network adapter attached. Hold Volume Down
+at power-on, press `c` in GRUB, enter `configfile /port.cfg`, select macOS
+and sign in. No extra hotkey. Leave Camera closed. On regression, shut
+down and use `configfile /twin.cfg` for the previous USB profile.
+
+Maintainer: verify with `python3 -B tools/stage_combo.py check --port`.
+After startup, run `./orchard startup`, then `./orchard bluetooth --health`.
+Only after a clean result, check `./orchard bluetooth --controller` for
+`port`, `legacy-compatible`, both interfaces and power on. Verify service
+stability, audio, Wi-Fi traffic and each camera separately. Stop on a
+display change, repeated service launches or an integrity error.
+
 ## Twin
 
 **December 28, 2026, Kingston only.** Combo booted successfully from the

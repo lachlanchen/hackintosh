@@ -150,6 +150,9 @@ def check_relay(folder, files):
 
 
 def desktop(profile):
+    if profile == "port.cfg":
+        from stage_mesh import PORT, check_port
+        return PORT, check_port
     if profile == "twin.cfg":
         from stage_mesh import TWIN, check_twin
         return TWIN, check_twin

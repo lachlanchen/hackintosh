@@ -28,6 +28,8 @@ START = Trial("start", HCI.driver, "HS06, stable AC startup and peer child ident
 COMBO = Trial("combo", START.driver, "Start with native HS06 composite USB setup", "-1")
 TWIN = Trial("twin", START.driver, "Combo with both HS06 registry views", "-1")
 TWIN_TREE = "5009ca8ff2fcd29aba988d09276b4d76864fb4e4a8688e5c646874bd8f066400"
+PORT = Trial("port", START.driver, "HS06 legacy generic USB HCI transport trial", "-1")
+PORT_TREE = "4f60ac6bac1123a730ffca60c9eb957a1f95cac6b7d9bd8f3fc7fb58fcb12334"
 COMBO_TREE = "2d9f1142c81b3e22e6d55fc27a8e79b5a3f781c93d8a44ab68d3de9781c7c6ee"
 START_TREE = "3c08add4d6afec208b1c5e9556c9c2148343b94fc7b8883de7b961687250853f"
 HCI_TREE = "a1c36e1bc2fcfcb3731ea6d8bcddd8ceb9398f471d66a3a2014b7f5f70ab4bd1"
@@ -149,6 +151,11 @@ def check_combo(folder, files):
 def check_twin(folder, files):
     require(folder.resolve(strict=True) == folder and len(files) == 392 and
             fingerprint(files) == TWIN_TREE and inventory(folder) == files, "Unexpected Twin payload")
+
+
+def check_port(folder, files):
+    require(folder.resolve(strict=True) == folder and len(files) == 392 and
+            fingerprint(files) == PORT_TREE and inventory(folder) == files, "Unexpected Port payload")
 
 
 def hci_trial(action, original):

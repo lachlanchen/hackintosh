@@ -122,6 +122,8 @@ def start_label():
     from surface_bluetooth import selection
     try:
         match = selection(registry("-c", "AppleUSBHostPort", 2))
+        if match == "port":
+            return "port.cfg (Start drivers, HS06 generic USB trial; check legacy compatibility separately)"
         if match == "twin":
             return "twin.cfg (Start drivers, HS06 host rule matched; check legacy label separately)"
         if match == "composite":
@@ -130,7 +132,7 @@ def start_label():
             return "start.cfg (HS06 rule matched)"
     except (OSError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError):
         pass
-    return "Start drivers (start.cfg, combo.cfg or twin.cfg; HS06 rule not confirmed)"
+    return "Start drivers (start.cfg, combo.cfg, twin.cfg or port.cfg; HS06 rule not confirmed)"
 
 
 def describe(data, version, awdl, active=None):

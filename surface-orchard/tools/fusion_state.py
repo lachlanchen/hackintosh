@@ -306,7 +306,7 @@ def wifi_status(data):
         # A binary UUID alone cannot distinguish a codeless USB variant.
         label = station_label(data)
         if label in ("start.cfg", "start.cfg driver"):
-            label = "Start/Combo/Twin drivers"
+            label = "Start family drivers (Start/Combo/Twin/Port)"
         if data.get("marvell_interface_published") is True and data.get("fusion_station"):
             return label + ": native station published. Link and traffic need separate checks."
         step = data.get("auto_start_check")

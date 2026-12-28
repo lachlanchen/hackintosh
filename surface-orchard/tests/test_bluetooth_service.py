@@ -12,6 +12,27 @@ import surface_bluetooth as hci
 
 
 class BluetoothServiceTests(unittest.TestCase):
+    def test_port_rejects_wrong_or_reenumerated_legacy_device(self):
+        def sample(n, vendor=hci.LEGACY_VENDOR):
+            child = dict(IOObjectClass="IOUSBHostInterface", bInterfaceNumber=0, bConfigurationValue=1,
+                         bInterfaceClass=224, bInterfaceSubClass=1, bInterfaceProtocol=1)
+            common = hci.MATCH | hci.PROPERTIES | {"USB Product Name":hci.PRODUCT,
+                                                   hci.MARKER:hci.PORT_MARKER, "kUSBCurrentConfiguration":1}
+            host = common | dict(IOObjectClass="IOUSBHostDevice", IORegistryEntryID=n,
+                                 IOServiceLegacyMatchingRegistryID=n+1,
+                                 IORegistryEntryChildren=[child,child | {"bInterfaceNumber":1}])
+            alias = common | dict(IOObjectClass="AppleUSBDevice", IORegistryEntryID=n+1,
+                                  AppleUSBAlternateServiceRegistryID=n, kUSBProductString=hci.PRODUCT, idVendor=vendor)
+            return [[dict(IOObjectClass="AppleUSB20XHCIPort", IORegistryEntryName="HS06",
+                          UsbConnector=255,locationID=hci.PORT,IORegistryEntryChildren=[host])], [alias]]
+        for initial, final, queries, rc in ((sample(3),sample(3),1,0), (sample(3),sample(5),1,77),
+                                            (sample(3),sample(3,0x1286),1,77), (sample(3,0x1286),[],0,77)):
+            with patch("check_airdrop.registry", side_effect=initial+final), \
+                 patch("check_airdrop.powered_controller", return_value=23) as power, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(bt.controller(),rc)
+                self.assertEqual(power.call_count,queries)
+
     def test_transport_requires_one_apple_controller_and_boolean(self):
         hci = dict(IOObjectClass="IOBluetoothHCIController", CFBundleIdentifier="com.apple.iokit.IOBluetoothFamily",
                    BluetoothTransportConnected=True)

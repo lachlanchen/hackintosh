@@ -15,13 +15,14 @@ from stage_daily import add_profile, fingerprint
 from update_camera_app import exchange
 
 
-def project(original, *, twin=False):
+def project(original, *, twin=False, port=False):
     bt = mesh.bt
     require(len(original) == 392 and fingerprint(original) == mesh.START_TREE and
             original.get(bt.PLIST) == mesh.sha256(bt.payload()).hexdigest(), "Unexpected Start source")
-    payload = bt.payload(composite=True, twin=twin)
+    payload = bt.payload(composite=True, twin=twin, port=port)
     files = original | {bt.PLIST: mesh.sha256(payload).hexdigest()}
-    require(fingerprint(files) == (mesh.TWIN_TREE if twin else mesh.COMBO_TREE), "Unreviewed USB configuration")
+    expected = mesh.PORT_TREE if port else mesh.TWIN_TREE if twin else mesh.COMBO_TREE
+    require(fingerprint(files) == expected, "Unreviewed USB configuration")
     return files, payload
 
 
@@ -65,7 +66,7 @@ def maintenance():
     return identity
 
 
-def combo_desktop():
+def combo_desktop(*, twin=False):
     from camera_runtime import registry
     from check_airdrop import linked_port
     import boot_power
@@ -73,31 +74,33 @@ def combo_desktop():
     require(data.get("ac_power") is True and data.get("fusion_trial") == "auto"
             and automatic_profile(data) == "start.cfg"
             and data.get("marvell_interface_published") is True and data.get("marvell_bluetooth_usb") is True
-            and station.route_present() and station.radio_job(), "Need a working Combo station")
+            and station.route_present() and station.radio_job(), "Need a working predecessor station")
     ports = registry("-c", "AppleUSBHostPort", 3)
-    require(mesh.bt.selection(ports) == "composite" and
-            mesh.bt.legacy_label(ports, registry("-c", "IOUSBDevice", 1)) == "original",
-            "Need the observed difference between USB views")
+    expected = ("twin", "matched") if twin else ("composite", "original")
+    require((mesh.bt.selection(ports), mesh.bt.legacy_label(ports, registry("-c", "IOUSBDevice", 1))) == expected,
+            "Need the expected predecessor USB views")
     link = linked_port(registry("-c", "MarvellW8897Controller", 6))
     require(link and mesh.defaults.bluetooth_health.check(data["boot_session"]) and
             mesh.defaults.menu(start=True) and mesh.defaults.login_power() is not False and
             mesh.defaults.touch() and mesh.defaults.camera_job() and
-            mesh.defaults.verify_stream_release(mesh.defaults.PASSIVE_RELEASES), "Check current Combo services")
+            mesh.defaults.verify_stream_release(mesh.defaults.PASSIVE_RELEASES), "Check current desktop services")
     boot_power.run("check")
     return data["boot_session"], link
 
 
-def main(action, *, twin=False):
+def main(action, *, twin=False, port=False):
     require(action in ("prepare", "publish", "check") and
             mesh.lease.receipt.cover.checked_workspace() == mesh.COMBO.profile.parent and
             subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"]).strip() == b"24G720",
             "Expected the original desktop on build 24G720")
     original = mesh.inventory(mesh.START.profile)
-    files, payload = project(original, twin=twin)
-    trial, verify = (mesh.TWIN, mesh.check_twin) if twin else (mesh.COMBO, mesh.check_combo)
-    if twin:
-        fallback, _ = project(original)
-        mesh.check_combo(mesh.COMBO.profile, fallback)
+    files, payload = project(original, twin=twin, port=port)
+    trial, verify = ((mesh.PORT, mesh.check_port) if port else
+                     (mesh.TWIN, mesh.check_twin) if twin else (mesh.COMBO, mesh.check_combo))
+    if twin or port:
+        prior, check_prior = (mesh.TWIN, mesh.check_twin) if port else (mesh.COMBO, mesh.check_combo)
+        fallback, _ = project(original, twin=port)
+        check_prior(prior.profile, fallback)
     for name in start.CLIENTS:
         start.helper(name)
     if action == "prepare":
@@ -109,12 +112,14 @@ def main(action, *, twin=False):
     pair = mesh.stage_clean.paired()
     usb, root = pair[0]
     if action == "publish":
-        gate = combo_desktop if twin else maintenance
+        def gate():
+            return combo_desktop(twin=port) if twin or port else maintenance()
+
         initial = gate()
         mesh.defaults.check_usb(usb, recommend=False)
         mesh.lease.checked_entry(usb, mesh.START, original, mesh.check_start)
-        if twin:
-            mesh.lease.checked_entry(usb, mesh.COMBO, fallback, mesh.check_combo)
+        if twin or port:
+            mesh.lease.checked_entry(usb, prior, fallback, check_prior)
         require(mesh.stage_clean.paired() == pair and gate() == initial, "Mount or startup changed")
         add_profile(usb, root, trial, files, verify)
     mesh.stage_clean.verify_inputs(usb, root)
@@ -127,6 +132,8 @@ def main(action, *, twin=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("action", choices=("prepare", "publish", "check"))
-    parser.add_argument("--twin", action="store_true", help="Check both HS06 registry views")
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument("--twin", action="store_true", help="Check both HS06 registry views")
+    variant.add_argument("--port", action="store_true", help="Test legacy transport selection on HS06")
     args = parser.parse_args()
-    main(args.action, twin=args.twin)
+    main(args.action, twin=args.twin, port=args.port)

@@ -64,8 +64,12 @@ passed filesystem and boot-file checks without formatting. The subsequent
 [Combo USB boot](docs/FUSION.md#combo) reached macOS. Native Wi-Fi passed
 HTTPS after login, and both Bluetooth USB interfaces appeared automatically.
 Bluetooth remained **off**. A [pre-login power job](docs/DAILY-USE.md#pre-login-wi-fi)
-is installed for testing. [Twin](docs/FUSION.md#twin) tests the legacy
-USB label. It does not replace Combo or the internal EFI. The separate
+is installed for testing. On [Twin](docs/FUSION.md#twin) both USB labels
+matched and native Wi-Fi joined automatically and passed bound HTTPS.
+Bluetooth did not power on. Apple reported a missing capability when
+creating AWDL. **No AirDrop or Universal Clipboard transfer verified.**
+[Port](docs/FUSION.md#port) is a Kingston-only Bluetooth compatibility
+experiment, not a daily driver or an internal EFI update. The separate
 [plain firmware startup fix](docs/NATIVE-WIFI.md#station-readiness)
 has not been installed.
 

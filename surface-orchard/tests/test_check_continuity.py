@@ -9,6 +9,20 @@ import check_continuity as c
 
 
 class Continuity(unittest.TestCase):
+    def test_init_script_success_does_not_hide_controller_failure(self):
+        def row(message, pid=42):
+            return json.dumps(dict(processImagePath="/usr/sbin/bluetoothd", processID=pid,
+                                   subsystem="com.apple.bluetooth", eventMessage=message)).encode()
+        events = b"\n".join((row("BlueTool finished running init script"),
+                             row("VSC Read Verbose Config Version Info failed STATUS 718"),
+                             row('Bluetooth error - restarting { build=release, reason=108, context="HCI initialization failed" }'),
+                             row('reason=108, context="other"'), row('reason=108, context="HCI initialization failed"', 20)))
+        with patch.object(c, "read", side_effect=[b"Thu May 21 11:10:00 2020", events]) as read:
+            self.assertEqual(c.startup(42), {"init script completed":1, "vendor version request failed":1,
+                                             "HCI initialization restart (108)":1})
+            self.assertIn(json.dumps(c.STARTUP_EVENTS["HCI initialization restart (108)"]),
+                          read.call_args.args[-1])
+
     def test_usb_setup_is_not_a_successful_advertisement(self):
         service = dict(processImagePath="/usr/sbin/bluetoothd", processID=48,
                        subsystem="com.apple.bluetooth")
