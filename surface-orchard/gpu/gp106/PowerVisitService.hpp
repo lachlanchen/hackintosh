@@ -5,8 +5,8 @@
 
 // Kernel-only, no automatic request, matching personality or user client.
 // A serialized off-gate caller owns both arguments across each call.
-// A successful enroll adds transaction pins. Always finish, even when
-// ready() stays false; an unconfirmed cleanup deliberately keeps the pins.
+// observe() owns registration through cleanup. A split-phase caller must
+// finish every successful enrollment, including a timeout.
 class OrchardGP106PowerVisit final : public IOService {
 #ifdef KERNEL
     OSDeclareDefaultStructors(OrchardGP106PowerVisit)
@@ -26,6 +26,7 @@ class OrchardGP106PowerVisit final : public IOService {
     void cancel();
     void unpin(IOPCIDevice &);
 public:
+    [[nodiscard]] Visit::Result observe(IOPCIDevice &,orchard::pascal::pmu::Status &);
     [[nodiscard]] bool enroll(IOPCIDevice &);
     // Only the serialized worker polls. Failed clock samples are terminal;
     // a caller polling before a callback must not renew the transaction.

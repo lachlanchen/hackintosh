@@ -94,6 +94,7 @@ def direct_profiles():
         (mesh.MESH, mesh.TREE, mesh.check),
         (mesh.HCI, mesh.HCI_TREE, mesh.check_hci),
         (mesh.START, mesh.START_TREE, mesh.check_start),
+        (mesh.COMBO, mesh.COMBO_TREE, mesh.check_combo),
     )}
 
 

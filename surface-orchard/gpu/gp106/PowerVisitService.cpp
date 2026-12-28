@@ -3,6 +3,7 @@
 #include <kern/clock.h>
 #ifdef KERNEL
 #include "MapperSession.hpp"
+#include <IOKit/IOLib.h>
 #include <IOKit/IOWorkLoop.h>
 OSDefineMetaClassAndStructors(OrchardGP106PowerVisit,IOService)
 #endif
@@ -12,6 +13,23 @@ static uint64_t visitTime() {
     clock_get_uptime(&ticks);
     absolutetime_to_nanoseconds(ticks,&ns);
     return ns;
+}
+
+orchard::pascal::frame::PowerVisit::Result OrchardGP106PowerVisit::observe(
+    IOPCIDevice &pci,orchard::pascal::pmu::Status &out) {
+    if (!enroll(pci)) return Visit::Result::refused;
+    // Never wait on the provider's work loop. The monotonic deadline in
+    // poll() covers registration too; cap iterations even for a stuck clock.
+    unsigned sleeps=0;
+    while (poll()==Poll::waiting) {
+        if (sleeps>=250 || !offGate() || isInactive() || pci.isInactive() || !matches(&pci)) {
+            cancel();
+            break;
+        }
+        ++sleeps;
+        IOSleep(1);
+    }
+    return finish(pci,out);
 }
 
 OrchardGP106PowerVisit::Poll OrchardGP106PowerVisit::poll() {
@@ -105,12 +123,15 @@ orchard::pascal::frame::PowerVisit::Result OrchardGP106PowerVisit::finish(
     auto result=current && matches(&pci) && advance(confirmed,working) ?
         visit.take(pci,*this,sample,began,lastPoll) : Result::refused;
     // A notification can arrive synchronously in either registration call.
+    const auto before=visitTime();
     if (pci.deRegisterInterestedDriver(this)!=kIOReturnSuccess) {
         cancel();
         return Result::cleanupUnconfirmed;
     }
     if (result==Result::observed) {
-        if (!matches(&pci) || isInactive() || pci.isInactive() || pci.isOpen() ||
+        const auto after=visitTime();
+        if (before<lastPoll || after<before || after-began>=250000000 ||
+            !matches(&pci) || isInactive() || pci.isInactive() || pci.isOpen() ||
             !advance(working,done)) result=Result::interrupted;
         else out=sample;
     }

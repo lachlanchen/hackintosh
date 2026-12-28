@@ -56,9 +56,9 @@ ONE = (AUDIT[0], "09b7eed2f8fd3a40534ed0d713108b9c801cfbef2202ce136ae48cd25efb22
 CAPTURE = (AUDIT[0], "958204ba37503ed5c1a6696ab2f57a8139a480161fdcfa45d5cfe5da7a4535fa", (244,74,4,2))
 POWER_STATE = (AUDIT[0], "f9cbd087be09aa5f1967a8fc67d1d6f564349159ac02d0f0cc5bd20004f55fc5", (246,70,4,1))
 POWER_FENCED = (POWER_STATE[0], "52939302da13b6169f3f5c3fea820045cec3630590d12611ae3fc440bb5004c6", POWER_STATE[2])
-POWER_VISIT_OBJECT = "f03d09a5f314aebaf2375c9946d13852122e27bcfd9ca31246714cae642823b2"
-POWER_VISIT_NAMES = "bd947c263e34598a388a9fbec2fd03a032d0624f7642046c5cce4c6014a2917c"
-POWER_VISIT_PROVIDERS = "d30a54b096f32eab36161bfdefec50018337f8fbdd737f6c8ffb62c24845565a"
+POWER_VISIT_OBJECT = "c007738e7ad0161b1008f3cbcf353faceaccb8de1afe405cd286d14cdec2d4b0"
+POWER_VISIT_NAMES = "52af5cfb50f05e7e2a90e8f2f095d119c0659ea6b61d026b5a885b1abf28187b"
+POWER_VISIT_PROVIDERS = "4ac0410e2894f91b3b4ccd245d52b34e34ce5df51eb0e7ce4a0d8c174072ddb2"
 AUDIT_IMPORTS = "1e3f0ff58c979a7c6d047edca1761d98ae128dd07bd353844313fc2e67af5696"
 WORD_OBJECT = "cc3b8b4a4d07c1d836592f5248756984d996428d57545187ad975467afd506f8"
 WORD_WRITE = "__ZN11IOPCIDevice21extendedConfigWrite16Eyt"
@@ -356,7 +356,8 @@ def verify_power_visit(path, *, build=False):
 
     owners = {k: v for k, v in PMU_PORT_IMPORTS.items() if k not in {"___bzero", "_memcpy"}}
     owners[ACK_SYMBOL] = "com.apple.kpi.iokit"
-    counts = {"com.apple.kpi.iokit": 240, "com.apple.kpi.libkern": 61,
+    owners["_IOSleep"] = "com.apple.kpi.iokit"
+    counts = {"com.apple.kpi.iokit": 241, "com.apple.kpi.libkern": 61,
               "com.apple.iokit.IOPCIFamily": 3, "com.apple.kpi.mach": 3}
     _object(path, "power visit", "PowerVisitDriver.o", POWER_VISIT_OBJECT, counts, owners,
             forbidden={LEAD_SYMBOL, WORD_WRITE}, table=names, build=build, providers=POWER_VISIT_PROVIDERS)

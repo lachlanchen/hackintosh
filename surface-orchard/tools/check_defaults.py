@@ -123,9 +123,11 @@ def direct_entries(usb):
     for trial, expected, _ in direct_profiles().values():
         shortcut, folder = usb / (trial.slug + ".cfg"), usb / "SB2" / trial.slug
         if os.path.lexists(shortcut) or os.path.lexists(folder):
-            extra = isinstance(trial, PrimaryTrial) or trial.slug in ("hci", "start")
+            extra = isinstance(trial, PrimaryTrial) or trial.slug in ("hci", "start", "combo")
             present.append((trial, 392 if extra else 391, expected))
     slugs = {trial.slug for trial, _, _ in present}
+    if "combo" in slugs and "start" not in slugs:
+        raise ValueError("Combo requires the Start fallback")
     if "start" in slugs and "hci" not in slugs:
         raise ValueError("Start requires the HCI fallback")
     if "hci" in slugs and "mesh" not in slugs:
@@ -140,6 +142,19 @@ def mesh_variant(direct):
     match = selection(registry("-c", "AppleUSBHostPort", 2))
     if match not in ("selected", "original") or (match == "selected" and not variant):
         raise ValueError("Cannot confirm the Mesh USB variant and matching recovery files")
+    return variant
+
+
+def start_variant(direct):
+    from camera_runtime import registry
+    from surface_bluetooth import CONFIGURED, interfaces, selection
+    ports = registry("-c", "AppleUSBHostPort", 3)
+    match = selection(ports)
+    if match == "selected":
+        return []
+    variant = [row for row in direct if row[0].slug == "combo"]
+    if match != "composite" or len(variant) != 1 or interfaces(ports) != CONFIGURED:
+        raise ValueError("No matching Start/Combo controller and recovery files")
     return variant
 
 
@@ -167,6 +182,8 @@ def check_usb(usb, *, recommend=True, live=None):
         # The driver UUIDs cannot distinguish the optional codeless variant.
         if live == "mesh.cfg":
             selected.extend(mesh_variant(direct))
+        elif live == "start.cfg":
+            selected.extend(start_variant(direct))
     has_cache_check = os.path.lexists(usb / "gpu")
 
     def isolation_present():
@@ -240,7 +257,9 @@ def check_usb(usb, *, recommend=True, live=None):
             print("Peer: macOS progress-bar stall reported. Do not retry that profile.")
         if direct[-1][0].slug in ("run", "visit", "steady"):
             print("Run, Visit and Steady: desktop stalls reported. Do not retry peer startup.")
-        if preferred and preferred.slug == "start":
+        if preferred and preferred.slug == "combo":
+            print("Combo is a USB configuration test. Verify with python3 -B tools/stage_combo.py check")
+        elif preferred and preferred.slug == "start":
             print("Start is an optional AC trial. Verify with python3 -B tools/stage_start.py check")
         elif preferred and preferred.slug == "hci":
             print("HCI is an optional Mesh variant. Verify with python3 -B tools/stage_mesh.py check --hci")

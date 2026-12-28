@@ -160,6 +160,50 @@ void checkPolling() {
     puts("Power polling: delayed pair and five terminal clock faults passed.");
 }
 
+void checkWorker() {
+    static unsigned mode, sleeps;
+    for (mode=0;mode<10;++mode) {
+        Fixture f;
+        OrchardGP106PowerVisit service;
+        IOWorkLoop loop;
+        service.provider=&f.pci;
+        service.loop=&loop;
+        sleeps=0;
+        f.pci.transition=[](unsigned stage) {
+            if (stage!=4) return;
+            if (mode==6) board_clock::step=250000000;
+            if (mode==7) board_clock::back=board_clock::calls+1;
+        };
+        if (mode==3) loop.own=true;
+        if (mode==4) f.pci.removeResult=-1;
+        if (mode==9) f.pci.interestResult=0;
+        board_clock::sleep=[](unsigned) {
+            ++sleeps;
+            auto &p=Fixture::active->pci;
+            if (mode==1) return;
+            if (mode==2) { p.active=false; return; }
+            if (mode==5) { board_clock::step=250000000; return; }
+            if (mode==8) { p.subscriber->powerStateWillChangeTo(0,0,&p); return; }
+            if (sleeps!=3) return;
+            p.subscriber->powerStateWillChangeTo(kIOPMPowerOn,kIOPCIDeviceOnState,&p);
+            p.subscriber->powerStateDidChangeTo(kIOPMPowerOn,kIOPCIDeviceOnState,&p);
+        };
+        const auto result=service.observe(f.pci,f.sample);
+        board_clock::sleep=nullptr;
+        const bool opened=mode==0 || mode==4 || mode==6 || mode==7;
+        const auto expected=mode==0 ? Result::observed : mode==4 ? Result::cleanupUnconfirmed :
+                            opened ? Result::interrupted : Result::refused;
+        assert(result==expected);
+        assert(sleeps==(opened ? 3u : mode==1 ? 250u : (mode==3 || mode==9) ? 0u : 1u));
+        assert(f.pci.opens==unsigned(opened) && f.pci.closes==f.pci.opens && !f.pci.command);
+        assert((f.sample.word!=sentinel)==(result==Result::observed));
+        assert((f.pci.subscriber!=nullptr)==(mode==4));
+        assert(f.pci.refs==unsigned(mode==4) && service.refs==f.pci.refs);
+        assert(service.observe(f.pci,f.sample)==Result::refused);
+    }
+    puts("Power worker: ten single-open, cancellation, wait and cleanup cases passed.");
+}
+
 void checkRegistration() {
     for (unsigned i=0;i<8;++i) {
         Fixture f;
@@ -205,6 +249,7 @@ int main() {
     checkService();
     checkRegistration();
     checkPolling();
+    checkWorker();
     Fixture good;
     assert(good.take()==Result::observed && orchard_power_reason(good.sample.word)==OrchardQuiet);
     assert((good.sample.word&0x3ffff)==(63|(89<<9)));

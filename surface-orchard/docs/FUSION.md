@@ -1,5 +1,46 @@
 # One boot for three attended tests
 
+## Combo
+
+**December 28, 2026, USB only.** The plain startup job stopped at
+configuration before transferring firmware. The built-in Wi-Fi interface
+and Bluetooth USB device were both absent. The independent network route
+remained available. Apple's Bluetooth service failed strict verification.
+No repeat request, system file replacement or internal EFI edit was made.
+Both color camera formats were advertised; this was not a frame test.
+
+On Start, Wi-Fi passed traffic but HS06 needed manual configuration to
+publish both interfaces. The Marvell device reports wireless class
+`0xe0`. Combo adds an AppleUSBHostCompositeDevice match for that specific
+built-in device, revision, location and class tuple. It does not claim
+the HCI or audio interfaces. Only the codeless OrchardBluetooth plist
+differs from Start. The diagnostic uses the HS06 marker to distinguish
+the two profiles, not the shared driver UUIDs. A missing marker or
+missing interface cannot qualify Combo for a live check.
+
+The original private workspace used [stage_combo.py](../tools/stage_combo.py)
+to prepare and publish the extra entry. Seven virtual firmware cases passed.
+The shortcut, all 392 files, fallback entries, rollback helpers and 1,042
+recovery files passed readback. The Finder launcher and local peer, IR and
+GPU status helpers passed file checks. Neither the VM nor a USB readback
+demonstrates that the Surface can boot the repaired drive.
+
+1. On this Surface only, save work and shut down fully with AC, keyboard
+   base, independent network adapter and Kingston attached. Hold Volume
+   Down at power-on. In GRUB press `c`, enter `configfile /combo.cfg`,
+   then choose macOS and sign in promptly. No second hotkey. Leave Camera
+   closed. To return to plain boot, power off and remove the Kingston.
+2. Check `./orchard startup`, `./orchard cameras` and
+   `./orchard bluetooth --health`. Only after a clean result, check
+   `./orchard bluetooth --controller` for the marker, both interfaces
+   and real power. Test audio independently. Check `./orchard wifi-link --https`
+   for traffic on the built-in port, not just a working default route.
+3. Check `./orchard continuity --events` and the non-requesting
+   `./orchard gpu-state`. Stop on a missing prerequisite, integrity
+   failure or display change. Do not repeat the stalled Start preflight.
+   No peer request, sensor capture or GTX request runs automatically.
+   This retains the fenced status driver, not the new power visit object.
+
 ## Start
 
 **Physical result and hold, December 27.** The new gate matched. Native

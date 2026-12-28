@@ -89,8 +89,10 @@ def trial_check(session):
         stopped({"boot_session": session}, record=True)
         raise
     # The attended commands already require admin authorization. This never prompts.
+    print("Intel graphics sample complete. Checking thermal limits; no device request.", flush=True)
     if observe(2) != 0:
         raise ValueError("Thermal preflight did not pass. No device request.")
+    print("Thermal sample complete. No device request yet.", flush=True)
 
 
 def report():

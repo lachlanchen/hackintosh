@@ -3557,8 +3557,12 @@ observations of the offer or claim, finished worker, two roles and
 wireless medium precede opening Finder. The helper checks the original
 camera state, Bluetooth controller, link and peer again before opening.
 It discards both samples and requires two fresh matching Apple claims
-on that pair within the original ten-second observation window. The
-subsequent `airdrop` check tests local transport prerequisites only.
+on that pair. As of December 28 the offer and post-launch observations
+each have their own ten-second window and 21-read cap. The single Finder
+launch is bounded separately at five seconds. A late offer no longer
+consumes the time needed for the claim. A changed Bluetooth identity,
+reversed clock or expired window still blocks success. The subsequent
+`airdrop` check tests local transport prerequisites only.
 A missing claim is **not** a reason to reset the service or run a
 second startup. The launch preflight passed on plain macOS; the
 post-offer path is covered by fixtures, not yet by this hardware.

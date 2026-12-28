@@ -117,6 +117,20 @@ def mesh_label():
     return "Mesh drivers (mesh.cfg or hci.cfg; HS06 rule not confirmed)"
 
 
+def start_label():
+    from camera_runtime import registry
+    from surface_bluetooth import selection
+    try:
+        match = selection(registry("-c", "AppleUSBHostPort", 2))
+        if match == "composite":
+            return "combo.cfg (Start drivers, HS06 composite rule matched)"
+        if match == "selected":
+            return "start.cfg (HS06 rule matched)"
+    except (OSError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError):
+        pass
+    return "Start drivers (start.cfg or combo.cfg; HS06 rule not confirmed)"
+
+
 def describe(data, version, awdl, active=None):
     camera = data.get("front_camera_trial") or {}
     scene = camera.get("scene_build")
@@ -125,6 +139,8 @@ def describe(data, version, awdl, active=None):
         from fusion_state import UNKNOWN_PROFILE, station_label, profile_name, wifi_status
         label=station_label(data) if data["fusion_trial"] == "auto" else profile_name(data)
         if data["fusion_trial"] == "auto":
+            if label in ("start.cfg", "start.cfg driver"):
+                label = start_label()
             print("Automatic boot:", mesh_label() if label == "mesh.cfg" else label)
         else:
             print("Combined boot:",label,data["fusion_trial"])

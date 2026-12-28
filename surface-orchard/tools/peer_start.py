@@ -119,7 +119,9 @@ def postflight(original, *, finder_bt=None):
         return 77
     previous = None
     opened = None
-    deadline = time.monotonic() + 10
+    last = time.monotonic()
+    deadline = last + 10
+    remaining = 21
 
     def current_pair(nodes):
         if (air.linked_port(nodes) != link or air.peer_boot(live, nodes) != station or
@@ -127,7 +129,8 @@ def postflight(original, *, finder_bt=None):
             return None
         return air.peer_identity(nodes)
 
-    for turn in range(21):
+    while remaining:
+        remaining -= 1
         nodes = ir.camera.registry("-c", "MarvellW8897Controller", 6)
         if air.linked_port(nodes) != link or air.peer_boot(live, nodes) != station:
             print("Original joined station changed. No peer result. Do not retry.")
@@ -143,8 +146,10 @@ def postflight(original, *, finder_bt=None):
         if (air.binding_complete(live, node) and pair and pair[1] == "OrchardPeerPort"
                 and (claim is not None or offer)):
             evidence = (pair, claim, air.bsd_role(link[0]), air.bsd_role(pair[0]), air.bsd_medium(link[0]))
-        if time.monotonic() >= deadline:
+        now = time.monotonic()
+        if not last <= now < deadline:
             break
+        last = now
         if (previous and evidence and previous[1] == evidence and
                 air.discovery_closed(previous[0], node, required=claim is not None) and
                 evidence[2:] == (air.INFRA_ROLE, air.AWDL_ROLE, (air.WIFI_TYPE, air.WIFI_TYPE, 3))):
@@ -158,19 +163,31 @@ def postflight(original, *, finder_bt=None):
                 latest = ir.camera.registry("-c", "MarvellW8897Controller", 6)
                 require(current_pair(latest) == pair and
                         air.creation_history(latest[0]) == air.creation_history(node) and
-                        air.discovery_closed(node, latest[0], required=claim is not None) and
-                        time.monotonic() < deadline,
-                        "Station, peer, filter or timing changed. Do not retry.")
+                        air.discovery_closed(node, latest[0], required=claim is not None),
+                        "Station, peer or filter changed. Do not retry.")
+                before_open = time.monotonic()
+                require(last <= before_open < deadline, "Offer timing changed. Do not retry.")
                 subprocess.run(["/usr/bin/open", str(FINDER)], check=True, timeout=5)
+                # Finder can consume the last part of the offer window.
+                # Give the Apple claim one independent observation window;
+                # keep the original station and never open Finder twice.
+                last = time.monotonic()
+                require(before_open <= last <= before_open + 5, "Finder launch timing changed. Do not retry.")
+                deadline = last + 10
+                remaining = 21
                 opened = pair
                 previous = None
                 print("Requested Finder AirDrop. No recipient selected. Checking the Apple claim.", flush=True)
                 continue
+            if claim is not None and opened and (air.bluetooth_identity() != finder_bt or
+                                                  not last <= time.monotonic() < deadline):
+                print("Bluetooth controller or observation window changed after Finder. Do not retry.")
+                return 77
             if claim is not None and air.explain_creation(previous[0], node):
                 print("Apple requested the paired port. Local Wi-Fi and AWDL roles observed twice.")
                 print("Filter release confirmed. This does not verify timing, a peer link or file delivery.")
                 return 0
-        if turn == 20:
+        if not remaining:
             break
         previous = node, evidence
         time.sleep(0.5)

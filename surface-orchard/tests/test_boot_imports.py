@@ -57,11 +57,12 @@ class BootImportTests(unittest.TestCase):
     def test_power_visit_rejects_replaced_import_and_swapped_inherited_owners(self):
         owners = {n: v for n, v in gpu.PMU_PORT_IMPORTS.items() if n not in ("___bzero", "_memcpy")}
         owners[gpu.ACK_SYMBOL] = "com.apple.kpi.iokit"
-        for lib, count in (("iokit", 240), ("libkern", 61)):
+        owners["_IOSleep"] = "com.apple.kpi.iokit"
+        for lib, count in (("iokit", 241), ("libkern", 61)):
             name = "com.apple.kpi." + lib
             missing = count - list(owners.values()).count(name)
             owners.update({f"_{lib}{i}": name for i in range(missing)})
-        self.assertEqual(len(owners), 307)
+        self.assertEqual(len(owners), 308)
         names = "\n".join(sorted(owners))
         pairs = "\n".join(n + " " + owners[n] for n in sorted(owners))
         with patch.object(gpu, "POWER_VISIT_NAMES", gpu.sha256(names.encode()).hexdigest()), \

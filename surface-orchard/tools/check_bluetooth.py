@@ -86,7 +86,7 @@ def controller():
     snapshot=ports()
     before=selection(snapshot)
     print("Surface USB HCI match:",before)
-    if before not in ("original","selected"):
+    if before not in ("original","selected","composite"):
         return 77
     power=powered_controller(diagnostic=True)
     after=ports()

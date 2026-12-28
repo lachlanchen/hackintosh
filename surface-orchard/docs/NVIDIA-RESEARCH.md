@@ -4917,6 +4917,21 @@ open the fixture device, read its status or change the output. Both objects
 matched, with the same 307 boot imports. No changes to a loaded kext,
 no GPU instructions executed and no CUDA or NVML result.
 
+**December 28, single-open worker.** The isolated service now runs
+enrollment, waiting and cleanup in one call outside the provider's work
+loop. It sleeps for 1 ms between polls, with a separate 250-sleep cap
+if the clock stops. Loss of the owner or provider cancels the wait.
+A reversed clock or expiry through deregistration withholds the result.
+The deadline cannot interrupt blocked hardware.
+
+Ten additional worker cases passed under ASan/UBSan and TSan, alongside
+the removal, power and clock fault sweeps. Two builds matched. All 307
+previous imports retained their providers; the only addition was
+`IOSleep` from the IOKit KPI. The 308 imports resolved against 24G720.
+This object was not loaded or included in [Combo](FUSION.md#combo).
+No physical status result, GPU workload, CUDA or NVML support follows
+from these checks.
+
 #### Peer board copies
 
 **Historical route: [Steady](FUSION.md#steady).** This diagnostic

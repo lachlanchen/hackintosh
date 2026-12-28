@@ -11,6 +11,9 @@ PROPERTIES = {"Built-In":True, "locationID":PORT, "USB Vendor Name":"Marvell",
               "bDeviceClass":0xe0, "bDeviceSubClass":1, "bDeviceProtocol":1}
 MARKER = "OrchardInternalHCI"
 PLUGIN = "as.acidanthera.BlueToolFixup"
+COMPOSITE = "com.apple.driver.usb.AppleUSBHostCompositeDevice"
+COMBO_MARKER = "hs06-composite-v1"
+CONFIGURED = "configuration 1, HCI and audio present"
 
 
 def plugin_loaded(output):
@@ -26,7 +29,7 @@ def plugin_loaded(output):
     return bool(rows)
 
 
-def payload():
+def payload(*, composite=False):
     # Codeless. Match the observed internal device, not Bluetooth devices in
     # general. Do not change USB descriptors, device IDs, entitlements or power.
     name = BUNDLE.split(".")[0]
@@ -34,11 +37,20 @@ def payload():
                        IOClass="AppleUSBHostMergeProperties", IOProviderClass="IOUSBHostDevice",
                        IOPropertyMatch=PROPERTIES | {"USB Product Name":PRODUCT},
                        IOProviderMergeProperties={"USB Product Name":HCI,MARKER:"hs06-v1"})
+    personalities = {"Surface Book 2 internal HCI": personality}
+    if composite:
+        # The device reports wireless class 0xe0, not the composite driver's
+        # usual class zero. Match the physical device regardless of whether
+        # the product-name merge ran first. Do not claim either interface.
+        personality["IOProviderMergeProperties"][MARKER] = COMBO_MARKER
+        personalities["Surface Book 2 HS06 configuration"] = dict(
+            MATCH, CFBundleIdentifier=COMPOSITE, IOClass="AppleUSBHostCompositeDevice",
+            IOProviderClass="IOUSBHostDevice", IOPropertyMatch=PROPERTIES.copy())
     return plistlib.dumps(dict(CFBundleIdentifier="art.lazying.driver."+name,
                                CFBundleName=name,CFBundleInfoDictionaryVersion="6.0",
                                CFBundlePackageType="KEXT", CFBundleVersion="1.0.0",
                                CFBundleShortVersionString="1.0.0",OSBundleRequired="Root",
-                               IOKitPersonalities={"Surface Book 2 internal HCI":personality}))
+                               IOKitPersonalities=personalities))
 
 
 def extend(data, *, mesh=False):
@@ -78,12 +90,14 @@ def selection(ports):
         return "original"
     if node.get("USB Product Name")==HCI and node.get(MARKER)=="hs06-v1":
         return "selected"
+    if node.get("USB Product Name")==HCI and node.get(MARKER)==COMBO_MARKER:
+        return "composite"
     return "unconfirmed"
 
 
 def interfaces(ports):
     """Distinguish USB setup from Apple's controller selection and actual power."""
-    if selection(ports) not in ("original", "selected"):
+    if selection(ports) not in ("original", "selected", "composite"):
         return "unconfirmed"
     device, = [n for p in ports for n in p.get("IORegistryEntryChildren", [])
                if n.get("idVendor") == MATCH["idVendor"] and n.get("idProduct") == MATCH["idProduct"]]
@@ -101,4 +115,4 @@ def interfaces(ports):
         return "unconfirmed"
     if {n["bInterfaceNumber"] for n in children} != {0,1}:
         return "unconfirmed"
-    return "configuration 1, HCI and audio present"
+    return CONFIGURED

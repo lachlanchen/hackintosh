@@ -9,11 +9,54 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import stage_mesh as mesh
 import stage_start as start
+import stage_combo as combo
 import stage_daily
 import stage_wireless
 
 
 class MeshProfile(unittest.TestCase):
+    def test_combo_changes_only_one_codeless_plist(self):
+        bt = mesh.bt
+        original = {str(i): "same" for i in range(391)} | {bt.PLIST: sha256(bt.payload()).hexdigest()}
+        raw = bt.payload(composite=True)
+        expected = original | {bt.PLIST: sha256(raw).hexdigest()}
+        with patch.object(mesh, "START_TREE", mesh.fingerprint(original)), \
+             patch.object(mesh, "COMBO_TREE", mesh.fingerprint(expected)):
+            self.assertEqual(combo.project(original), (expected, raw))
+            self.assertRaises(ValueError, combo.project, original | {"12": "other"})
+            self.assertRaises(ValueError, combo.project, expected)
+        plist = plistlib.loads(raw)
+        self.assertNotIn("CFBundleExecutable", plist)
+        merge, configure = (plist["IOKitPersonalities"][k] for k in
+                            ("Surface Book 2 internal HCI", "Surface Book 2 HS06 configuration"))
+        self.assertEqual(merge["IOProviderMergeProperties"][bt.MARKER], bt.COMBO_MARKER)
+        self.assertEqual(configure, bt.MATCH | dict(IOClass="AppleUSBHostCompositeDevice",
+                         CFBundleIdentifier=bt.COMPOSITE, IOProviderClass="IOUSBHostDevice",
+                         IOPropertyMatch=bt.PROPERTIES))
+        self.assertEqual(stage_wireless.desktop("combo.cfg"), (mesh.COMBO, mesh.check_combo))
+        self.assertEqual(mesh.COMBO.shortcut, b"if chainloader /SB2/combo/OpenCore.efi; then\n  boot\nfi\n")
+
+    def test_combo_marker_needs_both_interfaces_and_known_recovery(self):
+        bt = mesh.bt
+        variant = [(mesh.COMBO, 392, mesh.COMBO_TREE)]
+        device = bt.MATCH | bt.PROPERTIES | {"IOObjectClass":"IOUSBHostDevice",
+                  "USB Product Name":bt.HCI, bt.MARKER:bt.COMBO_MARKER}
+        port = dict(IOObjectClass="AppleUSB20XHCIPort", IORegistryEntryName="HS06",
+                    UsbConnector=255, locationID=bt.PORT, IORegistryEntryChildren=[device])
+        self.assertEqual(bt.selection([port]), "composite")
+        with patch("camera_runtime.registry", return_value=[port]):
+            self.assertRaises(ValueError, mesh.defaults.start_variant, variant)
+            child = dict(IOObjectClass="IOUSBHostInterface", bInterfaceNumber=0, bConfigurationValue=1,
+                         bInterfaceClass=224, bInterfaceSubClass=1, bInterfaceProtocol=1)
+            device.update(kUSBCurrentConfiguration=1, IORegistryEntryChildren=[child, child | {"bInterfaceNumber":1}])
+            self.assertRaises(ValueError, mesh.defaults.start_variant, [])
+            self.assertEqual(mesh.defaults.start_variant(variant), variant)
+            device["locationID"] += 1
+            self.assertRaises(ValueError, mesh.defaults.start_variant, variant)
+            device["locationID"] = bt.PORT
+            device[bt.MARKER] = "hs06-v1"
+            self.assertEqual(mesh.defaults.start_variant(variant), [])
+
     def test_label_does_not_infer_shortcut_from_executable(self):
         import surface_orchard
         with patch("camera_runtime.registry", return_value=[]), patch("surface_bluetooth.selection") as match:
@@ -94,6 +137,11 @@ class MeshProfile(unittest.TestCase):
                              [(mesh.MESH,391,mesh.TREE), (mesh.HCI,392,mesh.HCI_TREE)])
             (usb/"start.cfg").touch()
             self.assertEqual(mesh.defaults.direct_entries(usb)[-1], (mesh.START,392,mesh.START_TREE))
+            (usb/"combo.cfg").touch()
+            self.assertEqual(mesh.defaults.direct_entries(usb)[-1], (mesh.COMBO,392,mesh.COMBO_TREE))
+            (usb/"start.cfg").unlink()
+            self.assertRaises(ValueError, mesh.defaults.direct_entries, usb)
+            (usb/"start.cfg").touch()
             (usb/"hci.cfg").unlink()
             self.assertRaises(ValueError, mesh.defaults.direct_entries, usb)
 

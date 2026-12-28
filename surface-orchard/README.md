@@ -60,8 +60,12 @@ automatically and passed Marvell-bound HTTPS, but Bluetooth stayed off.
 The Surface stalled during preflight. After the plain restart the card
 stopped before firmware and the Kingston failed its filesystem check.
 The [December 28 Kingston repair](docs/references/STALLS.md#kingston-repair)
-passed filesystem and boot-file checks without formatting. A physical
-boot is untested. Keep radio trials paused; see the
+passed filesystem and boot-file checks without formatting. The next
+[Combo USB boot](docs/FUSION.md#combo) keeps Start's automatic Wi-Fi
+and asks macOS to configure both interfaces of the internal Bluetooth
+device. The 392 files were verified on the Kingston. This is **not**
+a verified Bluetooth fix or a change to plain boot. Do not retry the
+stopped radio on the current boot; see the
 [uninstalled startup fix](docs/NATIVE-WIFI.md#station-readiness).
 
 On the [Work boot](docs/NATIVE-WIFI.md#early-usb-startup), Wi-Fi

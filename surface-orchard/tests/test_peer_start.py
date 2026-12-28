@@ -348,6 +348,21 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(request.postflight(initial, finder_bt=21), 0)
                 launch.assert_called_once_with(["/usr/bin/open", str(request.FINDER)], check=True, timeout=5)
                 launch.reset_mock()
+                # A slow initial offer and Finder launch must not steal
+                # the post-launch budget or reuse the pre-launch evidence.
+                for end, expected in ((22.9, 0), (23, 77), (12, 77)):
+                    registry.side_effect = [offered, offered, offered, sample(), sample()]
+                    clock.side_effect = [0, 8, 9, 9.5, 13, 14, end, end]
+                    self.assertEqual(request.postflight(initial, finder_bt=21), expected)
+                    launch.assert_called_once()
+                    launch.reset_mock()
+                clock.side_effect = None
+                registry.side_effect = [offered, offered, offered, sample(), sample()]
+                bt.side_effect = [21, 22]
+                self.assertEqual(request.postflight(initial, finder_bt=21), 77)
+                launch.assert_called_once()
+                launch.reset_mock()
+                bt.side_effect = None
                 relay = (*initial[:3], "relay.cfg")
                 live.return_value = dict(self.live, auto_relay=True)
                 offer = sample(history=1, OrchardPeerBindHistory=3)
@@ -369,7 +384,7 @@ class Desktop(unittest.TestCase):
                     registry.side_effect = [pending] * 21
                     self.assertEqual(request.postflight(initial, finder_bt=21), 77)
                     launch.assert_not_called()
-                    registry.side_effect = [offered, offered, offered] + [pending] * 19
+                    registry.side_effect = [offered, offered, offered] + [pending] * 21
                     self.assertEqual(request.postflight(initial, finder_bt=21), 77)
                     launch.assert_called_once()
                     launch.reset_mock()
