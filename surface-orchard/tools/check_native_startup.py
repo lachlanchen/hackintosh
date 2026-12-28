@@ -1,5 +1,7 @@
 """Separate a marked boot, startup attempt and working first join. No driver requests."""
 from pathlib import Path
+import os
+import re
 import stat
 import subprocess
 from uuid import UUID
@@ -66,6 +68,51 @@ def profile_label(profile, *, plugin=None):
     return "USB station (Work or native.cfg; guard not confirmed)"
 
 
+def login_timeout(tail, *, normal):
+    """Recognize the complete no-claim timeout, never authorize a restart from log text."""
+    prefix = b"Orchard normal: " if normal else b"Orchard USB: "
+    events = (b"prior early attempt incomplete; waiting for login", b"waiting before claim: console",
+              b"stopped: deadline. No retry.")
+    lines = tail.split(b"\n")
+    if len(lines) < 4 or lines[-1]:
+        return None
+    times = []
+    for line, event in zip(lines[-4:-1], events):
+        match = re.fullmatch(re.escape(prefix + event) + rb", console=system, uptime=([0-9]{1,9})s", line)
+        if not match:
+            return None
+        times.append(int(match[1]))
+    start, waiting, end = times
+    if start <= waiting <= end and 179 <= end-start <= 185:
+        return start, end
+    return None
+
+
+def current_login_timeout(*, normal):
+    from station_update import LOG
+    # No claim file exists in this case. Correlate the stopped job's log
+    # with this boot instead of reusing the last line of an older boot.
+    try:
+        boot = subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.boottime"], timeout=4)
+        stamp = re.match(rb"\{ sec = (\d+),", boot)
+        if not stamp:
+            return None
+        with os.fdopen(os.open(LOG, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            meta = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(meta.st_mode) or meta.st_uid or meta.st_nlink != 1 or meta.st_mode & 0o022):
+                return None
+            stream.seek(max(0, meta.st_size - 1024))
+            timing = login_timeout(stream.read(1025), normal=normal)
+            last = LOG.lstat()
+            if (timing and os.path.samestat(meta, last) and meta.st_size == last.st_size
+                    and meta.st_mtime_ns == last.st_mtime_ns
+                    and abs(meta.st_mtime - int(stamp[1]) - timing[1]) <= 5):
+                return timing
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def startup(*, normal=False):
     data = report()
     roots = registry("-k", "orchard,native-wifi-trial", 3)
@@ -125,7 +172,15 @@ def startup(*, normal=False):
                 except (OSError, ValueError, KeyError):
                     pass
             elif phase == "waiting; no controller":
-                print("No startup claim observed yet. Sign in on AC within three minutes with Camera closed.")
+                if dispatch and radio_job(stopped=True):
+                    timing = current_login_timeout(normal=normal)
+                    if timing:
+                        print(f"Login wait expired at {timing[1]}s before attachment. No radio claim this boot.")
+                    else:
+                        print("Radio job stopped without a verified claim. Cause not confirmed.")
+                    print("Signing in again will not start this one-shot job.")
+                else:
+                    print("No startup claim observed yet. Check AC, console ownership and camera state.")
                 print("Ordinary startup does not require USB media or an independent adapter." if normal else
                       "USB startup also needs the Kingston and active en1 as the primary connection.")
         print("Do not repeat attach or firmware startup.")

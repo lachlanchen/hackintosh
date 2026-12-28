@@ -66,7 +66,7 @@ def maintenance():
     return identity
 
 
-def combo_desktop(*, twin=False):
+def combo_desktop(*, twin=False, port=False):
     from camera_runtime import registry
     from check_airdrop import linked_port
     import boot_power
@@ -76,7 +76,9 @@ def combo_desktop(*, twin=False):
             and data.get("marvell_interface_published") is True and data.get("marvell_bluetooth_usb") is True
             and station.route_present() and station.radio_job(), "Need a working predecessor station")
     ports = registry("-c", "AppleUSBHostPort", 3)
-    expected = ("twin", "matched") if twin else ("composite", "original")
+    require(not (twin and port), "Choose one USB profile")
+    expected = (("port", "legacy-compatible") if port else
+                ("twin", "matched") if twin else ("composite", "original"))
     require((mesh.bt.selection(ports), mesh.bt.legacy_label(ports, registry("-c", "IOUSBDevice", 1))) == expected,
             "Need the expected predecessor USB views")
     link = linked_port(registry("-c", "MarvellW8897Controller", 6))
@@ -85,6 +87,10 @@ def combo_desktop(*, twin=False):
             mesh.defaults.touch() and mesh.defaults.camera_job() and
             mesh.defaults.verify_stream_release(mesh.defaults.PASSIVE_RELEASES), "Check current desktop services")
     boot_power.run("check")
+    if port:
+        identity = mesh.bt.port_identity(ports)
+        require(identity, "Missing the Port registry pair")
+        return data["boot_session"], link, identity
     return data["boot_session"], link
 
 

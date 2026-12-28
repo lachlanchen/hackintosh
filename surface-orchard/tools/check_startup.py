@@ -50,6 +50,10 @@ RESAMPLE_PINS = {
     "normal-boot": "a6255cfa3cb14033c1bcf1daf9eb438bd3f5d84ac890ddd36e6b184e0b1c100e",
     "native-boot": "d3dc8ab79a77d2e743f53c90359af838a878c117f8863ad555b2f4e28edcf67c",
 }
+LOGIN_PINS = {
+    "normal-boot": "72f6531aa4e79c3f307804e14bcbe9ca2b0821b4486f6486976dfd5723068140",
+    "native-boot": "8301ae10392e479e8975dac5ac91ae4fa608df2f78eac5ef66a1d90709f791a8",
+}
 RADIO_PINS = {
     "marvell_fwupload": "3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
     "orchard_scan_reader": "3b0fb204be75bc69b02dc22509659f127a565d4dcd69c5440703f664cfaa8f0d",
@@ -109,9 +113,9 @@ def early_files(*, usb=False):
     if path.is_symlink() or not path.is_file():
         return {}
     current = digest(path)
-    if current in (REGISTRY_PINS[path.name], RESAMPLE_PINS[path.name]):
+    if current in (REGISTRY_PINS[path.name], RESAMPLE_PINS[path.name], LOGIN_PINS[path.name]):
         backups = {path.name+"-v2": SECOND_EARLY[path.name], path.name+"-v3": SETTLED_PINS[path.name]}
-        if current == RESAMPLE_PINS[path.name]:
+        if current != REGISTRY_PINS[path.name]:
             backups[path.name+"-v4"] = REGISTRY_PINS[path.name]
         return pins | {path.name: current} | backups
     if current == FIRST_EARLY[path.name]:

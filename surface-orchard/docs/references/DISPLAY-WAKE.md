@@ -5,6 +5,17 @@ passive GPU-visibility trial, Intel internal display, on AC. The remote
 desktop remained usable. This is a tested recovery for this case, not a
 diagnosed kernel defect or proof that full-system sleep works.
 
+## December 28, Twin to plain
+
+The owner reported another blackout before restarting. Power management
+recorded display off at 21:11 and on at 21:17, then an internal boot
+at 21:18. The clock-adjustment warning makes log correlation uncertain.
+No evidence here singles out a GPU command or a cause. The subsequent
+plain boot showed no GTX endpoint. The 12-second Intel graphics sample
+passed and both panel modes were available. No refresh requested.
+An idle-display assertion was used temporarily for maintenance only;
+no permanent power, lock, remote access or mode change.
+
 ## Restore the panel without rebooting
 
 Keep the remote session connected and leave the base attached. Only

@@ -71,7 +71,9 @@ creating AWDL. **No AirDrop or Universal Clipboard transfer verified.**
 [Port](docs/FUSION.md#port) is a Kingston-only Bluetooth compatibility
 experiment, not a daily driver or an internal EFI update. The separate
 [plain firmware startup fix](docs/NATIVE-WIFI.md#station-readiness)
-has not been installed.
+has not been installed. The next [plain boot after Twin](docs/NATIVE-WIFI.md#deferred-login)
+timed out waiting for login before either radio started. The deferred
+login candidate passed build and policy checks, not a physical boot.
 
 On the [Work boot](docs/NATIVE-WIFI.md#early-usb-startup), Wi-Fi
 published at 103 seconds and passed a bound HTTPS request. The owner

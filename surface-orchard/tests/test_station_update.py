@@ -13,6 +13,18 @@ import station_update as update
 
 
 class RefusalTests(unittest.TestCase):
+    def test_login_install_rejects_unhealthy_service_and_plugin_before_device_checks(self):
+        with patch("bluetooth_health.profiler_ready", return_value=False) as healthy, \
+             patch.object(update, "trusted", return_value=True), \
+             patch("stage_combo.combo_desktop") as current, \
+             patch("surface_bluetooth.plugin_loaded", return_value=True), \
+             patch.object(update.subprocess, "check_output", side_effect=[b"24G720", "loaded"]) as inspect:
+            self.assertRaisesRegex(ValueError, "healthy", update.login_guard)
+            inspect.assert_not_called()
+            healthy.return_value = True
+            self.assertRaisesRegex(ValueError, "without BlueToolFixup", update.login_guard)
+            current.assert_not_called()
+
     def test_resampling_requires_terminal_prelogin_configuration_stop(self):
         claim = b"Orchard normal: claim, console=system, uptime=27s\n"
         end = b"Orchard normal: stopped: configuration. No retry., console=system, uptime=29s\n"
@@ -248,6 +260,32 @@ class UpdateTests(unittest.TestCase):
                     self.assertEqual(files[name+"-v2"], check.SECOND_EARLY[name])
                 update.restore(update.RESAMPLE)
                 update.installed(update.REGISTRY)
+
+    def test_login_install_has_a_separate_revision_and_keeps_pending_guards(self):
+        update.install(self.sources, lambda: None)
+        for name, path in self.sources.items():
+            path.write_bytes(name.encode()+b"registry")
+        registry = {name: update.digest(path) for name, path in self.sources.items()}
+        with patch.dict(check.REGISTRY_PINS, registry):
+            update.install(self.sources, lambda: None, update.REGISTRY)
+            for name, path in self.sources.items():
+                path.write_bytes(name.encode()+b"login")
+            pins = {name: update.digest(path) for name, path in self.sources.items()}
+            markers = [self.root/name for name in (check.EARLY_PENDING, check.EARLY_USB_PENDING)]
+            for marker in markers:
+                marker.mkdir()
+            before = [m.stat().st_ino for m in markers]
+            with patch.dict(check.LOGIN_PINS, pins):
+                update.install(self.sources, lambda: None, update.LOGIN)
+                update.installed(update.LOGIN)
+                self.assertRaises(ValueError, update.installed, update.RESAMPLE)
+                for name in pins:
+                    files = check.early_files(usb=name == "native-boot")
+                    self.assertEqual(files[name], pins[name])
+                    self.assertEqual(files[name+"-v4"], registry[name])
+                update.restore(update.LOGIN)
+                update.installed(update.REGISTRY)
+            self.assertEqual([m.stat().st_ino for m in markers], before)
 
     def test_offline_receipt_requires_newer_pair_and_verified_backups(self):
         update.install(self.sources, lambda: None)

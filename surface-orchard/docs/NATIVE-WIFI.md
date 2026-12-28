@@ -1320,6 +1320,52 @@ Only `enable` instead of `review` installs. To restore only the original
 USB login timing use `python3 -B tools/early_station.py --usb rollback`.
 Neither action reloads the job.
 
+### Deferred login
+
+**December 28, 24G720, physical internal boot after Twin.** Binding-12,
+not the requested Port profile. The previous guarded attempt left its
+pending directory. The next launch waited for login at uptime 18 s
+and ended at 198 s, before a claim, PCI attachment or firmware transfer.
+Console login occurred about 37 minutes after boot. No native Marvell
+port or Bluetooth USB device was present. The independent adapter was
+primary. Both enhanced color cameras were advertised, not capture-tested.
+This is an earlier failure than Apple's Wi-Fi power decision. Neither
+the pre-login power job nor a change of network can create a missing port.
+
+`./orchard startup` now distinguishes this stopped job from a job still
+waiting. It checks the final event sequence, boot time, log metadata,
+one-shot exit and absence of a verified claim. These diagnostics never
+grant a second attempt. Bluetooth service verification failed on plain
+boot; [plugin isolation](references/STALLS.md#bluetooth-plugin-isolation)
+is separate. No retry, pairing reset or changes to the internal EFI.
+
+**Candidate only.** In the pending-guard case, [StationLogin](../radio/StationLogin.swift)
+waits up to the first hour of uptime for two matching user console
+observations before starting the 180 s hardware budget. It stops on
+system wake or a changed user and rechecks before claiming and before
+firmware. No marker removal, extra attachment, repeated firmware request
+or change to early eligibility. Normal and USB Work still require their
+own exact binding-12 platform and device checks. Port runs a different
+driver; it does not run these helpers.
+
+Build twice each with `sh scripts/build_native_boot.sh login` and
+`sh scripts/build_native_boot.sh login-usb`. The two signed builds per
+mode matched, including the delayed-login, owner, wake and deadline
+tests. The plain binary's read-only `--check` matched the unclaimed
+station. Neither result is a real launch. The installer refused the
+unverified Apple service as intended.
+
+For this workspace only, from a healthy [Port](FUSION.md#port)
+desktop with both USB registry views confirmed, working link, AC,
+independent route and verified recovery pair, pass the four paths in
+the order above to `python3 -B tools/station_update.py --login review`.
+The two pending guards and original registry pair must still match.
+Only `enable` instead of `review` installs the inactive daily pair.
+Check with `--login verify`, or use `--login rollback` to restore the
+two pinned v4 backups. No job reload or boot selection. On the next
+plain boot verify actual startup, Bluetooth power, camera availability
+and a Marvell-bound HTTPS request separately.
+
 ### Station readiness
 
 **December 27, after Start.** The plain helper waited on configuration

@@ -248,6 +248,9 @@ import Foundation
 
 #if ORCHARD_SETTLED
     static func powerWindows() throws {
+#if ORCHARD_LOGIN_WAIT
+        try loginWindows()
+#endif
         typealias Block = StationWindow.Block
         let pending = Owner(pci: 1, gate: 2, controller: nil)
         let idle = Owner(pci: 1, gate: 2, controller: 3)
@@ -327,6 +330,40 @@ import Foundation
         precondition(stuck == nil && polls == 31)
         print("Readiness: \(cases) sample windows, 48 owner changes, hard stops and deadlines passed.")
     }
+#if ORCHARD_LOGIN_WAIT
+    static func loginWindows() throws {
+        var time = 18.0
+        var awake = true
+        var owners = 0
+        let early = try StationLogin.wait(early: true, now: { time }, pause: { preconditionFailure() },
+                                          console: { preconditionFailure() }, awake: { false })
+        precondition(early.uid == nil && early.deadline == 198)
+        try early.validate(console: { nil }, awake: { false })
+        let delayed = try StationLogin.wait(early: false, now: { time }, pause: { time += 2 }, console: {
+            owners += 1
+            return time < 2220 ? (time < 120 ? nil : 0) : 501
+        }, awake: { awake })
+        precondition(owners == 1103 && delayed.uid == 501 && delayed.deadline == 2402)
+        try delayed.validate(console: { 501 }, awake: { awake })
+        for owner: uid_t? in [nil, 0, 500, 502] {
+            do { try delayed.validate(console: { owner }, awake: { true }); preconditionFailure() }
+            catch StationWindow.Block.console {}
+        }
+        awake = false
+        do { try delayed.validate(console: { 501 }, awake: { awake }); preconditionFailure() }
+        catch StationWindow.Block.platform {}
+        for mode in 0..<5 {
+            time = 18
+            let blocked = try? StationLogin.wait(early: false, now: { time },
+                pause: { time += mode == 3 ? -1 : 2 },
+                console: { mode == 0 ? 500 : mode == 1 ? (time == 18 ? 501 : 502) :
+                          mode == 4 && time >= 3598 ? 501 : 0 },
+                awake: { mode != 2 || time == 18 })
+            precondition(blocked == nil)
+        }
+        print("Deferred login, owner change, wake refusal and bounded radio window passed.")
+    }
+#endif
 #endif
 
     static func main() {

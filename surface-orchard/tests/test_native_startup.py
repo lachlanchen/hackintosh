@@ -15,6 +15,20 @@ import orchard_setup
 
 
 class NativeStartup(unittest.TestCase):
+    def test_login_wait_requires_exact_terminal_sequence_on_selected_profile(self):
+        start = b"Orchard normal: prior early attempt incomplete; waiting for login, console=system, uptime=18s\n"
+        waiting = b"Orchard normal: waiting before claim: console, console=system, uptime=18s\n"
+        stop = b"Orchard normal: stopped: deadline. No retry., console=system, uptime=198s\n"
+        sample = start + waiting + stop
+        self.assertEqual(audit.login_timeout(b"old\n" + sample, normal=True), (18, 198))
+        self.assertEqual(audit.login_timeout(sample.replace(b"normal", b"USB"), normal=False), (18, 198))
+        self.assertIsNone(audit.login_timeout(sample, normal=False))
+        for bad in (sample[:-1], sample + b"extra\n", waiting + stop, start + stop,
+                    sample.replace(b"198s", b"17s"), sample.replace(b"198s", b"300s"),
+                    start + waiting + stop.replace(b"system", b"user"),
+                    start + waiting + b"Orchard normal: claim, console=system, uptime=27s\n" + stop):
+            self.assertIsNone(audit.login_timeout(bad, normal=True))
+
     def test_work_label_requires_a_live_guard_and_usb_marker(self):
         with patch.object(audit, "registry", return_value=[{"QuietTimeAfterTyping": 400}]) as rows, \
                 patch("typing_status.status", return_value=(0, "matched")) as guard:
@@ -117,6 +131,12 @@ class NativeStartup(unittest.TestCase):
             token.return_value = False
             self.assertIn("Ordinary startup does not require", failed(True))
             self.assertIn("Kingston and active en1", failed(False))
+            with patch.object(audit, "trusted", return_value=True), \
+                 patch.object(audit, "radio_job", side_effect=lambda **kw: kw.get("stopped", False)), \
+                 patch.object(audit, "current_login_timeout", return_value=(18,198)):
+                text = failed(True)
+                self.assertIn("expired at 198s", text)
+                self.assertNotIn("No startup claim observed yet", text)
             token.return_value = True
             self.assertIn("Completion is not confirmed", failed(True))
             phase.return_value = None

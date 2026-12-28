@@ -13,7 +13,7 @@ from check_defaults import check_usb
 from check_native_startup import startup_profile, token
 from check_restart import route_present
 from check_startup import (COMBO_SCRIPT, EARLY_PENDING, EARLY_USB_PENDING, RADIO, RADIO_JOB, ROOT,
-                           REGISTRY_PINS, RESAMPLE_PINS, SECOND_EARLY, SETTLED_PINS, camera_job, radio_job)
+                           LOGIN_PINS, REGISTRY_PINS, RESAMPLE_PINS, SECOND_EARLY, SETTLED_PINS, camera_job, radio_job)
 from early_station import detected_paths, mounted_identity, signed, verify_inputs, verify_kit
 from fusion_state import require
 from native_startup import SCRIPT, replace, trusted
@@ -143,6 +143,28 @@ class Upgrade(NamedTuple):
 SETTLED = Upgrade(SECOND_EARLY, SETTLED_PINS, "-v2")
 REGISTRY = Upgrade(SETTLED_PINS, REGISTRY_PINS, "-v3")
 RESAMPLE = Upgrade(REGISTRY_PINS, RESAMPLE_PINS, "-v4")
+LOGIN = Upgrade(REGISTRY_PINS, LOGIN_PINS, "-v4")
+
+
+def login_guard():
+    """Change inactive binding-12 files only from the verified independent Port boot."""
+    import bluetooth_health
+    import stage_combo
+    import surface_bluetooth
+    require(bluetooth_health.profiler_ready(), "Need a healthy Apple Bluetooth service")
+    require(subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"], timeout=8).strip() == b"24G720"
+            and trusted(RADIO / SCRIPT, COMBO_SCRIPT), "Wrong system build or radio dispatch")
+    loaded = subprocess.check_output(["/usr/bin/kmutil", "showloaded", "--list-only"],
+                                     text=True, stderr=subprocess.DEVNULL, timeout=20)
+    require(not surface_bluetooth.plugin_loaded(loaded), "Need Port without BlueToolFixup")
+    session, link, pair = stage_combo.combo_desktop(port=True)
+    markers = []
+    for name in (EARLY_PENDING, EARLY_USB_PENDING):
+        info = (RADIO / name).lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700,
+                "Unexpected startup guard")
+        markers.append((name, info.st_dev, info.st_ino))
+    return session, link, pair, tuple(markers)
 
 
 def configuration_stop(tail):
@@ -295,9 +317,11 @@ def install(sources, recheck, revision=SETTLED):
         raise
 
 
-def run(action, builds, *, registry=False, resample=False):
-    require(not (registry and resample), "Select one startup revision")
-    if resample:
+def run(action, builds, *, registry=False, resample=False, login=False):
+    require(sum((registry, resample, login)) <= 1, "Select one startup revision")
+    if login:
+        revision, current = LOGIN, login_guard
+    elif resample:
         revision, current = RESAMPLE, configuration_guard
     elif registry:
         revision, current = REGISTRY, deadline_guard
@@ -324,12 +348,20 @@ def run(action, builds, *, registry=False, resample=False):
         identity = mounted_identity(paths)
         verify_inputs(*paths)
         check_usb(paths[0], recommend=False)
+        if login:
+            import stage_mesh
+            stage_mesh.check_port(paths[0]/"SB2"/"port", stage_mesh.inventory(stage_mesh.PORT.profile))
         kit = paths[0] / "SB2"
         recovery = verify_kit(kit)
 
         def recheck():
             require(current() == initial and mounted_identity(paths) == identity and verify_kit(kit) == recovery,
                     "Boot attempt or recovery changed")
+            if login:
+                # Neither binding-12 driver is live on Port. Do not pretend
+                # a running-controller --check-attached applies to these files.
+                require(candidates(builds, revision) == sources, "Login helpers changed")
+                return
             probe = sources["native-boot" if registry else "normal-boot"]
             require(digest(probe) == revision.new[probe.name], "Read-only checker changed")
             subprocess.run([probe, "--check-attached"], check=True, timeout=25)
@@ -349,8 +381,9 @@ if __name__ == "__main__":
     version = parser.add_mutually_exclusive_group()
     version.add_argument("--registry", action="store_true", help="One-pass helpers after a recorded Clean timeout")
     version.add_argument("--resample", action="store_true", help="Bounded sampling after a plain configuration stop")
+    version.add_argument("--login", action="store_true", help="Update inactive daily helpers from a healthy Port boot")
     args = parser.parse_args()
     try:
-        run(args.action, args.builds, registry=args.registry, resample=args.resample)
+        run(args.action, args.builds, registry=args.registry, resample=args.resample, login=args.login)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         raise SystemExit("Stopped: " + str(exc))

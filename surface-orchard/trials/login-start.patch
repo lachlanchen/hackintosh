@@ -1,0 +1,20 @@
+--- a/radio/NativeBoot.swift
++++ b/radio/NativeBoot.swift
+@@ -106,4 +106,8 @@
+         EarlyStation.log(early ? "waiting for hardware" : "prior early attempt incomplete; waiting for login")
+-        let limit = now + 180
++        let login = try StationLogin.wait(early: early, now: { now }, pause: { sleep(2) },
++                                          console: EarlyStation.console, awake: StationLogin.noWake)
++        if login.uid != nil { EarlyStation.log("login observed; starting readiness checks") }
++        let limit = login.deadline
+         let original = try firstOwner(early, deadline: limit)
++        try login.validate()
+         var expected = original
+@@ -132,2 +136,3 @@
+             guard now < limit else { throw StationWindow.Block.deadline }
++            try login.validate()
+             if let block = powerBlock(early) { throw block }
+@@ -148,2 +153,3 @@
+             guard try inspect(attached: true) == expected, now < limit else { throw Stop.device }
++            try login.validate()
+             if let block = powerBlock(early) { throw block }

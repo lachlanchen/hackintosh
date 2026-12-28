@@ -11,7 +11,7 @@ from camera_runtime import PASSIVE_RELEASES, verify_stream_release
 from check_native_startup import startup_profile
 from check_restart import BOOT_FILES
 from check_startup import (COMBO_SCRIPT, EARLY_PENDING, EARLY_USB_PENDING, LEGACY_RADIO, NORMAL_SCRIPT, RADIO,
-                           agent, camera_job, early_installed, radio_job)
+                           LOGIN_PINS, agent, camera_job, early_files, early_installed, radio_job)
 from fusion_state import station_label, wifi_status
 from native_startup import SCRIPT, trusted
 from normal_front import mounted
@@ -427,10 +427,14 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         if usb is not None:
             if early_installed(usb=True) and not os.path.lexists(RADIO/EARLY_USB_PENDING):
                 print("USB Work: early Wi-Fi firmware startup enabled on AC with primary en1 and typing guard.")
+            elif early_files(usb=True).get("native-boot") == LOGIN_PINS["native-boot"]:
+                print("USB Work: login required in the first hour without sleep, on AC with primary en1.")
             else:
                 print("USB Work: sign in within three minutes for login-timed Wi-Fi startup.")
         if early_installed() and not os.path.lexists(RADIO/EARLY_PENDING):
             print("Normal macOS: early Wi-Fi firmware startup enabled on AC. Pre-login connection not tested.")
+        elif early_files().get("normal-boot") == LOGIN_PINS["normal-boot"]:
+            print("Normal macOS: login required in the first hour on AC without sleep.")
         else:
             print("For normal macOS, power on directly on AC and sign in within three minutes.")
         if esp is not None and usb is not None:

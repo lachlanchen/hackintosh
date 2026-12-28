@@ -3,7 +3,10 @@
 set -eu
 mode=${1:-usb}
 registry=false
+login=false
 case "$mode" in
+    login) mode=settled; registry=true; login=true ;;
+    login-usb) mode=settled-usb; registry=true; login=true ;;
     registry) mode=settled; registry=true ;;
     registry-usb) mode=settled-usb; registry=true ;;
 esac
@@ -39,6 +42,10 @@ if [ "$mode" != usb ]; then
     if [ "$mode" = settled ] || [ "$mode" = settled-usb ]; then
         /usr/bin/patch -d "$tmp" -F 0 -p1 -i "$PWD/trials/settled-start.patch"
         set -- "$@" -DORCHARD_SETTLED radio/StationWindow.swift
+        if [ "$login" = true ]; then
+            /usr/bin/patch -d "$tmp" -F 0 -p1 -i "$PWD/trials/login-start.patch"
+            set -- "$@" -DORCHARD_LOGIN_WAIT radio/StationLogin.swift
+        fi
     fi
 fi
 /usr/bin/xcrun swiftc "$@" -warnings-as-errors -parse-as-library \

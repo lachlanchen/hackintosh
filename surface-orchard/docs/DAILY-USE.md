@@ -1,5 +1,12 @@
 # Surface Orchard daily-use checkpoint
 
+**December 28 update:** The latest plain boot [timed out before the
+radio claim](NATIVE-WIFI.md#deferred-login). Neither built-in radio
+started and the Apple Bluetooth service failed verification. The earlier
+passes below are historical. Leave the independent adapter connected.
+The deferred-login fix is built, not installed. Never remove pending
+directories to force another attempt.
+
 macOS 15.7.7 (24G720), Surface Book 2 15-inch. The [normal station
 pair](NATIVE-WIFI.md#normal-station-recovery) has been installed and
 verified on disk. The login-timed profile passed on December 18. On
