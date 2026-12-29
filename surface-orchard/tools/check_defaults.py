@@ -12,7 +12,8 @@ from check_native_startup import startup_profile
 from check_restart import BOOT_FILES
 from check_startup import (COMBO_SCRIPT, EARLY_PENDING, EARLY_USB_PENDING, LEGACY_RADIO, NORMAL_SCRIPT, RADIO,
                            DIRECT_PINS, LOGIN_PINS, SNAPSHOT_PINS, agent, camera_job, early_files, early_installed, radio_job)
-from fusion_state import station_label, wifi_status
+from fusion_state import (BIND_PROFILES, DESKTOP_VARIANTS, LINES_PROFILES, PAIRED_PROFILES,
+                          station_label, wifi_status)
 from native_startup import SCRIPT, trusted
 from normal_front import mounted
 from orchard_postboot import report
@@ -39,6 +40,7 @@ START_MENU = "c9372b9c688ff656d9350a579d6e94166ba867e7a5a7737959294d867a2b5d4d"
 FLOW_MENU = "3c556927ee13323c359fddfd9f2587102962b882868f1ae668e83d573a3a4380"
 REPLY_MENU = "f497842cc603aca45182b95a9bcf165c3a48c757bb937a82c7a1a72ef0d9fca5"
 BURST_MENU = "e088b826f0bc1387c669f2280f1cd789fde7e47015e4f305d31fdebc27ae32d2"
+SEND_MENU = "24f77f214f3d177b7967f6b02beb28029a6bbaea74a5dbd454b930f8718f5062"
 JOIN_MENU = "fbab53ac6e9a3e18728fbe4abb6e16833c15acf4ff349a9fe752a3fadbeb4036"
 WAKE_MENU = "91c386a89ddbc7191bd375389b4eb63aebc41652c33ffc243483cfc4a7a9fbc7"
 
@@ -110,9 +112,9 @@ def hci_staging_dispatch():
     return repaired_inputs()
 
 
-def menu(*, visit=False, steady=False, relay=False, mesh=False, start=False, wake=False, join=False, flow=False, reply=False, burst=False):
-    revisions = (MENU, VISIT_MENU, STEADY_MENU, RELAY_MENU, MESH_MENU, START_MENU, WAKE_MENU, JOIN_MENU, FLOW_MENU, REPLY_MENU, BURST_MENU)
-    enabled = (True, visit, steady, relay, mesh, start, wake, join, flow, reply, burst)
+def menu(*, visit=False, steady=False, relay=False, mesh=False, start=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False):
+    revisions = (MENU, VISIT_MENU, STEADY_MENU, RELAY_MENU, MESH_MENU, START_MENU, WAKE_MENU, JOIN_MENU, FLOW_MENU, REPLY_MENU, BURST_MENU, SEND_MENU)
+    enabled = (True, visit, steady, relay, mesh, start, wake, join, flow, reply, burst, send)
     pins = revisions[max(i for i, selected in enumerate(enabled) if selected):]
     return agent("wifi-menu", "Menu", "OrchardWiFi") and sha256(existing()[1]).hexdigest() in pins
 
@@ -310,9 +312,9 @@ def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
     import independent_infrared as ir
     import peer_start as peer
 
-    if profile in ("flow.cfg", "reply.cfg", "burst.cfg"):
+    if profile in LINES_PROFILES:
         import flow_startup
-        flow_startup.ready(reply=profile == "reply.cfg", burst=profile == "burst.cfg")
+        flow_startup.ready(reply=profile == "reply.cfg", burst=profile == "burst.cfg", send=profile == "send.cfg")
     elif profile == "join.cfg":
         import join_startup
         join_startup.ready()
@@ -328,14 +330,14 @@ def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
     peer.check_launcher()
     print(f"  OK: {profile} files, recovery pair, desktop peer helper and signed AirDrop launcher.")
     ir.helpers()
-    if profile in ("visit.cfg", "steady.cfg", "relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg", "join.cfg", "flow.cfg", "reply.cfg", "burst.cfg"):
+    if profile in DESKTOP_VARIANTS:
         ir.local_tools()
         print("  OK: local indicator and consent dialogs. No Terminal answers needed for IR.")
     print("  OK: passive infrared helpers. No light or camera request.")
-    if profile in ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg", "join.cfg", "flow.cfg", "reply.cfg", "burst.cfg"):
-        if profile in ("mesh.cfg", "start.cfg", "wake.cfg", "join.cfg", "flow.cfg", "reply.cfg", "burst.cfg"):
+    if profile in BIND_PROFILES:
+        if profile in PAIRED_PROFILES:
             peer.paired_client(profile, "peer-consent")
-        if profile in ("flow.cfg", "reply.cfg", "burst.cfg"):
+        if profile in LINES_PROFILES:
             board.reader(root, power=True, lines=True)
         elif profile == "join.cfg":
             board.reader(root, power=True, limits=True)
@@ -356,13 +358,13 @@ def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
 
 
 def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=False, mesh=False,
-          start=False, wake=False, join=False, flow=False, reply=False, burst=False, hci_staging=False):
+          start=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, hci_staging=False):
     if hci_staging and (not mesh or usb is None or esp is not None):
         raise ValueError("HCI staging checks only apply to the separate Mesh USB payload")
-    desktop = sum((run, visit, steady, relay, mesh, start, wake, join, flow, reply, burst))
+    desktop = sum((run, visit, steady, relay, mesh, start, wake, join, flow, reply, burst, send))
     if desktop > 1 or (desktop and usb is None):
         raise ValueError("Verify one desktop profile with its Kingston mount")
-    name = next((label for label, active in (("Burst", burst), ("Reply", reply), ("Flow", flow), ("Join", join), ("Wake", wake), ("Start", start), ("Mesh", mesh),
+    name = next((label for label, active in (("Send", send), ("Burst", burst), ("Reply", reply), ("Flow", flow), ("Join", join), ("Wake", wake), ("Start", start), ("Mesh", mesh),
                                              ("Relay", relay),
                                              ("Steady", steady), ("Visit", visit)) if active), "Run")
     if not os.getuid() or not os.geteuid():
@@ -389,7 +391,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         ("Radio files for offline HCI preparation only" if hci_staging else
          "Normal radio dispatch, helper files and job"): hci_staging_dispatch if hci_staging else dispatch,
         "Native Wi-Fi menu for next login": lambda: menu(visit=visit, steady=steady, relay=relay,
-                                                         mesh=mesh, start=start, wake=wake, join=join, flow=flow, reply=reply, burst=burst),
+                                                         mesh=mesh, start=start, wake=wake, join=join, flow=flow, reply=reply, burst=burst, send=send),
         "Camera startup files and job": camera_job,
         "Matching camera viewer and active extension": lambda: bool(verify_stream_release(PASSIVE_RELEASES)),
         "Surface touch login agent and legacy startup exclusion": touch,
@@ -430,6 +432,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         print("This manual profile applies the Wi-Fi power preference after attended station startup, not at boot.")
     elif data.get("fusion_trial") or data.get("compute_trial"):
         print("The daily power setting does not start the radio on this test boot.")
+    inputs_checked = False
     if usb is not None:
         from check_restart import route_present
         try:
@@ -438,7 +441,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
                 passed = False
             if hci_staging:
                 run_inputs(usb, "mesh.cfg", hci_staging=True)
-            elif burst or reply or flow or join or wake or start or mesh or relay or steady or visit:
+            elif desktop and not run:
                 run_inputs(usb, name.lower() + ".cfg")
             elif run:
                 run_inputs(usb)
@@ -446,6 +449,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
                 # Keep the media audit useful without suggesting a trial
                 # when the installed system or the independent route failed.
                 check_usb(usb, recommend=passed)
+            inputs_checked = True
         except (OSError, ValueError, KeyError, plistlib.InvalidFileException, subprocess.SubprocessError) as exc:
             print(f"  CHECK: {name} preflight:" if desktop else "  CHECK: Kingston defaults:", exc)
             passed = False
@@ -471,7 +475,9 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
             print("Plain boot: disconnect Kingston while powered off. No CFG command or separate adapter required.")
     if desktop:
         if passed:
-            if burst:
+            if send:
+                print("Send tools and startup files verified. No live radio, video or GTX result.")
+            elif burst:
                 print("Burst tools and startup files verified. No live radio, video or GTX result.")
             elif reply:
                 print("Reply tools and startup files verified. No live radio, video or GTX result.")
@@ -489,6 +495,9 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
                 print("Relay inputs verified: configfile /relay.cfg with no second hotkey. Recheck devices after login.")
             else:
                 print(f"{name} archived inputs verified. Desktop stalls reported. Do not retry peer startup.")
+        elif inputs_checked:
+            print(f"{name} media and trial helpers passed. Current system or route checks failed. "
+                  "Stay on this boot; hardware trials are blocked.")
         else:
             print(f"{name} inputs not confirmed. Stay on this boot. Daily startup has no {name} requirement.")
     print("No boot selection, firmware start, camera capture or connection test. GTX, AWDL and IR are not daily features.")

@@ -16,6 +16,32 @@ from stage_daily import fingerprint
 
 
 class Flow(unittest.TestCase):
+    def test_send_requires_burst_and_matched_clients(self):
+        wifi, gpu = flow.review.WIFI_BIN, flow.review.GPU_BIN
+        stable = {str(i): "1"*64 for i in range(390)}
+        base = stable | {wifi: reply.BURST_RADIO, gpu: flow.POWER_LINES[1]}
+        target = base | {wifi: reply.SEND_RADIO}
+        with (patch.object(flow.mesh, "BURST_TREE", fingerprint(base)),
+              patch.object(flow.mesh, "SEND_TREE", fingerprint(target)),
+              patch("stage_daily.DAILY_DEVICES", fingerprint(stable))):
+            self.assertEqual(reply.project(base, target[wifi], send=True), target)
+            self.assertRaises(ValueError, reply.project, base, base[wifi], send=True)
+            for key in ("5", wifi, gpu):
+                self.assertRaises(ValueError, reply.project, base | {key:"0"*64}, target[wifi], send=True)
+        self.assertRaises(ValueError, reply.selection, burst=True, send=True)
+        self.assertRaises(ValueError, current.transition, reply=True, send=True)
+        self.assertRaises(ValueError, current.transition, burst=True, send=True)
+        self.assertEqual(auto.POWER_PROFILES["send.cfg"], auto.LINES_UUID)
+        peer_start.require_start("send.cfg")
+        with patch.object(reply, "helper", return_value="new") as read:
+            self.assertEqual(peer_start.reader(Path("/invalid"), "send.cfg"), "new")
+            read.assert_called_once_with("request-peer", send=True)
+        with (patch.object(current.defaults, "agent", return_value=True),
+              patch.object(current.defaults, "existing", return_value=(None, b"menu")),
+              patch.object(current.defaults, "BURST_MENU", sha256(b"menu").hexdigest())):
+            self.assertTrue(current.defaults.menu(burst=True))
+            self.assertFalse(current.defaults.menu(send=True))
+
     def test_burst_requires_reply_and_its_own_clients(self):
         wifi, gpu = flow.review.WIFI_BIN, flow.review.GPU_BIN
         stable = {str(i): "1"*64 for i in range(390)}
@@ -143,8 +169,26 @@ class Flow(unittest.TestCase):
     def test_burst_rollback_preserves_reply(self):
         self.install_failures(reply=False, burst=True)
 
-    def install_failures(self, *, reply, burst=False):
+    def test_send_rollback_preserves_burst(self):
+        self.install_failures(reply=False, send=True)
+
+    def test_startup_rejects_split_releases(self):
+        wake = current.wake
+        releases = [wake.FLOW_PINS, wake.REPLY_PINS, wake.BURST_PINS, wake.SEND_PINS]
+        for a in releases:
+            for b in releases:
+                if a is b:
+                    continue
+                actual = {current.power.HELPER: a[current.power], current.bt.HELPER: b[current.bt]}
+                with (patch.object(wake.station, "installed"),
+                      patch.object(wake, "digest", side_effect=actual.get),
+                      patch.object(wake, "installed") as verify):
+                    self.assertRaisesRegex(ValueError, "Mixed startup helpers", wake.ready)
+                    verify.assert_not_called()
+
+    def install_failures(self, *, reply, burst=False, send=False):
         jobs_name, old_menu, new_menu, before, after = (
+            ("SEND_JOBS", "BURST_MENU", "SEND_MENU", "BURST_PIN", "SEND_PIN") if send else
             ("BURST_JOBS", "REPLY_MENU", "BURST_MENU", "REPLY_PIN", "BURST_PIN") if burst else
             ("REPLY_JOBS", "FLOW_MENU", "REPLY_MENU", "FLOW_PIN", "REPLY_PIN") if reply else
             ("JOBS", "JOIN_MENU", "FLOW_MENU", "PIN", "FLOW_PIN"))
@@ -199,9 +243,9 @@ class Flow(unittest.TestCase):
                       patch.object(bt, "publish", side_effect=AssertionError("no live install"))):
                     args = ({power: first, bt: second}, updated, guard)
                     if failure:
-                        self.assertRaisesRegex(ValueError, failure, current.replace, *args, reply=reply, burst=burst)
+                        self.assertRaisesRegex(ValueError, failure, current.replace, *args, reply=reply, burst=burst, send=send)
                     else:
-                        current.replace(*args, reply=reply, burst=burst)
+                        current.replace(*args, reply=reply, burst=burst, send=send)
                     self.assertEqual(active.read_bytes(), old if failure else new)
                     for job, _ in jobs:
                         self.assertEqual(job.HELPER.read_text(), previous(job) if failure else target_pin(job))

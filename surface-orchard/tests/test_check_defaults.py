@@ -332,6 +332,16 @@ class DefaultTests(unittest.TestCase):
                 self.assertEqual(orchard_setup.main(cli + ["--relay"]), 77)
                 self.assertNotIn("configfile /relay.cfg", out.getvalue())
                 health.assert_called_with("current")
+            for error in (None, ValueError("USB mismatch")):
+                preflight.side_effect = error
+                with redirect_stdout(StringIO()) as out:
+                    self.assertEqual(orchard_setup.main(cli + ["--send"]), 77)
+                preflight.assert_called_with(usb, "send.cfg")
+                self.assertEqual("Send media and trial helpers passed" in out.getvalue(), error is None)
+                self.assertEqual("Send inputs not confirmed" in out.getvalue(), error is not None)
+                self.assertIn("Stay on this boot", out.getvalue())
+                self.assertNotIn("configfile /send.cfg", out.getvalue())
+            preflight.side_effect = None
             regular.assert_called_once_with(usb, recommend=True)
             for valid, connected in ((False, True), (True, False)):
                 route.return_value = connected

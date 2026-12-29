@@ -24,10 +24,10 @@ VISIT_HELPER = "69d05f6545dfaa6d47a099089f0b60c3ed59e7278a51556b9312c3c463d3077e
 STEADY_HELPER = "d153281d625de8088d29e6f607fb48262c45f39837692a8488acbe1ff0cf221d"
 RELAY_HELPER = "a4a58ce855ecdf4f458d3d58abf2d9f14e6002c4d255a56ef333705396558fd9"
 FINDER = Path("/System/Library/CoreServices/Finder.app/Contents/Applications/AirDrop.app")
-BIND_PROFILES = ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg", "join.cfg", "flow.cfg", "reply.cfg", "burst.cfg")
+BIND_PROFILES = state.BIND_PROFILES
 # A recognized ABI is not permission to run the command. Keep the Join
 # observer, station, cameras and independent GTX status client available.
-START_PROFILES = ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg", "flow.cfg", "reply.cfg", "burst.cfg")
+START_PROFILES = ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg", "flow.cfg", "reply.cfg", "burst.cfg", "send.cfg")
 
 
 def require_start(profile):
@@ -36,6 +36,9 @@ def require_start(profile):
 
 
 def paired_client(profile, name):
+    if profile == "send.cfg":
+        from stage_reply import helper
+        return helper(name, send=True)
     if profile == "burst.cfg":
         from stage_reply import helper
         return helper(name, burst=True)
@@ -57,7 +60,7 @@ def paired_client(profile, name):
 
 def reader(root, profile="run.cfg"):
     require(profile in auto.DESKTOP, "Unknown peer station")
-    if profile in ("mesh.cfg", "start.cfg", "wake.cfg", "join.cfg", "flow.cfg", "reply.cfg", "burst.cfg"):
+    if profile in state.PAIRED_PROFILES:
         return paired_client(profile, "request-peer")
     prefix, pin = {"run.cfg": ("late", HELPER), "visit.cfg": ("visit", VISIT_HELPER),
                    "steady.cfg": ("steady", STEADY_HELPER), "relay.cfg": ("relay", RELAY_HELPER)}[profile]
@@ -384,7 +387,7 @@ def run(usb=None, *, start=False, finder=False, local=False):
             request = prompt_helper(helper, local=local, profile=original[3])
             folder = mark("client")
             result = recorded_start(directory, request, folder=folder)
-        if result and original[3] in ("wake.cfg", "join.cfg", "flow.cfg", "reply.cfg", "burst.cfg"):
+        if result and original[3] in state.HANDOFF_PROFILES:
             handoff_result(original)
         if result or not finder:
             return result or postflight(original)

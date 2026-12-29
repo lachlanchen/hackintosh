@@ -19,7 +19,8 @@ join, the Marvell source address and the separate primary route intact.
 That confirms sampled Wi-Fi traffic, not an iPhone hotspot.
 HCI connected but Apple's Bluetooth service still failed verification.
 Keep using the working connection. Do not replay a radio request or
-authorize a hardware trial from that result. [Burst](FUSION.md#burst),
+authorize a hardware trial from that result. [Send](FUSION.md#send),
+[Burst](FUSION.md#burst),
 [Reply](FUSION.md#reply) and [Flow](FUSION.md#flow) are independently
 selected USB builds, not yet booted. On those entries, sign in promptly
 on AC without sleep.
@@ -30,9 +31,9 @@ another attempt.
 The [station catalog](../menu/StationCatalog.swift) is shared by the
 Wi-Fi menu, pre-login power helper, USB Bluetooth helper and Hotspot
 app. It identifies the loaded driver, not a filename on the stick.
-Wi-Fi power accepts 19 reviewed independent desktop stations in
-addition to the original bindings. Six match the USB Host startup path;
-five of those support the mixed-mode hotspot check. The internal
+Wi-Fi power accepts 20 reviewed independent desktop stations in
+addition to the original bindings. Seven match the USB Host startup path;
+six of those support the mixed-mode hotspot check. The internal
 binding keeps its own firmware and Bluetooth paths. Renaming an old
 manual trial does not equip it with automatic startup.
 
@@ -480,9 +481,9 @@ app="$(bash scripts/build_hotspot.sh)" && open "$app"
 This builds and checks an ad hoc signed app on the logged-in Mac with
 Xcode. It does not install a driver. **Find Networks** lists visible,
 uniquely named WPA2 Personal candidates, even while you are connected.
-It will not disconnect the current network. Build 12 recognizes
-some WPA2/WPA3 Personal advertisements on **Wake, Join, Flow, Reply
-and Burst, 24G720**.
+It will not disconnect the current network. Build 13 recognizes
+some WPA2/WPA3 Personal advertisements on **Wake, Join, Flow, Reply,
+Burst and Send, 24G720**.
 It still uses WPA2, not WPA3. Other driver builds, including the
 original internal station, retain the WPA2-only check.
 
@@ -509,8 +510,9 @@ the result and press **Join** again. Edits, stale scan results and a
 cancelled switch cannot silently resume a pending connection.
 
 The [local updater](../tools/update_hotspot.py) checks two separate
-matching builds and the exact prior installation. Use `--burst` for
-the 11 to 12 pair, no release switch for 10 to 11 or `--previous` for
+matching builds and the exact prior installation. Use `--send` for
+the 12 to 13 pair, `--burst` for 11 to 12, no release switch for 10
+to 11 or `--previous` for
 9 to 10. Its default is a dry run. With both builds supplied and
 `--apply`, it exchanges the
 app with a verified copy and retains the original in a private
@@ -520,6 +522,7 @@ original desktop a copy of the signed app passed 10 to 11, back to 10
 and forward to 11. The installed app and its version 10 rollback were
 then verified. The 11 to 12 pair also passed the two-build check and
 the installed version 12 and its version 11 rollback were read back.
+The same checks passed for version 13 and its version 12 rollback.
 This did not disconnect Wi-Fi or test an iPhone join.
 These hashes are for this Mac, not a public installer.
 Neither updating nor the app's compatibility check proves a tethered

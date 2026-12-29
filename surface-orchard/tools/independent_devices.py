@@ -1,7 +1,7 @@
 """Observe independent devices. No requests, power changes or manual trial authorization."""
 import re
 
-from fusion_state import (CAMERA, CAMERA_KEYS, GPU, ONE_GPU_UUID, RADIO_KEYS, ROLE_KEYS, ROLE_RESULT,
+from fusion_state import (CAMERA, CAMERA_KEYS, GPU, LINES_PROFILES, ONE_GPU_UUID, RADIO_KEYS, ROLE_KEYS, ROLE_RESULT,
                           WIFI, device, roles_match)
 
 CAMERA_UUID = "9912CF41-9952-3E56-B63D-DF6343D80F50"
@@ -25,9 +25,10 @@ JOIN_UUID = "F2FEAD52-0CF1-3EE3-ACCC-C95F1FD9E47F"
 FLOW_UUID = "A1F1E188-2934-3288-B62E-89CEB6D3889A"
 REPLY_UUID = "D4BFC7D2-63C7-3139-8C51-09FAD4492688"
 BURST_UUID = "BA3098A8-8319-3874-BC23-B4809BE2923B"
+SEND_UUID = "E10E9A77-F223-307B-A83D-823ED3735CB3"
 DESKTOP = {"run.cfg": RUN_UUID, "visit.cfg": VISIT_UUID, "steady.cfg": STEADY_UUID, "relay.cfg": RELAY_UUID,
            "mesh.cfg": MESH_UUID, "start.cfg": START_UUID, "wake.cfg": WAKE_UUID, "join.cfg": JOIN_UUID,
-           "flow.cfg": FLOW_UUID, "reply.cfg": REPLY_UUID, "burst.cfg": BURST_UUID}
+           "flow.cfg": FLOW_UUID, "reply.cfg": REPLY_UUID, "burst.cfg": BURST_UUID, "send.cfg": SEND_UUID}
 CAPTURE_UUID = "2F1E7271-A769-3787-B9EF-FF7F937159C1"
 POWER_UUID = "3438D7C8-D864-345B-90B9-34C06A7028E3"
 FENCED_UUID = "6EB87D12-2A5B-36AA-9D8D-DC8A95248BDA"
@@ -35,8 +36,7 @@ SETTLE_UUID = "60C30E00-2415-32EF-8D51-F6BCF345BAD5"
 LIMITS_UUID = "89D3C5F9-CC3D-3332-97AE-1475D4237F0B"
 LINES_UUID = "EEEDB8FC-3D25-3246-9CF0-00392C42E142"
 POWER_PROFILES = {"relay.cfg": POWER_UUID, "mesh.cfg": FENCED_UUID, "start.cfg": FENCED_UUID,
-                  "wake.cfg": SETTLE_UUID, "join.cfg": LIMITS_UUID, "flow.cfg": LINES_UUID,
-                  "reply.cfg": LINES_UUID, "burst.cfg": LINES_UUID}
+                  "wake.cfg": SETTLE_UUID, "join.cfg": LIMITS_UUID, **dict.fromkeys(LINES_PROFILES, LINES_UUID)}
 STATIONS = (WIFI_UUID, POLICY_UUID, MAP_UUID, HOME_UUID, WIRELESS_UUID, SHARE_UUID, READY_UUID, PEER_UUID,
             *DESKTOP.values())
 

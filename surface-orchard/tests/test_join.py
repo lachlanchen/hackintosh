@@ -64,13 +64,14 @@ class Join(unittest.TestCase):
         root = Path("test-only")
         profiles = daily.direct_profiles()
         chain = daily.automatic_chain(profiles)
+        self.assertEqual(chain["send"], "burst")
         self.assertEqual(chain["burst"], "reply")
         self.assertEqual(chain["reply"], "flow")
         self.assertEqual(chain["flow"], "join")
         self.assertEqual(chain["join"], "wake")
         self.assertEqual(chain["wake"], "host")
         self.assertEqual(chain["host"], "port")
-        self.assertEqual(daily.automatic_chain(profiles | {"future": None})["future"], "burst")
+        self.assertEqual(daily.automatic_chain(profiles | {"future": None})["future"], "send")
         files, shortcuts = {}, {}
         for slug, (trial, _, verify) in list(profiles.items()):
             files[slug + "/x"] = "1"*64

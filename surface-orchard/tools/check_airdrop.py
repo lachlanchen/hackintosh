@@ -12,7 +12,8 @@ import tempfile
 
 from bluetooth_health import system_profile
 from orchard_postboot import COMPUTE_REVISIONS, STATION_REVISIONS, marvell_interface, registry, report
-from fusion_state import ROLE_RESULT, automatic_profile, profile_name, role_note, station_matches, wifi_status
+from fusion_state import (BIND_PROFILES, DESKTOP_MARKERS, HANDOFF_PROFILES, ROLE_RESULT,
+                          automatic_profile, profile_name, role_note, station_matches, wifi_status)
 
 PEER_CLASSES = ("IO80211Interface", "IO80211VirtualInterface", "IO80211AWDLInterface")
 
@@ -669,19 +670,18 @@ def claimed_history(node):
 
 def binding_complete(data, node):
     """A Skywalk name alone is not a completed desktop bind."""
-    if ("OrchardPeerHandoff" in node or data.get("auto_wake") is True or
-            data.get("auto_join") is True or data.get("auto_flow") is True or
-            data.get("auto_reply") is True or data.get("auto_burst") is True) and (
+    handoff = any(data.get(DESKTOP_MARKERS[name]) is True for name in HANDOFF_PROFILES)
+    if ("OrchardPeerHandoff" in node or handoff) and (
             type(node.get("OrchardPeerHandoff")) is not int or node["OrchardPeerHandoff"] != 1):
         return False
     key = "OrchardPeerBindHistory"
-    if not any(key in data for key in ("auto_late", "auto_relay", "auto_mesh", "auto_start", "auto_wake", "auto_join", "auto_flow", "auto_reply", "auto_burst")):
+    if "auto_late" not in data and not any(DESKTOP_MARKERS[name] in data for name in BIND_PROFILES):
         return key not in node  # Pre-desktop builds do not publish these steps.
     profile = automatic_profile(data)
     if (data.get("fusion_trial") != "auto" or type(node.get("OrchardPeerStartHistory")) is not int or
             node["OrchardPeerStartHistory"] != 11):
         return False
-    if profile in ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg", "join.cfg", "flow.cfg", "reply.cfg", "burst.cfg"):
+    if profile in BIND_PROFILES:
         return type(node.get(key)) is int and node[key] == 3
     return profile in ("run.cfg", "visit.cfg", "steady.cfg") and key not in node
 
@@ -997,6 +997,9 @@ def observe(*, station_only=False, expected_link=None, review_service=False, req
     if station_only:
         if data.get("auto_home36") is True:
             boot = peer_boot(data, nodes)
+        if require_home and (not boot or boot[3:] != (2, True, True)):
+            print("No matching desktop peer station. No channel or peer request.")
+            return 77
     else:
         if mapped_station(nodes):
             boot=explain_survey(nodes, original)
@@ -1014,6 +1017,7 @@ def observe(*, station_only=False, expected_link=None, review_service=False, req
         probe=Path(temp)/"apple-wifi-preflight"
         subprocess.run(["/usr/bin/xcrun","clang","-fobjc-arc","-Wall","-Wextra","-Werror",
                         *(["-DORCHARD_HOME_36"] if boot and boot[-1] is True else []),
+                        *(["-DORCHARD_NO_PEER_HINT"] if not boot else []),
                         Path(__file__).with_name("apple_wifi_preflight.m"),
                         "-framework","AppKit","-framework","CoreWLAN","-framework","SystemConfiguration",
                         "-o",probe],check=True,timeout=60)

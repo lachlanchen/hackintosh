@@ -41,6 +41,8 @@ REPLY = Trial("reply", FLOW.driver, "Flow with immediate replies and complete pe
 REPLY_TREE = "322a323c1eb4430b14d52b747021687982aaccac94e8d76e80d1df6e5d3aaae7"
 BURST = Trial("burst", REPLY.driver, "Reply with bounded two-frame peer traffic", "-1")
 BURST_TREE = "25af3ed73118c40a3b8880e58279dad09ce97f115308586b1d1faefd203b5af2"
+SEND = Trial("send", BURST.driver, "Burst with matched peer TX completion", "-1")
+SEND_TREE = "5b961417979b3902f58472345a8ecb3b4326c0f895ee07be8caec4af2aaec647"
 WAKE_TREE = "d27078c5b0cf2670ee05fcbe040449649d99b0b04cdbf275cce6fddc586bca6c"
 COMBO_TREE = "2d9f1142c81b3e22e6d55fc27a8e79b5a3f781c93d8a44ab68d3de9781c7c6ee"
 START_TREE = "3c08add4d6afec208b1c5e9556c9c2148343b94fc7b8883de7b961687250853f"
@@ -173,6 +175,11 @@ def check_port(folder, files):
 def check_host(folder, files):
     require(folder.resolve(strict=True) == folder and len(files) == 392 and
             fingerprint(files) == HOST_TREE and inventory(folder) == files, "Unexpected Host payload")
+
+
+def check_send(folder, files):
+    require(folder.resolve(strict=True) == folder and len(files) == 392 and
+            fingerprint(files) == SEND_TREE and inventory(folder) == files, "Unexpected Send payload")
 
 
 def check_burst(folder, files):

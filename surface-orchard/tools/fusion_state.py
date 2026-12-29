@@ -6,6 +6,13 @@ import time
 CAMERA = "art.lazying.driver.OrchardFrontVideo"
 GPU = "art.lazying.driver.OrchardGP106Qualification"
 WIFI = "brainworks.driver.MarvellW8897"
+# ABI families, not permission to initiate a hardware request.
+LINES_PROFILES = ("flow.cfg", "reply.cfg", "burst.cfg", "send.cfg")
+HANDOFF_PROFILES = ("wake.cfg", "join.cfg", *LINES_PROFILES)
+PAIRED_PROFILES = ("mesh.cfg", "start.cfg", *HANDOFF_PROFILES)
+BIND_PROFILES = ("relay.cfg", *PAIRED_PROFILES)
+DESKTOP_VARIANTS = ("visit.cfg", "steady.cfg", *BIND_PROFILES)
+DESKTOP_MARKERS = {name: "auto_" + name.removesuffix(".cfg") for name in DESKTOP_VARIANTS}
 CAMERA_UUID = "965CB1C5-C0B1-3D67-8D93-701104783C96"
 STATION_VIDEO_UUID = "98E03FA3-D311-3763-B816-57DB95C856BA"
 STATION_KEYS = ("cio2-expired-seal","station-video")
@@ -255,7 +262,7 @@ def profile_name(data):
 def automatic_profile(data):
     if "auto_station_family" in data:
         return "private channel observer"
-    variants = [name for name in ("visit", "steady", "relay", "mesh", "start", "wake", "join", "flow", "reply", "burst") if "auto_" + name in data]
+    variants = [name for name, key in DESKTOP_MARKERS.items() if key in data]
     if "auto_late" in data or variants:
         keys = ("auto_peer", "auto_ready", "auto_share", "auto_wireless", "auto_home36",
                 "auto_map", "auto_policy", "auto_passive", "auto_late")
@@ -264,7 +271,7 @@ def automatic_profile(data):
         if not variants:
             return "run.cfg"
         name, = variants
-        return name + ".cfg" if data["auto_" + name] is True else "private channel observer"
+        return name if data[DESKTOP_MARKERS[name]] is True else "private channel observer"
     if "auto_share" in data or "auto_ready" in data or "auto_peer" in data:
         keys = ("auto_share", "auto_wireless", "auto_home36", "auto_map", "auto_policy", "auto_passive")
         if not all(data.get(k) is True for k in keys):
@@ -295,7 +302,7 @@ def station_label(data):
     family = data.get("auto_station_family")
     if family == "mesh.cfg":
         return "Mesh/HCI drivers"
-    if family in ("visit.cfg", "steady.cfg", "relay.cfg", "run.cfg", "start.cfg", "wake.cfg", "join.cfg", "flow.cfg", "reply.cfg", "burst.cfg"):
+    if family == "run.cfg" or family in DESKTOP_VARIANTS:
         return family + " driver"
     return automatic_profile(data)
 

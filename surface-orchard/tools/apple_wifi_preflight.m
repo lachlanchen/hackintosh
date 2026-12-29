@@ -50,6 +50,11 @@ static BOOL stableChannel(StationChannel a, StationChannel b) {
 }
 
 enum { Home6 = 1, Home44 = 2, Home149 = 4, HasList = 8,
+#ifdef ORCHARD_NO_PEER_HINT
+       PeerHint = 0,
+#else
+       PeerHint = 1,
+#endif
 #ifdef ORCHARD_HOME_36
        Home36 = 16,
 #else
@@ -271,6 +276,7 @@ static BOOL reviewService(SCNetworkInterfaceRef iface, NSDictionary *saved, NSSt
 int main(int argc, const char **argv) {
     @autoreleasepool {
         BOOL requireHome = argc == 3 && !strcmp(argv[2], "--peer-link");
+        if (requireHome && !PeerHint) return 77;
         BOOL link = requireHome || (argc == 3 && !strcmp(argv[2], "--link"));
         BOOL review = argc == 3 && !strcmp(argv[2], "--review-service");
         BOOL stationOnly = link || review || (argc == 3 && !strcmp(argv[2], "--station-only"));
@@ -303,8 +309,9 @@ int main(int argc, const char **argv) {
         BOOL active = registered && [station serviceActive];
         BOOL inspectHome = (link || !stationOnly) && wifi && powered && active && [names isEqual:@[target]];
         StationChannel initial = inspectHome ? stationChannel(station) : (StationChannel){0};
-        BOOL alternatives = link && !requireHome && inspectHome && stableChannel(initial, initial) && !homeBit(initial);
-        unsigned bands = inspectHome && (homeBit(initial) || alternatives) ? peerBands(station) : 0;
+        BOOL inspectPeer = PeerHint && inspectHome;
+        BOOL alternatives = link && !requireHome && inspectPeer && stableChannel(initial, initial) && !homeBit(initial);
+        unsigned bands = inspectPeer && (homeBit(initial) || alternatives) ? peerBands(station) : 0;
         unsigned cache = alternatives ? cachedHomes(station) : 0;
         printf("SystemConfiguration type: %s\n", matches > 1 ? "ambiguous" :
                type ? type.UTF8String : "not published");
@@ -320,7 +327,7 @@ int main(int argc, const char **argv) {
                    powered ? "on" : "not confirmed", active ? "active" : "not confirmed");
         if (link) {
             unsigned last = alternatives ? cachedHomes(station) : 0;
-            unsigned latest = inspectHome && (homeBit(initial) || alternatives) ? peerBands(station) : 0;
+            unsigned latest = inspectPeer && (homeBit(initial) || alternatives) ? peerBands(station) : 0;
             if (!inspectHome || if_nametoindex(argv[1]) != index ||
                 ![client.interfaceNames isEqual:names] || !station.serviceActive || !station.powerOn ||
                 !stableChannel(initial, stationChannel(station))) {
@@ -329,7 +336,7 @@ int main(int argc, const char **argv) {
             }
             printf("CoreWLAN station mode: yes; current channel: %ld (%s)\n",
                    (long)initial.number, initial.band == kCWChannelBand2GHz ? "2.4 GHz" : "5 GHz");
-            printf("Same-channel peer experiment: %s\n", peerHint(initial, bands, latest));
+            if (inspectPeer) printf("Same-channel peer experiment: %s\n", peerHint(initial, bands, latest));
             if (requireHome && peerIssue(initial, bands, latest)) return 77;
             if (alternatives) printCachedMatches(cachedMatches(bands, latest, cache, last));
             return 0;
@@ -341,8 +348,8 @@ int main(int argc, const char **argv) {
         NSURL *item = [NSURL fileURLWithPath:@"/System/Library/CoreServices/SystemVersion.plist"];
         BOOL offered = [share canPerformWithItems:@[item]];
         peer = peer && peerLink(peerName,peerIndex);
-        unsigned latest = inspectHome && homeBit(initial) ? peerBands(station) : 0;
-        if (inspectHome && if_nametoindex(argv[1]) == index && [client.interfaceNames isEqual:names] &&
+        unsigned latest = inspectPeer && homeBit(initial) ? peerBands(station) : 0;
+        if (inspectPeer && if_nametoindex(argv[1]) == index && [client.interfaceNames isEqual:names] &&
             station.serviceActive && station.powerOn && stableChannel(initial, stationChannel(station)))
             printf("Same-channel peer experiment: %s\n", peerHint(initial, bands, latest));
         if (peerName)

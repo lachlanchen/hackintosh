@@ -287,6 +287,33 @@ class StationCheck(unittest.TestCase):
                          MarvellFirmwareBands=3,OrchardNativeController=True,OrchardNativePort=True,
                          IORegistryEntryChildren=[self.en,self.infra])
 
+    def test_station_channel_hints_follow_loaded_peer_capabilities(self):
+        card = self.ctrl | {"IOLinkStatus": 3}
+        port = check.linked_port([card])
+        self.assertIsNotNone(port)
+        with (patch.object(check, "registry", return_value=[card]),
+              patch.object(check, "report", return_value=self.data),
+              patch.object(check, "peer_boot") as boot,
+              patch.object(check.subprocess, "run") as run,
+              patch("sys.stdout", new=io.StringIO())):
+            run.return_value.returncode = 0
+            self.assertEqual(check.observe(station_only=True, expected_link=port), 0)
+            self.assertIn("-DORCHARD_NO_PEER_HINT", run.call_args_list[0].args[0])
+            self.assertEqual(run.call_args.args[0][1:], ["en6", "--link"])
+            run.reset_mock()
+            self.assertEqual(check.observe(station_only=True, expected_link=port, require_home=True), 77)
+            boot.assert_not_called()
+            self.data["auto_home36"] = True
+            for status in (None, (1, 2, 3, 1, True, True), (1, 2, 3, 2, True, False)):
+                boot.return_value = status
+                self.assertEqual(check.observe(station_only=True, expected_link=port, require_home=True), 77)
+            run.assert_not_called()
+            boot.return_value = (1, 2, 3, 2, True, True)
+            self.assertEqual(check.observe(station_only=True, expected_link=port, require_home=True), 0)
+            self.assertIn("-DORCHARD_HOME_36", run.call_args_list[0].args[0])
+            self.assertNotIn("-DORCHARD_NO_PEER_HINT", run.call_args_list[0].args[0])
+            self.assertEqual(run.call_args.args[0][1:], ["en6", "--peer-link"])
+
     def test_camera_fault_does_not_hide_link_or_allow_requests(self):
         state = dict(macos_build="24G720", fusion_trial="unconfirmed", fusion_gpio_fault="front",
                      marvell_interface_published=True)

@@ -33,6 +33,16 @@ class HotspotSwap(unittest.TestCase):
             app.update(self.pair, burst=True, apply=True)
             self.assertEqual(app.inventory(self.target), app.TWELVE)
             self.assertEqual(app.inventory(self.rollback), app.TEN)
+            for path in self.pair:
+                (path / app.BINARY).write_bytes(b"13")
+            with patch.object(app, "THIRTEEN", app.inventory(self.pair[0])):
+                with self.assertRaises(ValueError):
+                    app.update(self.pair, burst=True, send=True)
+                app.update(self.pair, send=True, apply=True)
+                self.assertEqual(app.inventory(self.target), app.THIRTEEN)
+                self.assertEqual(app.inventory(self.rollback), app.TEN)
+                app.update([], send=True, apply=True, restore=True)
+                self.assertEqual(app.inventory(self.target), app.TWELVE)
             app.update([], burst=True, apply=True, restore=True)
             self.assertEqual(app.inventory(self.target), app.ELEVEN)
             app.update([], restore=True, apply=True)

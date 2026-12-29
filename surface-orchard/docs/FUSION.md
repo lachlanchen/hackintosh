@@ -1,5 +1,55 @@
 # One boot for three attended tests
 
+## Send
+
+**December 29, 2026. Original Surface and 24G720 only.** This is
+Burst with one station binary replaced. [Matched TX completion](NATIVE-WIFI.md#matched-tx-completion)
+keeps the first and second peer frames in order across different PCIe
+completion timings. Three cases which lost all 64 second packets on
+Burst now submit all 64 in the host driver test. This does **not**
+confirm an iPad transfer, a cross-device paste or a fix for the
+previous physical freezes.
+
+**Original Kingston only:** `configfile /send.cfg`, no additional
+letter. For plain boot, shut down and remove the stick. The USB entry
+keeps the [shared startup path](DAILY-USE.md) for native Wi-Fi and
+Host Bluetooth. RGB cameras remain available on demand. Touch and
+the 400 ms typing guard do not depend on peer or GPU success. Neither
+an AirDrop interface request nor a GTX experiment runs at startup.
+The GTX component is for status only; CUDA is not installed by Send.
+Infrared capture remains off.
+
+**Private build:** retain the Burst build switches, add
+`--tx-receipt` and build into two separate directories. Check the
+matching power and Bluetooth helpers before replacing either one:
+
+```sh
+python3 -B tools/stage_reply.py --send prepare --radios "$R1" "$R2"
+python3 -B tools/stage_reply.py --send private
+python3 -B tools/flow_startup.py --send review "$POWER" "$BLUETOOTH"
+python3 -B tools/flow_startup.py --send upgrade "$POWER" "$BLUETOOTH"
+python3 -B tools/flow_startup.py --send verify
+python3 -B tools/stage_reply.py --send publish
+python3 -B tools/stage_reply.py --send check
+./orchard check-defaults --send --usb "$KINGSTON"
+```
+
+Use `tools/flow_startup.py --send restore` for the retained matching
+helper set. The [Hotspot app](DAILY-USE.md#iphone-hotspot) has a
+separate rollback. No service reload is needed to verify the files.
+The last check also inspects the **running** Mac. A signature failure
+is a stop condition for live trials even when the USB checks pass.
+Leave the independent adapter, base and charger connected. Sign in
+promptly and check `./orchard startup` on the new desktop.
+
+Two independent station builds matched. All 926 regressions passed.
+Seven virtual firmware runs preserved the synthetic boot argument
+record. Neither those runs nor reading back the files boots macOS.
+Publication and a second, independent readback verified Send, Burst,
+the 1,042 recovery files and the USB rollback helpers. After the
+desktop update, six Apple HTTPS samples over two minutes still used
+the same Marvell connection on ordinary boot. No iPhone join tested.
+
 ## Burst
 
 **December 29, 2026. Original Surface and 24G720 only.** Burst changes
