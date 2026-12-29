@@ -57,6 +57,10 @@ struct Approval {
     firmware::Bytes image;
     uint32_t version,hwcfg;
     bool preos;
+#ifdef ORCHARD_NESTED_PORT
+    // A listed PRE_OS record is not permission to run or omit it.
+    bool stoppedDevinitOnly=false;
+#endif
 };
 class Authority {
 public:
@@ -274,7 +278,11 @@ bool Port<Bus>::prepare() {
     vbios::devinit::Plan plan{};
     if (!started || vbios::inspect(permit.image,layout)!=vbios::Result::layoutOnly ||
         layout.primary.offset || layout.version!=permit.version ||
+#ifdef ORCHARD_NESTED_PORT
+        !permit.stoppedDevinitOnly || permit.preos || !layout.preos.code.bytes ||
+#else
         bool(layout.preos.code.bytes)!=permit.preos ||
+#endif
         vbios::devinit::size(permit.image,permit.hwcfg,permit.preos,plan)!=Result::fits ||
         !open(mc,0,true) || Bus::read(words[mc])!=0x136000a1 ||
         !open(marker,top,false)) return false;
@@ -409,7 +417,12 @@ Receipt Port<Bus>::run() {
     ) {
         Sequence sequence;
         issued=last;
+#ifdef ORCHARD_NESTED_PORT
+        const Request request{lease.generation,issued,permit.hwcfg,permit.preos};
+        result=sequence.runStopped(*this,permit.image,request);
+#else
         result=sequence.run(*this,permit.image,{lease.generation,issued,permit.hwcfg,permit.preos});
+#endif
 #ifdef ORCHARD_PMU_POLL
         if (result.state==Progress::completed && !boundary(true))
             result={Progress::isolated,Result::badReceipt};

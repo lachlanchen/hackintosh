@@ -11,14 +11,16 @@ import check_gp106_vbios as bios
 from compare_gp106_pascal import read_private
 
 
-def build(work, sanitizer, nvgpu):
+def build(work, sanitizer, nvgpu, port_headers=None):
     flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize="+sanitizer, "-fno-sanitize-recover=all"]
     cxx = ["/usr/bin/clang++", "-std=c++17", *flags, "-include", "gpu/gp106/NestedProfile.hpp"]
     reference = bios.nvgpu_reference(nvgpu, work, flags) if nvgpu else []
     if nvgpu:
         reference.extend(bios.power_reference(nvgpu, work, flags))
     test = work/"fixture"
-    subprocess.run([*cxx, *reference, "-DORCHARD_PMU_SEQUENCE", "tests/gp106_vbios.cpp",
+    port = (["-DORCHARD_PMU_PORT", "-DORCHARD_NESTED_PORT", "-I", port_headers,
+             "-Ibuild/pascal-launch"] if port_headers else [])
+    subprocess.run([*cxx, *reference, *port, "-DORCHARD_PMU_SEQUENCE", "tests/gp106_vbios.cpp",
                     "gpu/gp106/Vbios.cpp", "gpu/gp106/Devinit.cpp", "gpu/gp106/PmuSequence.cpp",
                     "-Wl,-dead_strip", "-o", test],
                    check=True, timeout=600, cwd=bios.ROOT)
@@ -54,12 +56,13 @@ def survey(reader, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sanitizer", choices=("address,undefined", "thread"))
+    parser.add_argument("--port-headers", type=Path, help="Use the host-only PCI fixture headers")
     parser.add_argument("--nvgpu", type=Path, help="Pinned drivers/gpu/nvgpu source (generated data only)")
     parser.add_argument("--image", type=Path, help="Optional private 576 KiB capture for a counts-only survey")
     args = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     with tempfile.TemporaryDirectory() as tmp:
-        reader = build(Path(tmp), args.sanitizer, args.nvgpu)
+        reader = build(Path(tmp), args.sanitizer, args.nvgpu, args.port_headers)
         check(reader, bytes(bios.BOARD_BYTES), matched=False)
         if args.image:
             try:

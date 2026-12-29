@@ -88,7 +88,7 @@ struct IOWorkLoop {
 #ifdef ORCHARD_POWER_VISIT
 using IOReturn=int;
 #endif
-#if defined(ORCHARD_COLD_WATCH) || defined(ORCHARD_POWER_VISIT)
+#if defined(ORCHARD_COLD_WATCH) || defined(ORCHARD_COLD_SERVICE) || defined(ORCHARD_POWER_VISIT)
 using IOPMPowerFlags=unsigned long;
 constexpr IOPMPowerFlags kIOPMPowerOn=2,kIOPMInitialDeviceState=256,kIOPMDeviceUsable=0x8000;
 constexpr unsigned kIOPCIDeviceOnState=2;

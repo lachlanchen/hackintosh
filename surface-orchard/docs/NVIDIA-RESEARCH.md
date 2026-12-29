@@ -4914,8 +4914,35 @@ objects, each with eight resolved libkern imports.
 **Not a hardware reset result.** No Surface observation establishes
 that the bit will clear, that the saved window is trusted, or that the
 controller is available for programming. The catalog is still empty,
-PRE_OS is rejected, and the nested sequencer excludes the MMIO port
+PRE_OS is rejected, and the nested sequencer excludes generic MMIO
 and cold-copy builds. No change to EFI or the installed driver.
+
+##### Nested port
+
+**December 30, 24G720.** The [PPWR port](../gpu/gp106/PmuPort.hpp)
+now has a separate `NestedPort.o` target. It uses the same mapper,
+power epoch, CPU-only BAR windows, ROM comparison and locked writes as
+the earlier port. Only the explicit stopped-DEVINIT grant is accepted.
+PRE_OS being *listed* in the ROM is not evidence that we know whether
+this card must run it. A normal grant, a request for both programs or
+a controller already reporting zero does not select another path.
+No retry on the same port. No cold-copy worker or board owner is linked.
+
+```sh
+bash scripts/build_gp106.sh nested-port --nvgpu "$NVGPU"
+bash scripts/build_gp106.sh nested-port-tsan --nvgpu "$NVGPU" --image "$PRIVATE_WINDOW"
+python3 -B tools/gp106_imports.py nested-port "$BUILD/NestedPort.o"
+```
+
+The [PCI fixture](../tests/gp106_nested_port.inc) compared 39,152
+writes over four clock policies against the pinned nvgpu source.
+It refused 160 invalid starts, including one different word in each
+of the 144 ROM pages. It stopped on 548 interruptions, including grant
+loss at the boundaries of instruction and data runs. The two sanitizer
+builds matched the same kernel object with 20 BootKC imports. The
+optional private window still goes only to the separate survey process.
+The fixture uses generated data; it did not reset, upload to, or run
+code on the GTX. This target is not a boot driver, CUDA or NVML.
 
 #### Controller status
 

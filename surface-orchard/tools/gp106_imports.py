@@ -96,6 +96,7 @@ COLD_SERVICE_OBJECT = "dd81d2d261bccca7643e24c5458c39412fd47d2e46f5ea75c675dc613
 COLD_SURFACE_OBJECT = "5ab587d7aa734f0523e01928d539c9549765f25a275c24c896a520dc0de96878"
 NESTED_OBJECT = "054e8f11f4ef32936a90e3990aef5aac22bd8254799b59a954bfe455961b8a88"
 NESTED_PMU_OBJECT = "72ba19352d94215e9101e612dfd6b4d02d8c7ba7ebb3dad62fc0db629c86bc78"
+NESTED_PORT_OBJECT = "f1414a789b076d5c376484395031ae46dc26a7081bfdf4eb69210e01b1a7268a"
 COLD_SERVICE_ADDITIONS = "92e91b03df9b1e8e5c4fc6b32bff2cb3175c89bfb54da8b105a86be210b0a326"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
@@ -264,11 +265,16 @@ def verify_cold_surface(path, *, build=False):
     _service(path, "Surface callback service", "ColdSurfaceDriver.o", COLD_SURFACE_OBJECT, build)
 
 
-def verify_nested(path, *, build=False, power=False):
+def verify_nested(path, *, build=False, power=False, port=False):
     names = FALCON_IMPORTS | {"_SHA256_Init", "_SHA256_Update", "_SHA256_Final"}
     owners = {name: "com.apple.kpi.libkern" for name in names}
-    role, name, pin = (("nested PPWR sequencer", "NestedPmu.o", NESTED_PMU_OBJECT) if power else
-                       ("nested DEVINIT transcript", "NestedDriver.o", NESTED_OBJECT))
+    if port:
+        owners.update(PMU_PORT_IMPORTS)
+        role, name, pin = "nested PPWR port", "NestedPort.o", NESTED_PORT_OBJECT
+    elif power:
+        role, name, pin = "nested PPWR sequencer", "NestedPmu.o", NESTED_PMU_OBJECT
+    else:
+        role, name, pin = "nested DEVINIT transcript", "NestedDriver.o", NESTED_OBJECT
     _object(path, role, name, pin,
             Counter(owners.values()), owners, build=build)
 
@@ -523,6 +529,8 @@ if __name__ == "__main__":
         verify_nested(args.bundle, build=args.mode=="nested-build")
     elif args.mode in ("nested-pmu", "nested-pmu-build"):
         verify_nested(args.bundle, power=True, build=args.mode=="nested-pmu-build")
+    elif args.mode in ("nested-port", "nested-port-build"):
+        verify_nested(args.bundle, port=True, build=args.mode=="nested-port-build")
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

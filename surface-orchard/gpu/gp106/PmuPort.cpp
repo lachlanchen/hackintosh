@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "PmuPort.hpp"
-#if defined(KERNEL) && defined(ORCHARD_COLD_JOB)
+#if defined(KERNEL) && defined(ORCHARD_COLD_JOB) && !defined(ORCHARD_NESTED_PORT)
 #include "ColdJob.hpp"
 template class orchard::pascal::copy::ColdJob<orchard::pascal::pmu::PhysicalWords>;
 #endif

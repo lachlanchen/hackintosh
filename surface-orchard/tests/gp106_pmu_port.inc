@@ -206,7 +206,9 @@ void PowerBus::write(volatile uint32_t *p,uint32_t value) {
 }
 
 namespace {
-#ifndef ORCHARD_PMU_POLL
+#ifdef ORCHARD_NESTED_PORT
+#include "gp106_nested_port.inc"
+#elif !defined(ORCHARD_PMU_POLL)
 static void checkPowerPort() {
     IOMapper system;
     IOMapper::gSystem=&system;
