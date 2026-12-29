@@ -4879,6 +4879,44 @@ The non-nested path now uses the previously qualified staged emitter
 in both builds. `bash scripts/build_gp106.sh cold-surface` reproduced
 the existing pinned object and all 322 import names without a pin change.
 
+##### Nested PPWR and the observed stopped controller
+
+The same build now also links the [sequencer](../gpu/gp106/PmuSequence.cpp)
+with the nested reader into a separate `NestedPmu.o`. Check the object,
+including its BootKC symbols, without loading anything:
+
+```sh
+bash scripts/build_gp106.sh nested --nvgpu "$NVGPU" --image "$PRIVATE_WINDOW"
+python3 -B tools/gp106_imports.py nested-pmu "$BUILD/NestedPmu.o"
+```
+
+The [reference reset](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/pmu/pmu.c#L101-L125)
+waits for idle; [Falcon idle and HALT](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gk20a/flcn_gk20a.c#L96-L123)
+are different observations. The ordinary entry still refuses CPUCTL
+0x10. The nested-only `runStopped` models exactly that initial value,
+IRQSTAT zero, measured 256/256 block capacities, no activity, pending
+external status or interrupt mask, and stable ownership. It validates
+the program before any output and samples the controller in both
+directions before the [GP106 reset](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/pmu_gp106.c#L50-L83).
+It must then observe CPUCTL **zero** with scratch unchanged before
+the common replay. The first reset is counted once. A sticky HALT
+cannot upload even one word. The two entries share a one-use owner;
+one cannot retry the other.
+
+On generated inputs the [fixture](../tests/gp106_nested_driver.inc)
+compared four clock policies with nvgpu (9,790 writes with both clocks),
+and interrupted 876 writes. The stopped path covered 456 interruptions,
+15 initial refusals and 9 changes before and 7 after reset. Only a
+model in which reset cleared HALT matched the ordinary transcript.
+Address/Undefined and Thread sanitizer builds produced identical kernel
+objects, each with eight resolved libkern imports.
+
+**Not a hardware reset result.** No Surface observation establishes
+that the bit will clear, that the saved window is trusted, or that the
+controller is available for programming. The catalog is still empty,
+PRE_OS is rejected, and the nested sequencer excludes the MMIO port
+and cold-copy builds. No change to EFI or the installed driver.
+
 #### Controller status
 
 ##### Wake and Join

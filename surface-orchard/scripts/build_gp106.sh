@@ -176,6 +176,14 @@ case ${1:-identity} in
     trace="$out/NestedDriver.o"
     xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 "${objects[@]}" -o "$trace"
     python3 -B tools/gp106_imports.py nested-build "$trace"
+    # Exercise the same transfer through the PPWR sequencer, without a
+    # live transport, port, PCI owner, firmware pin or user-client method.
+    xcrun clang++ "${flags[@]}" "${opts[@]}" -DORCHARD_PMU_SEQUENCE -Werror=shadow -fno-rtti -fno-exceptions \
+      -fapple-kext -fstack-protector-strong -Wframe-larger-than=1024 -fstack-usage \
+      -c gpu/gp106/PmuSequence.cpp -o "$out/PmuSequence.o"
+    xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 \
+      "${objects[@]}" "$out/PmuSequence.o" -o "$out/NestedPmu.o"
+    python3 -B tools/gp106_imports.py nested-pmu-build "$out/NestedPmu.o"
     echo "Separate nested object: $out"
     python3 -B tools/check_gp106_nested.py "$sanitizer" "${@:2}"
     exit 0

@@ -6,6 +6,9 @@
 #if !defined(ORCHARD_PMU_SEQUENCE) || defined(ORCHARD_PMU_WINDOW) || defined(ORCHARD_BOARD_WINDOW)
 #error "Separate PPWR object only; the board reader is read-only"
 #endif
+#if defined(ORCHARD_GP106_NESTED) && (defined(ORCHARD_PMU_PORT) || defined(ORCHARD_COLD_COPY))
+#error "The nested PPWR sequencer has no authorized MMIO transport"
+#endif
 
 namespace orchard::pascal::pmu {
 // Private PPWR operations, port zero. No raw address, board access,
@@ -79,5 +82,9 @@ public:
     Sequence(const Sequence &)=delete;
     Sequence &operator=(const Sequence &)=delete;
     [[nodiscard]] Receipt run(Transport &,firmware::Bytes,const Request &);
+#ifdef ORCHARD_GP106_NESTED
+    // Separate one-shot entry. Never retry a refused run() on the same owner.
+    [[nodiscard]] Receipt runStopped(Transport &,firmware::Bytes,const Request &);
+#endif
 };
 }

@@ -6,7 +6,10 @@ extern "C" uint32_t nvgpu_trace(const uint8_t *, uint32_t, uint32_t, uint32_t, u
 extern "C" uint32_t nvgpu_capacities(uint32_t);
 #endif
 constexpr uint32_t config(unsigned instructions, unsigned data) { return instructions | data << 9; }
-#ifdef ORCHARD_COLD_SURFACE
+#ifdef ORCHARD_GP106_NESTED
+// Use the measured Join geometry, not the smaller placement estimate.
+constexpr di::Sample first{71, 1234, config(256, 256), 0, 0};
+#elif defined(ORCHARD_COLD_SURFACE)
 constexpr di::Sample first{71, 1234, config(63, 89), 0, 0};
 #else
 constexpr di::Sample first{71, 1234, config(32, 12), 0, 0};

@@ -8,6 +8,160 @@ static Buffer syntheticNested() {
 }
 const BankReference orchard::vbios::nestedCatalog=fixturePin(syntheticNested(),0x80000,true);
 
+#ifdef ORCHARD_PMU_SEQUENCE
+static void checkStoppedPower(orchard::firmware::Bytes rom,pp::Request job,const Chip &ordinary) {
+    auto stopped=[&](Chip &chip,orchard::firmware::Bytes bytes,pp::Request request) {
+        pp::Sequence seq;
+        const auto result=seq.runStopped(chip,bytes,request);
+        const auto calls=chip.calls;
+        assert(seq.runStopped(chip,bytes,request).state==PP::refused &&
+               seq.run(chip,bytes,request).state==PP::refused && chip.calls==calls);
+        return result;
+    };
+    Chip eligible;
+    eligible.control=16;
+    eligible.releaseOnReset=true;
+    eligible.save=true;
+    const auto complete=stopped(eligible,rom,job);
+    assert(complete.state==PP::completed && eligible.starts==1 && eligible.clears==1 &&
+           eligible.ops==ordinary.ops);
+
+    Chip sticky;
+    sticky.control=16;
+    sticky.save=true;
+    assert(stopped(sticky,rom,job).state==PP::isolated && !sticky.starts);
+    unsigned firstWord=0,firstPulse=0;
+    for (unsigned i=0;i<eligible.writePoints.size();++i) {
+        if (eligible.ops[2*i]==uint32_t(PO::engine) && !firstPulse) firstPulse=eligible.writePoints[i];
+        if (eligible.ops[2*i]==uint32_t(PO::instructionMode)) {
+            firstWord=eligible.writePoints[i];
+            assert(sticky.changes<=i);
+            break;
+        }
+    }
+    assert(firstPulse && firstPulse<firstWord);
+    // These are not ordinary busy/scrub/error bits. Even otherwise
+    // harmless residue after a stopped entry invalidates the handoff.
+    const struct { PI field; uint32_t value; } residue[]={
+        {PI::idle,0x10000}, {PI::dma,1}, {PI::irq,4}, {PI::externalStatus,1},
+        {PI::scratch,1}, {PI::control,2}, {PI::size,config(256,255)}
+    };
+    for (const auto &pair:residue) {
+        Chip late;
+        late.control=16;
+        late.releaseOnReset=true;
+        late.resetFault=pair.field;
+        late.resetValue=pair.value;
+        assert(stopped(late,rom,job).state==PP::isolated && late.calls<firstWord &&
+               !late.starts && !late.clears);
+    }
+    unsigned stoppedCount=0;
+    for (auto point=1u;point<=firstWord;++point) {
+        for (auto fault:{Break::fail,Break::vanish,Break::rewind,Break::expire}) {
+            Chip broken;
+            broken.control=16;
+            broken.releaseOnReset=true;
+            broken.failAt=point;
+            broken.fault=fault;
+            const auto r=stopped(broken,rom,job);
+            assert(r.state==(broken.changes ? PP::isolated : PP::refused) &&
+                   !broken.starts && !broken.clears && broken.calls==point);
+            ++stoppedCount;
+        }
+    }
+    for (unsigned i=0;i<15;++i) {
+        Chip changed;
+        changed.control=16;
+        changed.releaseOnReset=true;
+        auto input=rom;
+        auto test=job;
+        switch (i) {
+        case 0: changed.control=0; break;
+        case 1: changed.control|=2; break;
+        case 2: changed.interrupts=16; break;
+        case 3: changed.interrupts=4; break;
+        case 4: changed.mask=1; break;
+        case 5: changed.external=1; break;
+        case 6: changed.scratch=2; break;
+        case 7: changed.engine=1; break;
+        case 8: changed.fault=Break::stuckBusy; break;
+        case 9: changed.grants.stall|=pp::pmuUnit; break;
+        case 10: changed.grants.nonstall|=pp::pmuUnit; break;
+        case 11: test.hwcfg=config(63,89); break;
+        case 12: test.preos=true; break;
+        case 13: --input.size; break;
+        case 14: test.issuedUs=0; break;
+        }
+        assert(stopped(changed,input,test).state==PP::refused && !changed.changes);
+    }
+    for (auto reg:{PI::engine,PI::control,PI::dma,PI::idle,PI::size,PI::irq,PI::mask,
+                   PI::externalStatus,PI::scratch}) {
+        Chip race;
+        race.control=16;
+        race.releaseOnReset=true;
+        race.afterWrite=true;
+        race.inject=reg;
+        race.substitute=1;
+        assert(stopped(race,rom,job).state==PP::isolated && race.replaced &&
+               race.replaced<firstPulse && !race.starts);
+    }
+    Chip replay;
+    replay.control=16;
+    replay.releaseOnReset=true;
+    pp::Sequence used;
+    assert(used.run(replay,rom,job).state==PP::refused);
+    const auto before=replay.calls;
+    assert(used.runStopped(replay,rom,job).state==PP::refused && replay.calls==before && !replay.changes);
+    std::printf("Nested stopped entry: same writes after a confirmed reset, %u interruptions, "
+                "15 refusals, 9 changes before reset, 7 after. Sticky HALT blocked. Model only.\n",stoppedCount);
+}
+
+static void checkNestedPower(orchard::firmware::Bytes rom,const Trace &trace) {
+    const pp::Request job{first.generation,first.us,first.hwcfg,false};
+    // Replay the observed register pair separately from the artificial
+    // idle start. A cleared IRQ is not evidence that the Falcon is idle.
+    for (const auto irq:{0u,16u,32u}) {
+        Chip held;
+        held.control=16;
+        held.interrupts=irq;
+        const auto result=held.exercise(rom,job);
+        assert(result.state==PP::refused && result.transfer==di::Result::stale && !held.changes);
+    }
+    Chip preos;
+    const auto no=preos.exercise(rom);
+    assert(no.state==PP::refused && no.transfer==di::Result::missingPreos && !preos.changes);
+    sequenceCase(rom,false,0,trace.words);
+    Chip good;
+    good.save=true;
+    assert(good.exercise(rom,job).state==PP::completed && good.starts==1 && good.clears==1);
+    assert(good.writePoints.size()*2==good.ops.size());
+    unsigned attempts=0,imem=0,dmem=0,tags=0;
+    for (unsigned i=0;i<good.writePoints.size();++i) {
+        const auto reg=good.ops[2*i];
+        if (reg==uint32_t(PO::tag)) ++tags;
+        if (reg==uint32_t(PO::instruction)) ++imem;
+        if (reg==uint32_t(PO::data)) ++dmem;
+        // Cover each control write and both ends of every memory run.
+        if ((reg==uint32_t(PO::instruction) || reg==uint32_t(PO::data)) &&
+            i && i+1<good.writePoints.size() &&
+            good.ops[2*i-2]==reg && good.ops[2*i+2]==reg) continue;
+        for (auto fault:{Break::fail,Break::vanish,Break::rewind,Break::expire}) {
+            Chip lost;
+            lost.failAt=good.writePoints[i];
+            lost.fault=fault;
+            const auto result=lost.exercise(rom,job);
+            assert(lost.calls==lost.failAt && lost.changes==i+1 &&
+                   result.state==PP::isolated && result.transfer!=di::Result::traceComplete);
+            ++attempts;
+        }
+    }
+    assert(tags==63 && imem==4032 && dmem==5671);
+    checkStoppedPower(rom,job,good);
+    std::printf("Nested PPWR: 4 clock policies, %u writes with both clocks, %u interruptions. "
+                "HALT_INTR and PRE_OS refused before writes. No device.\n",good.changes,attempts);
+}
+#endif
+
 static void checkNestedDriver() {
     using namespace nested;
     const auto fixture=syntheticNested();
@@ -58,6 +212,9 @@ static void checkNestedDriver() {
                                   ref.data(),unsigned(ref.size()));
     assert(n==ref.size() && ref==trace.words);
     std::puts("Nested: every DEVINIT operation matched pinned nvgpu on generated input.");
+#endif
+#ifdef ORCHARD_PMU_SEQUENCE
+    checkNestedPower(rom,trace);
 #endif
     for (const auto at:boundaries) for (const auto fault:{Fault::io,Fault::detach,Fault::resize,Fault::oldHalt}) {
         Trace bad;

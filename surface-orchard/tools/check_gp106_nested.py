@@ -15,9 +15,12 @@ def build(work, sanitizer, nvgpu):
     flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize="+sanitizer, "-fno-sanitize-recover=all"]
     cxx = ["/usr/bin/clang++", "-std=c++17", *flags, "-include", "gpu/gp106/NestedProfile.hpp"]
     reference = bios.nvgpu_reference(nvgpu, work, flags) if nvgpu else []
+    if nvgpu:
+        reference.extend(bios.power_reference(nvgpu, work, flags))
     test = work/"fixture"
-    subprocess.run([*cxx, *reference, "tests/gp106_vbios.cpp", "gpu/gp106/Vbios.cpp",
-                    "gpu/gp106/Devinit.cpp", "-Wl,-dead_strip", "-o", test],
+    subprocess.run([*cxx, *reference, "-DORCHARD_PMU_SEQUENCE", "tests/gp106_vbios.cpp",
+                    "gpu/gp106/Vbios.cpp", "gpu/gp106/Devinit.cpp", "gpu/gp106/PmuSequence.cpp",
+                    "-Wl,-dead_strip", "-o", test],
                    check=True, timeout=600, cwd=bios.ROOT)
     subprocess.run([test, "--nested"], check=True, timeout=300)
     # The real input must not reach a test pin, reference code or a recorder.

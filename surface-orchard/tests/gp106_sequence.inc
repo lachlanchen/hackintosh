@@ -27,6 +27,12 @@ struct Chip final : pp::Transport {
     bool polled=false;
 #endif
     Words ops;
+#ifdef ORCHARD_GP106_NESTED
+    Words writePoints;
+    bool releaseOnReset=false;
+    PI resetFault=PI::idle;
+    uint32_t resetValue=0;
+#endif
     bool edge() {
         assert(!lost);
         if (++calls!=failAt) return true;
@@ -54,6 +60,9 @@ struct Chip final : pp::Transport {
         case PI::mask: out=mask; break;
         case PI::destination: out=dest; break;
         }
+#ifdef ORCHARD_GP106_NESTED
+        if (resetValue && releaseOnReset && !control && !starts && reg==resetFault) out=resetValue;
+#endif
         if (substitute && !replaced && reg==inject && (!afterWrite || changes)) {
             replaced=calls;
             out=substitute;
@@ -63,6 +72,9 @@ struct Chip final : pp::Transport {
     void append(uint32_t port,uint32_t value) {
         ++changes;
         if (save) { ops.push_back(port); ops.push_back(value); }
+#ifdef ORCHARD_GP106_NESTED
+        if (save) writePoints.push_back(calls+1);
+#endif
     }
     bool controls(pp::Controls &out) override {
         if (!edge()) return false;
@@ -86,7 +98,12 @@ struct Chip final : pp::Transport {
     bool write(PO reg,uint32_t value) override {
         append(uint32_t(reg),value);
         if (!edge()) return false;
-        if (reg==PO::engine) engine=value;
+        if (reg==PO::engine) {
+#ifdef ORCHARD_GP106_NESTED
+            if (releaseOnReset && engine==pp::resetOn && value==pp::resetOff) control=0;
+#endif
+            engine=value;
+        }
         if (reg==PO::clearMask) mask&=~value;
         if (reg==PO::setMask && fault!=Break::badMask) mask|=value;
         if (reg==PO::destination && fault!=Break::badDest) dest=value;
@@ -149,9 +166,10 @@ void policyCase(orchard::firmware::Bytes image,bool both,unsigned busy,const Wor
            chip.starts==chip.clears && chip.starts==(both ? 2u : 1u) && chip.polls==busy+chip.starts);
     comparedPorts+=chip.changes;
 #ifdef ORCHARD_PMU_REFERENCE
-    uint32_t nv[2048]{};
-    const auto n=nvgpu_sequence(steps.data(),steps.size(),nv,2048,policy);
-    assert(n==chip.ops.size() && !std::memcmp(chip.ops.data(),nv,n*4));
+    // One entry per transfer plus room for reset, interrupt and clock writes.
+    Words nv(steps.size()+128);
+    const auto n=nvgpu_sequence(steps.data(),steps.size(),nv.data(),nv.size(),policy);
+    assert(n==chip.ops.size() && !std::memcmp(chip.ops.data(),nv.data(),n*4));
 #else
     assert(chip.ops.size()>steps.size()-2*chip.polls);
 #endif

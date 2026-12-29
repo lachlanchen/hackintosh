@@ -113,11 +113,47 @@ class Session final : public di::Recorder {
                read(Input::irq,irq) && !(irq&halt) && read(Input::scratch,marker) &&
                (marker&complete)==(finishes ? complete : 0u);
     }
+#ifdef ORCHARD_GP106_NESTED
+    enum class Entry { ordinary, stopped, confirmed };
+    Entry origin=Entry::ordinary;
+    uint32_t originalScratch=0;
+
+    // CPUCTL.HALT_INTR and IRQSTAT.HALT are distinct. Only an idle,
+    // isolated device can enter this path. Recheck across mask changes.
+    bool stopped() {
+        constexpr uint32_t geometry=0x1ffu|(0x1ffu<<9);
+        return !starts && !finishes && (job.hwcfg&geometry)==(256u|(256u<<9)) &&
+               held() && equals(Input::engine,resetOff) && equals(Input::dma,0) &&
+               equals(Input::idle,0) && equals(Input::size,job.hwcfg) &&
+               equals(Input::mask,0) && equals(Input::externalStatus,0) &&
+               equals(Input::control,halt) && equals(Input::irq,0) &&
+               equals(Input::scratch,originalScratch) &&
+               equals(Input::irq,0) && equals(Input::control,halt) &&
+               equals(Input::externalStatus,0) && equals(Input::mask,0) &&
+               equals(Input::size,job.hwcfg) && equals(Input::idle,0) &&
+               equals(Input::dma,0) && equals(Input::engine,resetOff) && held();
+    }
+#endif
     bool reset() {
         // GP106 engine reset is active high. Require the readback at
         // each edge, then both scrubbing checks from the Falcon owner.
-        if (!idle() || !ready() || !interrupt(false) ||
-            !write(Output::engine,resetOn) || !equals(Input::engine,resetOn) ||
+#ifdef ORCHARD_GP106_NESTED
+        if (origin==Entry::confirmed) {
+            // The DEVINIT recorder's first step accounts for the pulse
+            // already completed. Do not pulse again or synthesize CPUCTL.
+            origin=Entry::ordinary;
+            return !starts && !finishes && held() && ready() &&
+                   equals(Input::mask,enabled) && equals(Input::destination,destination) &&
+                   equals(Input::externalStatus,0) && equals(Input::irq,0) &&
+                   equals(Input::idle,0) && equals(Input::dma,0) &&
+                   equals(Input::scratch,originalScratch) && equals(Input::control,0) && held();
+        }
+        if (origin==Entry::stopped) {
+            if (!stopped() || !interrupt(false) || !stopped()) return false;
+        } else
+#endif
+        if (!idle() || !ready() || !interrupt(false)) return false;
+        if (!write(Output::engine,resetOn) || !equals(Input::engine,resetOn) ||
             !write(Output::engine,resetOff) || !equals(Input::engine,resetOff) ||
             !clocks() || !scrubbed() || !idle() || !interrupt(true) || !scrubbed()) return false;
         return held() && ready();
@@ -158,8 +194,28 @@ class Session final : public di::Recorder {
     }
 public:
     Session(Transport &p,Request r):port(p),job(r),last(r.issuedUs) {}
+#ifdef ORCHARD_GP106_NESTED
+    Receipt fromStopped(firmware::Bytes bytes) {
+        origin=Entry::stopped;
+        return execute(bytes);
+    }
+#endif
     Receipt execute(firmware::Bytes bytes) {
         di::Sample initial{};
+#ifdef ORCHARD_GP106_NESTED
+        if (origin==Entry::stopped) {
+            // Verify the complete immutable input before changing any route.
+            // A second validation in replay uses the measured post-reset state.
+            di::Plan plan{};
+            const auto fit=di::size(bytes,job.hwcfg,job.preos,plan);
+            if (fit!=di::Result::fits) return {Progress::refused,fit};
+            if (!job.issuedUs || !job.generation || !claimed() ||
+                !read(Input::scratch,originalScratch) || (originalScratch&complete) ||
+                !reset() || !sample(initial) || initial.control || initial.scratch!=originalScratch)
+                return {modified ? Progress::isolated : Progress::refused,di::Result::stale};
+            origin=Entry::confirmed;
+        } else
+#endif
         if (!job.issuedUs || !job.generation || !claimed() || !equals(Input::mask,0) ||
             !ready() || !sample(initial))
             return {Progress::refused,di::Result::stale};
@@ -181,4 +237,12 @@ Receipt Sequence::run(Transport &port,firmware::Bytes bytes,const Request &reque
     Session session(port,request);
     return session.execute(bytes);
 }
+#ifdef ORCHARD_GP106_NESTED
+Receipt Sequence::runStopped(Transport &port,firmware::Bytes bytes,const Request &request) {
+    if (__atomic_exchange_n(&consumed_,true,__ATOMIC_ACQ_REL))
+        return {Progress::refused,di::Result::stale};
+    Session session(port,request);
+    return session.fromStopped(bytes);
+}
+#endif
 }
