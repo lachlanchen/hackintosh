@@ -148,7 +148,12 @@ static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned
 
 enum { CorruptAction=1, ShortBuffer, FilterBusy, WrongWindow, WrongProbe, MissingFCS, BrokenFCS };
 #ifdef ORCHARD_RX_EVIDENCE
-enum { HomeUnrelated=BrokenFCS+1, HomeMissingInfo, HomeNoFlags, HomeBadTime, HomeLast=HomeBadTime,
+enum { HomeUnrelated=BrokenFCS+1, HomeMissingInfo, HomeNoFlags, HomeBadTime,
+#ifdef ORCHARD_RX_QUALITY
+       HomeNoAccuracy, HomeOutOfBounds, HomeBadPosition, HomeLast=HomeBadPosition,
+#else
+       HomeLast=HomeBadTime,
+#endif
        HomeReceipt=255 };
 #else
 enum { HomeLast=BrokenFCS, HomeReceipt=31 };
@@ -223,6 +228,15 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
     }
     if (fault==HomeBadTime)
         raw[Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,timestamp)+10]=0xff;
+#ifdef ORCHARD_RX_QUALITY
+    t_u8 *clock=raw+Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,timestamp);
+    if (fault==HomeNoAccuracy) __builtin_memset(clock,0,12);
+    if (fault==HomeOutOfBounds) __builtin_memset(clock,0,8);
+    if (fault==HomeBadPosition) {
+        clock[10]=0x12;
+        ((RxPD *)raw)->rx_rate=0;
+    }
+#endif
 #endif
     store16(hdr,bytes+PCIE_INTF_HEADER_LEN);
     store16(hdr+2,MLAN_TYPE_DATA);
@@ -846,8 +860,17 @@ static void home_listen(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
 #ifdef ORCHARD_RX_EVIDENCE
                 const unsigned high=(bad>=MissingFCS ? OrchardHomeIntegrity : 0) |
                                     (bad>=HomeMissingInfo ? OrchardHomeNoRadio : 0) |
-                                    (bad==HomeBadTime ? OrchardHomeNoStamp : 0);
-                assert(s->home==(high|(bad==HomeBadTime ? 15u : 7u)));
+                                    (bad>=HomeBadTime ? OrchardHomeNoStamp : 0);
+                assert((s->home&0xffffff)==(high|(bad>=HomeBadTime ? 15u : 7u)));
+#ifdef ORCHARD_RX_QUALITY
+                const unsigned errors=(bad>=HomeBadTime ? OrchardTimeFormat : 0) |
+                    (bad>=HomeNoAccuracy ? OrchardTimeAbsent : 0) |
+                    (bad>=HomeOutOfBounds ? OrchardTimeBounds : 0) |
+                    (bad>=HomeBadPosition ? OrchardTimePosition : 0);
+                assert((s->home&0xff000000)==errors);
+#else
+                assert(!(s->home&0xff000000));
+#endif
 #endif
             }
 #ifdef ORCHARD_HOME_RECEIPTS
@@ -858,7 +881,12 @@ static void home_listen(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
                    orchard_aw_same_peer(&s->peer,&candidate) && (s->home&255)==HomeReceipt);
 #ifdef ORCHARD_HOME_RECEIPTS
             home_receipt_ring(p,1);
+#ifdef ORCHARD_RX_QUALITY
+            assert(s->home==(0x0f303000u|HomeReceipt));
+            puts("RX quality: four action time refusals, two station classes and a later valid action.");
+#else
             assert(s->home==(0x303000u|HomeReceipt));
+#endif
 #endif
         }
         now=p->result.requested_ns+100000000;

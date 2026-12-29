@@ -29,6 +29,16 @@ enum {
     OrchardHomeNoRadio=32u, OrchardHomeIntegrity=64u, OrchardHomeNoStamp=128u
 };
 #endif
+#ifdef ORCHARD_RX_QUALITY
+#if !defined(ORCHARD_HOME_RECEIPTS) || !defined(ORCHARD_RX_EVIDENCE) || !defined(ORCHARD_PEER_TRY_SESSION)
+#error "Receive diagnostics require the isolated session and home receipt format"
+#endif
+// One atomic publication with NoStamp, above both station receipt masks.
+enum {
+    OrchardTimeAbsent=1u<<24, OrchardTimeFormat=2u<<24,
+    OrchardTimeBounds=4u<<24, OrchardTimePosition=8u<<24
+};
+#endif
 
 /* Mutable only by the phase owner. Single attempt per registration. */
 typedef struct {

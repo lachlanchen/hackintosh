@@ -120,6 +120,24 @@ static inline void orchard_home_rejection(orchard_prediction *s,mlan_adapter *a,
 }
 #endif
 
+#ifdef ORCHARD_RX_QUALITY
+// Only after an intact action failed the real reader. Separate invalid
+// counter intervals from errors converting the reported air position.
+static __attribute__((noinline)) t_u32 orchard_aw_time_failure(const t_u8 *extra)
+{
+    t_u8 value[12];
+    __builtin_memcpy(value,extra+__builtin_offsetof(rxpd_extra_info,timestamp),sizeof(value));
+    const unsigned position=value[10]>>4;
+    value[10]&=15;
+    if (value[11]>3 || position>3) return OrchardTimeFormat;
+    if (!(value[11]&2) || (!value[8] && !value[9])) return OrchardTimeAbsent;
+    if (value[10]!=1 && value[10]!=2) return OrchardTimeFormat;
+    orchard_rx_stamp check={0};
+    if (!orchard_rx_timestamp(value,sizeof(value),&check)) return OrchardTimeBounds;
+    return OrchardTimePosition;
+}
+#endif
+
 /* Resolve one sender only for the Apple-created port. Read an address
  * into a temporary candidate after checking the complete ring span.
  * Only the original strict action + timestamp reader can bind it. */
@@ -171,8 +189,13 @@ static inline unsigned orchard_home_arrival(orchard_prediction *s,mlan_adapter *
     else {
         orchard_rx_stamp stamp={0};
         const unsigned tail=raw[base+__builtin_offsetof(rxpd_extra_info,flags)]==0x50 ? 4 : 0;
-        if (!orchard_aw_stamp(r,raw+base,candidate.channel,len-sizeof(*f)-tail,&stamp))
-            __atomic_fetch_or(&s->home,OrchardHomeNoStamp,__ATOMIC_RELEASE);
+        if (!orchard_aw_stamp(r,raw+base,candidate.channel,len-sizeof(*f)-tail,&stamp)) {
+            t_u32 reason=OrchardHomeNoStamp;
+#ifdef ORCHARD_RX_QUALITY
+            reason|=orchard_aw_time_failure(raw+base);
+#endif
+            __atomic_fetch_or(&s->home,reason,__ATOMIC_RELEASE);
+        }
     }
 #endif
     return body;

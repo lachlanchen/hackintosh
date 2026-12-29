@@ -769,11 +769,23 @@ def home_receipts(before, current):
     key = "OrchardPeerHomeReceipts"
     if key not in before and key not in current:
         return None
-    word = _repeatable_uint(before, current, key, 0x31000000, 0x31ffffff)
+    word = _repeatable_uint(before, current, key, 0x31000000, 0x4fffffff)
     stage = _repeatable_uint(before, current, "OrchardPeerDiscovery", 0x11000000, 0x11ffffff)
     unknown = "No stable station receipt classes during discovery."
     if (word is None or stage is None or word & 0x808000 or not stage & 2 or (word ^ stage) & 255
             or not _discovery(current) or claimed_history(before) != claimed_history(current)):
+        return unknown
+    note = ""
+    if word >> 28 == 4:
+        quality = (word >> 24) & 15
+        if bool(quality) != bool(stage & 128):
+            return unknown
+        if quality:
+            problems = ("no reported accuracy", "unsupported format", "invalid counter interval",
+                        "air position conversion refused")
+            note = " Rejected action times: " + ", ".join(
+                issue for i, issue in enumerate(problems) if quality & (1 << i)) + "."
+    elif word >> 24 != 0x31:
         return unknown
     first, last = (word >> 8) & 127, (word >> 16) & 127
     labels = ("plain", "base pair", "partial", "invalid", "32-bit", "64-bit", "other")
@@ -782,10 +794,10 @@ def home_receipts(before, current):
         return ", ".join(name for i, name in enumerate(labels) if bits & (1 << i)) or "none recorded"
 
     if not stage & 16:
-        return unknown if last else f"Station RX classes during discovery: {names(first)}. No timed candidate."
+        return unknown if last else f"Station RX classes during discovery: {names(first)}. No timed candidate.{note}"
     overlap = names(first & last & 0x30)
     return (f"Station RX classes before timed candidate: {names(first)}; after: {names(last)}. "
-            f"Timestamp widths on both sides: {overlap}. Not a calibrated clock or a transfer.")
+            f"Timestamp widths on both sides: {overlap}. Not a calibrated clock or a transfer.{note}")
 
 
 def setup_progress(before, current):

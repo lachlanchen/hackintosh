@@ -214,7 +214,12 @@ uint32_t homeTurn(Context *host,uint64_t token,bool first,bool &pending) {
 uint32_t homeReceipts(Context *host,uint64_t token) {
     if (!host || !samePeerHost(host,token) || !samePeerPair(host,host->peerProbe.result)) return 0;
     const auto flags=__atomic_load_n(&host->peerRenew.prediction.home,__ATOMIC_ACQUIRE);
-    return (flags&OrchardHomeOpened) && samePeerHost(host,token) ? 0x31000000u|flags : 0;
+#ifdef ORCHARD_RX_QUALITY
+    constexpr uint32_t version=0x40000000u;
+#else
+    constexpr uint32_t version=0x31000000u;
+#endif
+    return (flags&OrchardHomeOpened) && samePeerHost(host,token) ? version|flags : 0;
 }
 #endif
 

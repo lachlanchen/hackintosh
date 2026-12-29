@@ -138,6 +138,14 @@ class PeerLayoutTests(unittest.TestCase):
             step = dict(version, tx_drain=True, try_entry=True, try_publish=enabled)
             if enabled:
                 check_bind_symbols(linked | session, try_session=True, **step)
+                quality = linked | session | {"_orchard_aw_time_failure"}
+                check_bind_symbols(quality, try_session=True, rx_quality=True, **step)
+                with self.assertRaisesRegex(ValueError, "RX quality diagnostics"):
+                    check_bind_symbols(quality, try_session=True, **step)
+                with self.assertRaisesRegex(ValueError, "RX quality diagnostics"):
+                    check_bind_symbols(linked | session, try_session=True, rx_quality=True, **step)
+                with self.assertRaisesRegex(ValueError, "requires bounded session"):
+                    check_bind_symbols(linked, rx_quality=True, **step)
                 for missing in session:
                     with self.assertRaisesRegex(ValueError, "session callbacks"):
                         check_bind_symbols(linked | (session - {missing}), try_session=True, **step)

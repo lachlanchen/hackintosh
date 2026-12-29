@@ -679,6 +679,22 @@ class StationCheck(unittest.TestCase):
             self.assertIn("No stable", check.home_receipts(other, other))
         self.assertIn("No stable", check.home_receipts(sample(1, 0), original))
 
+    def test_action_time_quality_must_agree_with_discovery(self):
+        for timed in (False, True):
+            for high in range(256):
+                for rejected in (False, True):
+                    flags = 15 | (16 if timed else 0) | (128 if rejected else 0)
+                    node = dict(OrchardPeerCreateHistory=259, OrchardPeerDiscovery=0x11800600 | flags,
+                                OrchardPeerHomeReceipts=high<<24 | 0x1000 | flags)
+                    result = check.home_receipts(node, node)
+                    accepted = high == 0x31 or (high >> 4 == 4 and bool(high & 15) == rejected)
+                    self.assertEqual("No stable" not in result, accepted)
+                    for i, issue in enumerate(("accuracy", "unsupported format", "counter interval",
+                                               "position conversion")):
+                        self.assertEqual(issue in result, accepted and high != 0x31 and bool(high & (1 << i)))
+                    changed = dict(node, OrchardPeerHomeReceipts=node["OrchardPeerHomeReceipts"] ^ (1 << 24))
+                    self.assertIn("No stable", check.home_receipts(changed, node))
+
     def test_discovery_reasons_require_version_and_corresponding_progress(self):
         for version in (0x10,0x11,0x12):
             for byte in range(256):

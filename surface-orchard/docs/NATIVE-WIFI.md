@@ -4121,6 +4121,38 @@ The [report tests](../tests/test_check_airdrop.py) check all 256 low
 bytes for both versions, an unknown version and incomplete claims.
 These are host tests, not a physical iPad observation.
 
+#### Why a received action had no usable time
+
+The private `--rx-quality` option follows `--try-session`. After an
+intact discovery action fails the existing time reader, the
+[receiver](../radio/peer/PeerPrediction.h) sets its rejection flag and
+one class in the same atomic update. It uses the original NXP
+[timestamp layout](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_decl.h#L1363-L1413).
+The additional classes are cumulative, not mutually exclusive across
+frames. They cannot unlock a clock, an address, a channel or a send.
+
+| Bit of the home receipt | Rejection |
+| --- | --- |
+| 24 | Accuracy not reported or zero, including an empty field |
+| 25 | Unsupported flags, position or unit |
+| 26 | Invalid counter representation or uncertainty interval |
+| 27 | Base interval valid; air position conversion failed, e.g. insufficient rate information |
+
+Version 4 uses bits 28-31. The [reader](../tools/check_airdrop.py)
+also accepts the previous high byte 0x31 without these details.
+It requires a stable claim and matching discovery progress in both
+samples. A disagreement between the rejection flag and the new class
+mask is inconclusive. Do not interpret a missing record as a firmware
+capability.
+
+On 24G720 the [ring fixture](../tests/peer_prediction.inc) rejected
+four bad action times in one listening window, retained both station
+receipt masks and accepted a subsequent valid synthetic action. The
+report tests check all 256 high bytes with both settings of the timed
+and rejection flags, and changes between samples. No packet, address
+or timestamp is exported. There is no new radio operation or added
+authority to turn host arrival times into a peer clock.
+
 #### Station timestamps during discovery
 
 Visit adds `--home-receipts` to the

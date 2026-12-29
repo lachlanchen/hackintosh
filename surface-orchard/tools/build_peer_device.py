@@ -18,7 +18,7 @@ POLICY = dict(mapped=True,clock=True,fusion=True,roles=True)
 
 def check_bind_symbols(symbols, *, relay, bind_guard, hotspot=False, late_notice=False, tx_yield=False,
                        child_id=False, flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False,
-                       try_entry=False, tx_drain=False, try_publish=False, try_session=False):
+                       try_entry=False, tx_drain=False, try_publish=False, try_session=False, rx_quality=False):
     # The property name is shared. Verify the owning worker and the in-gate
     # callback are from the same variant, not just the marker in the plist.
     old = "__ZN15OrchardPeerPort14bindRegisteredERj"
@@ -46,6 +46,8 @@ def check_bind_symbols(symbols, *, relay, bind_guard, hotspot=False, late_notice
     session = {"__ZN16OrchardPeerOwner16admittedDispatchEP22MarvellW8897ControllerPN20MarvellW8897MlanHost7ContextEyR16OrchardPeerEntryb",
                "__ZN16OrchardPeerOwner8dispatchEP22MarvellW8897ControllerPN20MarvellW8897MlanHost7ContextEyPbP16OrchardPeerEntryS5_"}
     require(not try_session or try_publish, "Bounded session requires bounded publication")
+    require(not rx_quality or try_session, "RX quality requires bounded session")
+    require(("_orchard_aw_time_failure" in symbols) == rx_quality, "Mismatched RX quality diagnostics")
     require(session.intersection(symbols) == (session if try_session else set()), "Mismatched session callbacks")
     if try_session:
         require("__ZN16OrchardPeerOwner8dispatchEP22MarvellW8897ControllerPN20MarvellW8897MlanHost7ContextEyPb" not in symbols, "Mixed session callbacks")
@@ -101,7 +103,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
           peer_subtype=False,controller_peer=False,standby=False,demand=False,idle_query=False,setup=False,
           peer_start=False,late=False,home_receipts=False,single_visit=False,steady=False,relay=False,
           bind_guard=False,hotspot=False,late_notice=False,tx_yield=False,child_id=False,wake=False,join=False,
-          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False, try_publish=False, try_session=False):
+          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False, try_publish=False, try_session=False, rx_quality=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -144,6 +146,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not tx_drain or try_entry,"Use --try-entry for --tx-drain")
     require(not try_publish or tx_drain,"Use --tx-drain for --try-publish")
     require(not try_session or try_publish,"Use --try-publish for --try-session")
+    require(not rx_quality or try_session,"Use --try-session for --rx-quality")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
@@ -156,7 +159,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
               relay=relay,bind_guard=bind_guard,hotspot=hotspot,late_notice=late_notice,tx_yield=tx_yield,
               child_id=child_id,wake=wake,join=join,flow=flow,reply=reply,burst=burst,tx_receipt=tx_receipt,
               rx_envelope=rx_envelope,try_entry=try_entry,tx_drain=tx_drain,
-              try_publish=try_publish,try_session=try_session)
+              try_publish=try_publish,try_session=try_session,rx_quality=rx_quality)
         binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map,
                       controller_peer=controller_peer,try_entry=try_entry)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
@@ -181,7 +184,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
         check_bind_symbols(final.symbols, relay=relay, bind_guard=bind_guard, hotspot=hotspot,
                            late_notice=late_notice,tx_yield=tx_yield,child_id=child_id,flow=flow,reply=reply,
                            burst=burst,tx_receipt=tx_receipt,rx_envelope=rx_envelope,try_entry=try_entry,tx_drain=tx_drain,
-                           try_publish=try_publish,try_session=try_session)
+                           try_publish=try_publish,try_session=try_session,rx_quality=rx_quality)
         print("Peer marker plist:",sha256(info).hexdigest())
         print("Peer build UUID:",str(UUID(bytes=uuid(final))).upper())
         prefix="station-map." if channel_map else "station-policy." if policy else "station-ac." if independent else "peer-device."
@@ -245,7 +248,9 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             prefix="station-peer-entry."
         if tx_drain:
             prefix="station-tx-drain."
-        if try_session:
+        if rx_quality:
+            prefix="station-rx-quality."
+        elif try_session:
             prefix="station-try-session."
         elif try_publish:
             prefix="station-try-publish."
@@ -308,6 +313,7 @@ if __name__=="__main__":
     parser.add_argument("--tx-drain", action="store_true", help="Read BAR2 once after a posted 8897 data descriptor")
     parser.add_argument("--try-publish", action="store_true", help="Try the Wi-Fi gate through publication")
     parser.add_argument("--try-session", action="store_true", help="Try the Wi-Fi gate during standby, dispatch and teardown")
+    parser.add_argument("--rx-quality", action="store_true", help="Report aggregate time rejection classes on discovery")
     parser.add_argument("--child-id", action="store_true",
                         help="Check the original registered peer child across both Wi-Fi queue waits")
     opts=parser.parse_args()
@@ -321,4 +327,5 @@ if __name__=="__main__":
           relay=opts.relay,bind_guard=opts.bind_guard,hotspot=opts.hotspot,late_notice=opts.late_notice,
           tx_yield=opts.tx_yield,child_id=opts.child_id,wake=opts.wake,join=opts.join,flow=opts.flow,
           reply=opts.reply,burst=opts.burst,tx_receipt=opts.tx_receipt,rx_envelope=opts.rx_envelope,
-          try_entry=opts.try_entry,tx_drain=opts.tx_drain,try_publish=opts.try_publish,try_session=opts.try_session)
+          try_entry=opts.try_entry,tx_drain=opts.tx_drain,try_publish=opts.try_publish,try_session=opts.try_session,
+          rx_quality=opts.rx_quality)
