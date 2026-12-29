@@ -1,10 +1,11 @@
 """Read only the two cached words published after the GP106 lease was released."""
 import plistlib
 import subprocess
+from typing import NamedTuple
 from uuid import UUID
 
 from fusion_state import GPU, require
-from independent_devices import LIMITS_UUID, loaded_once
+from independent_devices import LIMITS_UUID, LINES_UUID, loaded_once
 
 
 RELEASED = {
@@ -21,11 +22,21 @@ RELEASED = {
 }
 
 
-def cached(nodes):
+class Sample(NamedTuple):
+    boot: UUID
+    entry: int
+    words: tuple[int, int]
+    lines: bool
+
+
+def cached(nodes, *, lines=False):
     require(type(nodes) is list and len(nodes) == 1 and type(nodes[0]) is dict,
             "No unique GP106 status publisher")
     node, = nodes
-    require(all(type(node.get(k)) is type(v) and node[k] == v for k, v in RELEASED.items()),
+    expected = RELEASED
+    if lines:
+        expected = dict(RELEASED, OrchardBoardBudget="one-lines-v1", OrchardLayoutPolicy="state-v14")
+    require(all(type(node.get(k)) is type(v) and node[k] == v for k, v in expected.items()),
             "Need the released GP106 capacity result. Do not repeat the request.")
     entry = node.get("IORegistryEntryID")
     words = (node.get("OrchardPmuStatus"), node.get("OrchardPmuTrace"))
@@ -40,7 +51,9 @@ def snapshot():
 
     boot = UUID(observe("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip())
     loaded = observe("/usr/bin/kmutil", "showloaded", "--list-only").decode()
+    lines = loaded_once(loaded, GPU, "0.1.0", LINES_UUID)
     require(boot.int and observe("/usr/sbin/sysctl", "-n", "kern.osversion").strip() == b"24G720" and
-            loaded_once(loaded, GPU, "0.1.0", LIMITS_UUID), "No reviewed capacity build on this boot")
-    entry, words = cached(plistlib.loads(observe("/usr/sbin/ioreg", "-arc", RELEASED["IOClass"], "-d", "1")))
-    return boot, entry, words
+            (lines or loaded_once(loaded, GPU, "0.1.0", LIMITS_UUID)), "No reviewed capacity build on this boot")
+    nodes = plistlib.loads(observe("/usr/sbin/ioreg", "-arc", RELEASED["IOClass"], "-d", "1"))
+    entry, words = cached(nodes, lines=lines)
+    return Sample(boot, entry, words, lines)

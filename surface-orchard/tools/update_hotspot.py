@@ -1,0 +1,81 @@
+"""Swap the two verified local Hotspot builds without launching either one."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from fusion_state import require
+from review_normal_video import private_folder
+from update_camera_app import exchange, inventory
+
+TARGET = Path.home() / "Applications/Orchard Hotspot.app"
+BINARY = "Contents/MacOS/OrchardHotspot"
+NINE = {
+    "Contents/_CodeSignature/CodeResources": "6686de10a28a2fe11b36cbb86dcbacc827cfc4ea116b4dabf1845e5aee629e9b",
+    BINARY: "1d01462d4421f32fe99a21315b2c2f402c93f2291edf9ddca0f178a452e27a9f",
+    "Contents/Info.plist": "d97baa07decfd63605b6ce26e244945f2b6fb4ae78098a7684b612c14ad612a7",
+}
+TEN = NINE | {
+    BINARY: "11e3b3dec52a5fe5dc2f994cd0f6906ed82573e4a298d67c0d99a3cb3de64032",
+    "Contents/Info.plist": "2a4f186e94d78150eaa51ae4b615422cfb04aed7dbd047241129714ae195ac24",
+}
+
+
+def check(path, pins):
+    require(path.resolve(strict=True) == path and path.stat().st_uid == os.getuid() and
+            inventory(path) == pins, "Unexpected Hotspot bundle")
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", path], check=True, timeout=10)
+    require(inventory(path) == pins, "Hotspot bundle changed")
+
+
+def idle():
+    require(subprocess.run(["/usr/bin/pgrep", "-x", "OrchardHotspot"],
+                           capture_output=True, timeout=5).returncode == 1, "Quit Orchard Hotspot first")
+
+
+def update(pair, *, restore=False, apply=False):
+    pending = private_folder()/"hotspot-9-rollback"
+    before, after = (TEN, NINE) if restore else (NINE, TEN)
+    check(TARGET, before)
+    retained = os.path.lexists(pending)
+    if retained:
+        require(pending.resolve(strict=True) == pending and pending.stat().st_uid == os.getuid()
+                and inventory(pending) == after, "Unexpected Hotspot swap directory")
+    if restore:
+        require(not pair and retained, "Need the exact original Hotspot backup")
+    else:
+        require(len(pair) == 2, "Need two builds")
+        for path in pair:
+            check(path, after)
+        require(not (pair[0]/BINARY).samefile(pair[1]/BINARY), "Need independent builds")
+    if not apply:
+        return
+    idle()
+    if not retained:
+        with tempfile.TemporaryDirectory(dir=pending.parent) as tmp:
+            candidate = Path(tmp)/TARGET.name
+            shutil.copytree(pair[0], candidate, symlinks=True)
+            check(candidate, after)
+            exchange(candidate, pending, exclusive=True)
+    check(TARGET, before)
+    require(inventory(pending) == after, "Hotspot staging changed")
+    idle()
+    exchange(TARGET, pending)
+    try:
+        check(TARGET, after)
+        require(inventory(pending) == before, "Rollback readback failed")
+    except BaseException:
+        exchange(TARGET, pending)
+        raise
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("builds", type=Path, nargs="*")
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--restore", action="store_true")
+    args = parser.parse_args()
+    update([p.absolute() for p in args.builds], restore=args.restore, apply=args.apply)
+    print("Hotspot files verified." if not args.apply else "Hotspot app swapped and read back. No join.")

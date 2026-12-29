@@ -81,6 +81,13 @@ class PeerLayoutTests(unittest.TestCase):
         guarded_child = after | {"__ZNK15OrchardPeerPort13originalChildEP7__ifnet"}
         policy = dict(relay=True, bind_guard=True, hotspot=True, late_notice=True, tx_yield=True)
         check_bind_symbols(guarded_child, child_id=True, **policy)
+        early = {"__ZN15OrchardPeerPort4Turn12addressChildEv",
+                 "__ZNK15OrchardPeerPort14attachingChildEP7__ifnet"}
+        check_bind_symbols(guarded_child | early, child_id=True, flow=True, **policy)
+        for symbols, flow in [(guarded_child, True), (guarded_child | early, False),
+                              *((guarded_child | {one}, True) for one in early)]:
+            with self.assertRaisesRegex(ValueError, "early address"):
+                check_bind_symbols(symbols, child_id=True, flow=flow, **policy)
         for symbols, flag in ((after, True), (guarded_child, False)):
             with self.assertRaisesRegex(ValueError, "peer child identity"):
                 check_bind_symbols(symbols, child_id=flag, **policy)

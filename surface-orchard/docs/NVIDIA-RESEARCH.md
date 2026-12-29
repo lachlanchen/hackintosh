@@ -4839,6 +4839,28 @@ Local preflight accepted the sm_61 cubin but found no macOS CUDA driver
 library. No CUDA runtime enumeration, GPU computation, training or
 NVML result. Do not repeat this measurement to look for execution.
 
+##### Flow power lines
+
+The [Flow](FUSION.md#flow) candidate uses
+`bash scripts/build_gp106.sh power-lines`. It adds two conditional,
+read-only fields on the already mapped PMU page. Only the stable
+CPUCTL 0x10, IRQSTAT zero case with valid HWCFG can reach the
+extra reads. Check [IRQMASK](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_pwr_gp106.h#L167-L170)
+and [EXTERRSTAT](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_pwr_gp106.h#L455-L462)
+at 0x10a018 and 0x10a16c, then confirm the raw values in reverse.
+There is no extra delay, mapping, interrupt acknowledgement or
+device write in this change. A missing observation differs from a
+zero mask and no valid external error. Neither clears CPUCTL.
+
+The release reader pairs the loaded UUID with `state-v14` and
+`one-lines-v1`, and rechecks the boot and cached result after parsing.
+Two 15.2 SDK builds matched, the previous limits build still matched
+its pin, and the new reader compared a synthetic released sample with
+the **actual private** saved window. This exercises accounting, not
+hardware. The two new fields have not been measured on the Surface.
+There is no programming grant, VRAM test, CUDA device or NVIDIA-SMI
+support from this change.
+
 ##### Compare with a released sample
 
 On the original 24G720 desktop **after** the one attended limits

@@ -20,7 +20,7 @@ static int delivery_sink(void *ctx,const orchard_peer_registration *first,
                          const orchard_peer_frame_copy *f,int (*current)(void *),void *arg)
 {
     assert(ctx==&adapter && !locked && input_probe && input_probe->receiving && current(arg));
-    assert(f->count==(input_case==15 ? OrchardOutMax : OrchardOutMin) && f->bytes[14]==0x60);
+    assert(f->count==(input_case==15 ? OrchardInMax : OrchardOutMin) && f->bytes[14]==0x60);
     assert(!orchard_host_delivery(input_probe,ctx,ctx,ingress.detached,delivery_sink));
     ++input_visits;
     const int rc=peer_handoff_input(now,input_case,first,f,current,arg,delivery_interrupt);
@@ -54,7 +54,7 @@ static void check_delivery(orchard_probe *p,const orchard_aw_grant *g)
     input_probe=p;
     for (input_case=0;input_case<22;++input_case) {
         assert(p->publication.state==OrchardReplyReady && !ingress.detached && !adapter.rx_pkts_queued);
-        mlan_buffer *packet=fill_arrival(input_case==15 ? 1444 : 0);
+        mlan_buffer *packet=fill_arrival(input_case==15 ? OrchardInPayloadMax : 0);
         const unsigned before=input_visits;
         if (input_case>=16) {
             // Exercise the multicast address, not an mDNS application payload.

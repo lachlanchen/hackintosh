@@ -118,7 +118,21 @@ static void boardReports(NSDictionary *prior) {
 #ifdef ORCHARD_PMU_SETTLE
         [d removeObjectForKey:@"OrchardPmuTrace"];
         assert(report(d)==Stop);
-        const unsigned trace=ORCHARD_TRACE_TAG|i|(orchard_scrubbing(i) ? (i<<4)|(10000<<8) : 0);
+        unsigned trace=ORCHARD_TRACE_TAG|i|(orchard_scrubbing(i) ? (i<<4)|(10000<<8) : 0);
+#ifdef ORCHARD_PMU_LINES
+        if (i==OrchardHaltClear) {
+            d[@"OrchardPmuTrace"]=@(trace);
+            assert(report(d)==Stop);
+            trace|=OrchardLinesChecked;
+            for (unsigned flags=0;flags<4;++flags) {
+                d[@"OrchardPmuTrace"]=wireNumber(trace|(flags<<26),32,binary);
+                assert(report(d)==PowerObserved);
+            }
+        } else {
+            d[@"OrchardPmuTrace"]=@(trace|OrchardLocalMask);
+            assert(report(d)==Stop);
+        }
+#endif
         for (id bad in @[@YES, @(trace*1.0), @(trace+0x100000000ULL), @(trace^0x10000000)]) {
             d[@"OrchardPmuTrace"]=bad;
             assert(report(d)==Stop);
@@ -134,7 +148,7 @@ static void boardReports(NSDictionary *prior) {
         old[@"OrchardPmuTrace"]=@(trace^0x0c000000);
         assert(report(old)==Stop);
         old=d.mutableCopy;
-        old[@"OrchardPmuTrace"]=@(trace^0x0c000000);
+        old[@"OrchardPmuTrace"]=@(trace^0x20000000);
         assert(report(old)==Stop);
 #endif
 #endif

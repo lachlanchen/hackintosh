@@ -42,6 +42,9 @@ def menu_state():
 
 
 def ready():
+    if menu_state()[0] == defaults.FLOW_MENU:
+        import flow_startup
+        return flow_startup.ready()
     wake.ready()
     for job, old, backup in JOBS:
         wake.installed(job, job.PIN)

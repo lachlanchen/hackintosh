@@ -15,7 +15,8 @@ struct Station: Equatable {
     // A port name, native marker, or station revision alone isn't enough.
     static func supportsTransition(build: String, radio: Data?) -> Bool {
         guard build == "24G720", let radio, radio.count == 16 else { return false }
-        return ["37be3e25816b3808af92a9ea56bd05a1", "f2fead520cf13ee3acccc95f1fd9e47f"]
+        return ["37be3e25816b3808af92a9ea56bd05a1", "f2fead520cf13ee3acccc95f1fd9e47f",
+                "a1f1e18829343288b62e89ceb6d3889a"]
             .contains(radio.map { String(format: "%02x", $0) }.joined())
     }
 

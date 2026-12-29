@@ -21,7 +21,13 @@ OrchardPeerPort::Turn::~Turn() {
 #endif
 }
 
+#ifdef ORCHARD_PEER_EARLY_MAC
+bool OrchardPeerPort::configure(OrchardPeerInterface *p,IO80211SkywalkInterface *sta,uint64_t start) {
+    if (!start || addressStart) return false;
+    addressStart=start;
+#else
 bool OrchardPeerPort::configure(OrchardPeerInterface *p,IO80211SkywalkInterface *sta) {
+#endif
     if (peer || !p || !sta || sta==p || !p->attachmentCurrent() || sta->isInactive() ||
         sta->getController()!=p->card || sta->getInterfaceRole()!=1 || !sta->getBSDInterface() ||
         !IOEthernetInterface::init(p->card)) return false;
@@ -32,6 +38,14 @@ bool OrchardPeerPort::configure(OrchardPeerInterface *p,IO80211SkywalkInterface 
     peer=p;
     station=sta;
     memcpy(address,p->portAddress(1),sizeof(address));
+#ifdef ORCHARD_PEER_EARLY_MAC
+    originalMain=station->getBSDInterface();
+    uint8_t hardware[6]{};
+    if (!originalMain || !(mainIndex=ifnet_index(originalMain)) || ifnet_addrlen(originalMain)!=6 ||
+        !p->stationAddress(checkedStation) || ifnet_lladdr_copy_bytes(originalMain,hardware,6) ||
+        memcmp(hardware,checkedStation,6) || !memcmp(hardware,address,6) ||
+        originalMain!=station->getBSDInterface()) return false;
+#endif
     // 1498 bytes including the Ethernet header; the peer SNAP adds 16.
     return setMaxTransferUnit(1484) && getMaxTransferUnit()==1484 &&
            setProperty("HiddenInterface",kOSBooleanTrue) &&
@@ -169,10 +183,15 @@ bool OrchardPeerPort::eligible(ifnet_t fn,Step step) {
     if (getIfnet()!=fn || ifnet_index(fn)!=index || ifnet_unit(fn)!=unit ||
         !peer->stationAddress(live) || memcmp(hardware,live,6) || !memcmp(hardware,address,6))
         return false;
+#ifdef ORCHARD_PEER_EARLY_MAC
+    (void)step;
+    if (main!=originalMain || mainIndex!=ifnet_index(main) || memcmp(checkedStation,live,6)) return false;
+#else
     if (step==Step::inspect) {
         mainIndex=ifnet_index(main);
         memcpy(checkedStation,live,6);
     } else if (mainIndex!=ifnet_index(main) || memcmp(checkedStation,live,6)) return false;
+#endif
 #else
     (void)step;
     if (memcmp(hardware,peer->portAddress(0),6)) return false;
@@ -282,6 +301,46 @@ IOReturn OrchardPeerPort::gated(Step step) {
 #endif
 }
 
+#ifdef ORCHARD_PEER_EARLY_MAC
+bool OrchardPeerPort::attachingChild(ifnet_t fn) const {
+    uint64_t now=0;
+    absolutetime_to_nanoseconds(mach_continuous_time(),&now);
+    if (!addressStart || now<addressStart || now-addressStart>=5000000000ULL ||
+        __atomic_load_n(&closed,__ATOMIC_ACQUIRE) || !fn || fn==originalMain || fn!=getIfnet() ||
+        !index || index==mainIndex || isInactive() || station->isInactive() ||
+        peer->isInactive() || peer->queue->inGate() || peer->queue->onThread() ||
+        (getInterfaceState()&(kIONetworkInterfaceRegisteredState|kIONetworkInterfaceDisabledState))) return false;
+    const char *name=ifnet_name(fn);
+    return name && !strcmp(name,"awdl") && orchardPeerDown(fn) && ifnet_addrlen(fn)==6 &&
+           ifnet_index(fn)==index && ifnet_unit(fn)==unit;
+}
+
+// IONetworkStack still owns this attach callback. It has not published
+// Registered or dispatched a final detach. A link-address change can
+// notify BSD synchronously: hold neither the port mutex nor the Wi-Fi
+// gate. Returning from this callback never grants access to the data path.
+void OrchardPeerPort::Turn::addressChild() {
+    auto *p=held;
+    auto fn=p->getIfnet();
+    if (!fn || fn==p->originalMain || p->assigned) return;
+    p->index=ifnet_index(fn);
+    p->unit=ifnet_unit(fn);
+    uint8_t before[6]{};
+    if (!p->attachingChild(fn) || ifnet_lladdr_copy_bytes(fn,before,6)) return;
+    const bool change=memcmp(before,p->address,6)!=0;
+    if (change && memcmp(before,p->peer->portAddress(0),6) && memcmp(before,p->checkedStation,6)) return;
+    __atomic_store_n(&p->addressing,true,__ATOMIC_RELEASE);
+    release();
+    if (p->attachingChild(fn) && (!change || !ifnet_set_lladdr(fn,p->address,6))) {
+        Turn again(*p);
+        uint8_t after[6]{};
+        if (again && p->attachingChild(fn) && !ifnet_lladdr_copy_bytes(fn,after,6) &&
+            !memcmp(after,p->address,6) && p->attachingChild(fn)) p->assigned=fn;
+    }
+    __atomic_store_n(&p->addressing,false,__ATOMIC_RELEASE);
+}
+#endif
+
 IOReturn OrchardPeerPort::attachToDataLinkLayer(IOOptionBits opts,void *arg) {
     Turn turn(*this);
     if (!turn || !peer || !peer->queue || peer->queue->onThread() || peer->queue->inGate() ||
@@ -298,6 +357,9 @@ IOReturn OrchardPeerPort::attachToDataLinkLayer(IOOptionBits opts,void *arg) {
     if (status) return status;
     __atomic_store_n(&baseAttached,true,__ATOMIC_RELEASE);
 #ifdef ORCHARD_PEER_RELAY
+#ifdef ORCHARD_PEER_EARLY_MAC
+    turn.addressChild();
+#endif
     // IONetworkStack still has work to do after this callback. Do not
     // wait for the Wi-Fi gate or synchronously detach inside registration.
     return kIOReturnSuccess;
@@ -384,6 +446,9 @@ bool OrchardPeerPort::bindRegistered(UInt32 &progress) {
     // Attachment can still own the turn. The owner's original publication
     // deadline covers this wait; absence of registration never grants a bind.
     if (!turn || !__atomic_load_n(&baseAttached,__ATOMIC_ACQUIRE)) return true;
+#ifdef ORCHARD_PEER_EARLY_MAC
+    if (__atomic_load_n(&addressing,__ATOMIC_ACQUIRE)) return true;
+#endif
     if (!peer || !peer->queue || peer->queue->inGate() || peer->queue->onThread() ||
         !claimed || isInactive() || peer->isInactive() || published() ||
         progress!=UInt32(bindingStep)) return false;
@@ -396,6 +461,9 @@ bool OrchardPeerPort::bindRegistered(UInt32 &progress) {
     auto fn=getIfnet();
     if (!fn || !orchardPeerDown(fn)) return false;
     if (bindingStep==Bind::pending) {
+#ifdef ORCHARD_PEER_EARLY_MAC
+        if (!sameChild(fn)) return false;
+#else
         index=ifnet_index(fn);
         unit=ifnet_unit(fn);
         if (!index) return false;
@@ -404,6 +472,7 @@ bool OrchardPeerPort::bindRegistered(UInt32 &progress) {
         // gate. Preserve the original identity before any address change.
         if (assigned || getIfnet()!=fn) return false;
         assigned=fn;
+#endif
 #endif
         bindingStep=Bind::registered;
     } else if (index!=ifnet_index(fn) || unit!=ifnet_unit(fn)) {
@@ -418,11 +487,16 @@ bool OrchardPeerPort::bindRegistered(UInt32 &progress) {
             ifnet_lladdr_copy_bytes(fn,original,6) || !orchardPeerDown(fn) ||
             __atomic_load_n(&closed,__ATOMIC_ACQUIRE)) return false;
 #endif
+#ifdef ORCHARD_PEER_EARLY_MAC
+        // Never change a registered child, even if it inherited a known address.
+        if (memcmp(original,address,6)) return false;
+#else
         // Only a fresh DOWN child may inherit the controller address. The
         // station is never written, including when a private address is active.
         if (memcmp(original,address,6) &&
             ((memcmp(original,peer->portAddress(0),6) && memcmp(original,checkedStation,6)) ||
              ifnet_set_lladdr(fn,address,6))) return false;
+#endif
         if (fn!=getIfnet() || !registered() || !orchardPeerDown(fn) ||
             ifnet_lladdr_copy_bytes(fn,original,6) || memcmp(original,address,6)) return false;
 #ifdef ORCHARD_PEER_BIND_GUARD
@@ -455,6 +529,9 @@ bool OrchardPeerPort::quiesce() {
     // Do not wait for an asynchronous attach while holding the work
     // queue. The owner must retain the port on any inconclusive drain.
     Turn turn(*this);
+#ifdef ORCHARD_PEER_EARLY_MAC
+    if (__atomic_load_n(&addressing,__ATOMIC_ACQUIRE)) return false;
+#endif
     return turn && (!prepared || !gated(Step::withdraw));
 }
 

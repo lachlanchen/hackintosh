@@ -103,6 +103,7 @@ def direct_profiles():
         (mesh.HOST, mesh.HOST_TREE, mesh.check_host),
         (mesh.WAKE, mesh.WAKE_TREE, mesh.check_wake),
         (mesh.JOIN, mesh.JOIN_TREE, mesh.check_join),
+        (mesh.FLOW, mesh.FLOW_TREE, mesh.check_flow),
     )}
 
 

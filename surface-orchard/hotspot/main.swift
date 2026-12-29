@@ -13,7 +13,7 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private let scan = NSButton(title: "Find Networks", target: nil, action: nil)
     private let join = NSButton(title: "Join", target: nil, action: nil)
     private let spinner = NSProgressIndicator(frame: NSRect(x: 22, y: 26, width: 16, height: 16))
-    private enum Intent { case find, join }
+    private enum Intent { case find, checkPassword, join }
     private var pendingPermission: Intent?
     private var busy = false
     private var request = UUID()
@@ -85,7 +85,7 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
         NSApp.mainMenu = menu
-        update("Keep Personal Hotspot open on the iPhone. Use Maximize Compatibility if available.")
+        update("Manual Wi-Fi connection. For password-free Instant Hotspot, use the Apple Wi-Fi menu.")
     }
 
     @objc private func clear() {
@@ -94,6 +94,7 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
         window.endEditing(for: nil)
         password.stringValue = ""
+        if busy { update(Issue.cancelled.rawValue) }
     }
     func windowWillClose(_ notification: Notification) { clear() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -113,7 +114,9 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         guard let pending = pendingPermission, manager.authorizationStatus != .notDetermined else { return }
         pendingPermission = nil
-        if pending == .find { find() } else { connect() }
+        // A permission prompt can outlive an edit. Never resume a Join
+        // with different text; recheck the named network first.
+        browse(pending == .find ? .find : .checkPassword)
     }
     private func permitted(_ intent: Intent) -> Bool {
         if location.authorizationStatus == .notDetermined {
@@ -126,7 +129,12 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         return true
     }
     @objc private func find() {
-        guard !busy, permitted(.find) else { return }
+        browse(.find)
+    }
+    private func browse(_ intent: Intent) {
+        guard !busy, permitted(intent) else { return }
+        request = UUID()
+        let id = request
         replaceNetworks([])
         update("Looking for Wi-Fi networks…", busy: true, finding: true)
         worker.async {
@@ -136,9 +144,11 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 let current = Station.read()
                 try start.station.check(current, for: .browse)
                 DispatchQueue.main.async {
-                    self.show(choices, active: current?.active == true)
+                    guard self.request == id, self.window.isVisible else { return }
+                    guard self.authorized else { self.clear(); self.update(Issue.redacted.rawValue); return }
+                    self.show(choices, active: current?.active == true, checkPassword: intent == .checkPassword)
                 }
-            } catch { self.failure(error) }
+            } catch { self.failure(error, id) }
         }
     }
     private func replaceNetworks(_ list: [String]) {
@@ -147,7 +157,7 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         networks.addItems(withObjectValues: list)
         if !networks.stringValue.utf8.elementsEqual(typed.utf8) { networks.stringValue = typed }
     }
-    private func show(_ choices: [Choice], active: Bool) {
+    private func show(_ choices: [Choice], active: Bool, checkPassword: Bool = false) {
         let list = Choice.titles(choices)
         replaceNetworks(list)
         // The phone can be absent or incompatible even if other networks
@@ -156,6 +166,14 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if !typed.isEmpty {
             do {
                 let index = try Choice.uniqueMatch(typed, in: choices)
+                if checkPassword {
+                    let pending = choices[index].mode == .mixedPending
+                    let hint = pending ? "WPA2/WPA3. Compatibility is checked during Join." : "Matching network found."
+                    update(hint + (password.stringValue.isEmpty
+                        ? " Enter the iPhone Wi-Fi password." : " Ready to join."))
+                    if password.stringValue.isEmpty { window.makeFirstResponder(password) }
+                    return
+                }
                 if choices[index].mode == .mixedPending {
                     update("WPA2/WPA3 found. The driver will check compatibility during Join.")
                     return
@@ -179,14 +197,19 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             window.makeFirstResponder(networks)
             return
         }
-        guard let current = Station.read() else { clear(); update(Issue.station.rawValue); return }
         let secret = password.stringValue
+        if secret.isEmpty {
+            // Browse only: no directed search, disassociation or empty-password attempt.
+            browse(.checkPassword)
+            return
+        }
         guard Choice.validPassword(secret) else {
             update(Issue.password.rawValue)
             window.makeFirstResponder(password)
             return
         }
         guard permitted(.join) else { return }
+        guard let current = Station.read() else { clear(); update(Issue.station.rawValue); return }
         clear()
         let id = request
         let start = current.station
@@ -199,7 +222,8 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             do {
                 let plan = try start.prepareSwitch(to: name)
                 DispatchQueue.main.async {
-                    guard self.request == id, self.window.isVisible else {
+                    guard self.request == id else { return }
+                    guard self.window.isVisible, self.authorized else {
                         self.update(Issue.cancelled.rawValue)
                         return
                     }
@@ -212,7 +236,8 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                     alert.addButton(withTitle: "Switch")
                     self.update("Waiting for confirmation…", busy: true)
                     alert.beginSheetModal(for: self.window) { response in
-                        guard response == .alertSecondButtonReturn, self.request == id else {
+                        guard self.request == id else { return }
+                        guard response == .alertSecondButtonReturn else {
                             self.update(Issue.cancelled.rawValue)
                             return
                         }
@@ -224,7 +249,7 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                         }
                     }
                 }
-            } catch { self.failure(error) }
+            } catch { self.failure(error, id) }
         }
     }
     private func submit(_ id: UUID, _ start: Station, _ name: Data, _ secret: String, _ plan: HotspotSwitch?) {
@@ -234,15 +259,19 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 let target = try start.join(name, password: secret, switching: plan) {
                     DispatchQueue.main.sync { self.request == id && self.window.isVisible && self.authorized }
                 }
-                DispatchQueue.main.async { self.update("Checking the Wi-Fi link and IP address…", busy: true) }
+                DispatchQueue.main.async {
+                    if self.request == id { self.update("Checking the Wi-Fi link and IP address…", busy: true) }
+                }
                 try start.verify(target)
-                DispatchQueue.main.async { self.update("Connected with IPv4. Internet access not tested.") }
-            } catch { self.failure(error) }
+                DispatchQueue.main.async {
+                    if self.request == id { self.update("Connected with IPv4. Internet access not tested.") }
+                }
+            } catch { self.failure(error, id) }
         }
     }
-    private func failure(_ error: Error) {
+    private func failure(_ error: Error, _ id: UUID) {
         let message = Issue.description(error)
-        DispatchQueue.main.async { self.update(message) }
+        DispatchQueue.main.async { if self.request == id { self.update(message) } }
     }
 
 #if HOTSPOT_TEST
@@ -299,6 +328,27 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         precondition(request != old)
         precondition(networks.isEnabled && password.isEnabled && password.stringValue.isEmpty)
         precondition(!window.isVisible && pendingPermission == nil)
+        networks.stringValue = phone.title
+        show([mixed], active: true, checkPassword: true)
+        precondition(status.stringValue == Issue.mixed.rawValue && password.stringValue.isEmpty)
+        show([pending, phone], active: true, checkPassword: true)
+        precondition(status.stringValue == Issue.ambiguous.rawValue)
+        show([pending], active: true, checkPassword: true)
+        precondition(status.stringValue.contains("during Join") && status.stringValue.contains("password"))
+        guard let field = password.currentEditor() as? NSTextView else { fatalError() }
+        field.insertText("TestTest1", replacementRange: NSRange(location: 0, length: 0))
+        precondition(password.stringValue == "TestTest1")
+        show([phone], active: false, checkPassword: true)
+        precondition(status.stringValue.contains("Ready to join") && password.stringValue == "TestTest1")
+        let stale = request
+        update("Checking", busy: true, finding: true)
+        pendingPermission = .join
+        clear()
+        failure(Issue.password, stale)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        precondition(!busy && password.isEnabled && join.isEnabled && scan.isEnabled)
+        precondition(status.stringValue == Issue.cancelled.rawValue && password.stringValue.isEmpty)
+        precondition(request != stale && pendingPermission == nil)
     }
 #endif
 }

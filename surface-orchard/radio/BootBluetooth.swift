@@ -17,7 +17,8 @@ enum BootBluetooth {
     static let hostStations: Set<String> = [
         "22196e31dbc73180971326d09cc366e6",
         "37be3e25816b3808af92a9ea56bd05a1",
-        "f2fead520cf13ee3acccc95f1fd9e47f"
+        "f2fead520cf13ee3acccc95f1fd9e47f",
+        "a1f1e18829343288b62e89ceb6d3889a"
     ]
 
     static func text(_ key: String) -> String? {

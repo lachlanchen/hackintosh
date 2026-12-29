@@ -60,9 +60,9 @@ def paired(inputs, name, original):
     return first / binary, files[binary]
 
 
-def compile_request(folder, identity, *, dialog=False, expected=None, wake=False):
+def compile_request(folder, identity, *, dialog=False, expected=None, wake=False, durable=False):
     # Compile a matching user client twice, never launch or install it.
-    args = peer_command(identity, dialog=dialog, wake=wake)
+    args = peer_command(identity, dialog=dialog, wake=wake, durable=durable)
     outputs = []
     for sub in ("one", "two"):
         name = "peer-consent" if wake and dialog else "request-peer"

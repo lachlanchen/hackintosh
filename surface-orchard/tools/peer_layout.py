@@ -190,7 +190,7 @@ def check_linked_subtypes(driver, *, peer_subtype):
     require(not calls, "Unexpected additional Wi-Fi subtype setter")
 
 
-def check_port(kernel, table, imports, peer_symbols, *, peer_subtype=False):
+def check_port(kernel, table, imports, peer_symbols, *, peer_subtype=False, flow=False):
     require(set(table) == set(range(340)), "Missing peer port method")
     for i, entry in enumerate(kernel.table("IOEthernetInterface", 340)[1]):
         tag, name = table[i]
@@ -203,8 +203,10 @@ def check_port(kernel, table, imports, peer_symbols, *, peer_subtype=False):
                     and signature(name) in {signature(n) for n in family}, f"Bad port override at slot {i}")
     if peer_subtype:
         check_peer_role(kernel)
-    require((SUBTYPE in imports) == peer_subtype and PORT_GROUP_LINK <= imports and
-            len(imports - PORT_GROUP_LINK - {SUBTYPE}) == 374 and
+    clocks = {"_mach_continuous_time", "_absolutetime_to_nanoseconds"}
+    require(imports & clocks == (clocks if flow else set()) and
+            (SUBTYPE in imports) == peer_subtype and PORT_GROUP_LINK <= imports and
+            len(imports - PORT_GROUP_LINK - {SUBTYPE} - clocks) == 374 and
             imports - kernel.symbols.keys() == PORT_LINK and PORT_LINK <= peer_symbols,
             "Unreviewed port dependencies")
     print("Peer BSD port: 340 slots, 11 local, 329 inherited. Two peer imports. Not load-tested.", flush=True)

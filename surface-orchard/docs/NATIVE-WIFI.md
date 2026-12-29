@@ -2528,6 +2528,53 @@ exact digest for deployment and recovery; do not normalize either file on disk.
 
 ## iPhone sharing
 
+### Flow peer registration
+
+**USB only, 24G720.** After the [Join stall](references/STALLS.md#join-desktop),
+the launcher will not repeat that start on Join. The last durable
+event was a prompt, not a kernel trace. The owner saw the stall after
+confirming. Neither the last executed instruction nor a link between
+the peer attempt and a later display blackout is known.
+
+The [Flow port](../radio/peer/PeerPort.inc) addresses two problems:
+
+1. [IONetworkStack](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkStack.cpp#L713-L768)
+   calls the interface attachment before marking it registered.
+   [XNU link-address changes](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/net/kpi_interface.c#L2273-L2324)
+   can invoke other networking code. The previous path changed the
+   address on a registered interface while holding the port turn.
+   Flow captures the station identity first, then changes only the
+   new down child during attachment, outside both the port mutex and
+   Wi-Fi gate. The original five-second budget is not restarted.
+   Registration validates the result; it never rewrites the address.
+   A new or stale station, foreign address, disabled port, changed
+   index or timeout cannot pass publication simply because attach
+   returned success.
+2. [Receive and transmit limits](../radio/peer/PeerSizes.h) are
+   distinct. Peers can send 1,500 IPv6 bytes plus Ethernet (14) and
+   encapsulation (16). Applying the 1,484-byte **outbound** restriction
+   to inbound data dropped valid large packets. Flow allows up to
+   1,530 bytes on that receive path, checking inner and outer lengths.
+   No larger transmit, DMA allocation or advertised MTU. A similar
+   [observation on different hardware](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwmAWDLInterface.cpp#L49-L59)
+   is not evidence of Marvell firmware behavior.
+
+The callback harness went from 2/2 blocked port turns and 2/2 late
+address writes to zero of each. It rejected 17 interrupted or
+ineligible cases and six stale or rewritten addresses. Host receive
+tests accept the 1,484 through 1,500 range and reject 1,501 or
+inconsistent lengths. Two independent driver builds matched. These
+are regression tests, not a real Apple peer session.
+
+The Flow requester checks full synchronization of the confirmation,
+submission and acceptance records on disk. A failed flush before
+submission blocks the request. A missing acceptance record never
+authorizes replay. These events concern the request, **not a file**.
+Only count AirDrop after checking a returned file and a transfer
+initiated from the other device. Universal Clipboard needs a separate
+paste check; an icon, activity indication or BLE offer is insufficient.
+See [Flow](FUSION.md#flow) for boot and rollback boundaries.
+
 ### Association evidence
 
 **December 29, Wake, 24G720.** CoreWLAN showed an active 5 GHz station

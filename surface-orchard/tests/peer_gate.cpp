@@ -14,7 +14,7 @@ extern "C" {
 
 struct TestMbuf {
     unsigned n=OrchardOutMin;
-    uint8_t bytes[OrchardOutMax]{};
+    uint8_t bytes[OrchardInMax]{};
     bool fail=false;
 };
 using mbuf_t=TestMbuf *;

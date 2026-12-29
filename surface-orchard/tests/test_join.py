@@ -35,6 +35,13 @@ class Join(unittest.TestCase):
         mixed = station.split("static func supportsTransition(", 1)[1].split("return [", 1)[1]
         ids, _ = json.JSONDecoder().raw_decode("[" + mixed)
         self.assertCountEqual(ids, radios)
+        for file, marker in (("menu/AutoJoin.swift", "static let independent:"),
+                             ("radio/BootBluetooth.swift", "static let hostStations:")):
+            source = (Path(__file__).resolve().parents[1] / file).read_text()
+            raw = source.split(marker, 1)[1].split("= [", 1)[1]
+            registered, _ = json.JSONDecoder().raw_decode("[" + raw)
+            self.assertTrue(set(radios) <= set(registered), file)
+            self.assertEqual(len(set(registered)), len(registered), file)
 
     def test_future_station_keeps_working_devices_even_with_new_profile_pin(self):
         fixed = {str(i): "1"*64 for i in range(386)}
@@ -65,23 +72,30 @@ class Join(unittest.TestCase):
         root = Path("test-only")
         profiles = daily.direct_profiles()
         chain = daily.automatic_chain(profiles)
+        self.assertEqual(chain["flow"], "join")
         self.assertEqual(chain["join"], "wake")
         self.assertEqual(chain["wake"], "host")
         self.assertEqual(chain["host"], "port")
-        self.assertEqual(daily.automatic_chain(profiles | {"future": None})["future"], "join")
+        self.assertEqual(daily.automatic_chain(profiles | {"future": None})["future"], "flow")
         files, shortcuts = {}, {}
         for slug, (trial, _, verify) in list(profiles.items()):
             files[slug + "/x"] = "1"*64
             profiles[slug] = (trial, fingerprint({"x": "1"*64}), verify)
             shortcuts[root / (slug + ".cfg")] = sha256(trial.shortcut).hexdigest()
         with patch.object(daily, "check_daily_devices"):
-            daily.check_fallbacks(root, profiles, "join", files, shortcuts)
-            for name in chain.values():
-                with self.subTest(fallback=name):
-                    self.assertRaises(ValueError, daily.check_fallbacks, root, profiles, "join",
-                                      files | {name+"/x": "2"*64}, shortcuts)
-                    self.assertRaises(ValueError, daily.check_fallbacks, root, profiles, "join",
-                                      files, shortcuts | {root/(name+".cfg"): None})
+            for target in chain:
+                daily.check_fallbacks(root, profiles, target, files, shortcuts)
+                name = target
+                for _ in range(len(chain)):
+                    if name not in chain:
+                        break
+                    name = chain[name]
+                    with self.subTest(profile=target, fallback=name):
+                        self.assertRaises(ValueError, daily.check_fallbacks, root, profiles, target,
+                                          files | {name+"/x": "2"*64}, shortcuts)
+                        self.assertRaises(ValueError, daily.check_fallbacks, root, profiles, target,
+                                          files, shortcuts | {root/(name+".cfg"): None})
+                self.assertNotIn(name, chain)
 
     def test_only_two_executables_can_change(self):
         radio, gpu = join.review.WIFI_BIN, join.review.GPU_BIN

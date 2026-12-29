@@ -33,6 +33,12 @@ static inline bool peerProgress(int fd,uid_t uid,off_t *cursor,const char *event
     ssize_t done;
     do { done=write(fd,event,n); } while (done==-1 && errno==EINTR);
     if (done!=(ssize_t)n || fsync(fd)) return false;
+#ifdef ORCHARD_PEER_DURABLE
+    // These boundaries bracket registry access, not the driver's work loop.
+    // Do not submit after a failed flush or retry an ambiguous submission.
+    if ((!strcmp(event,"confirmed\n") || !strcmp(event,"submitting\n") ||
+         !strcmp(event,"accepted\n")) && fcntl(fd,F_FULLFSYNC)<0) return false;
+#endif
     *cursor+=done;
     return peerProgressFile(fd,uid,*cursor);
 }

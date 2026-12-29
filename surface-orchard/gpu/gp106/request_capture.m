@@ -96,6 +96,12 @@ static bool powerResult(io_service_t s) {
     }
 #endif
     fprintf(stderr,"GP106 power controller: %s.\n",names[reason]);
+#ifdef ORCHARD_PMU_LINES
+    if (trace&OrchardLinesChecked)
+        fprintf(stderr,"Local IRQ mask %s; external error valid bit %s. CPUCTL is nonzero. No execution.\n",
+                trace&OrchardLocalMask ? "nonzero" : "zero",trace&OrchardExternalError ? "set" : "clear");
+    else fprintf(stderr,"Local IRQ mask and external error state not sampled.\n");
+#endif
 #ifdef ORCHARD_PMU_LIMITS
     if (orchard_power_capacity(reason)) {
         const unsigned code=word&511, data=(word>>9)&511;

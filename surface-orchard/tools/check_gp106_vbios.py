@@ -291,10 +291,12 @@ def build_survey(work, flags):
     return survey
 
 
-def window_reader(work):
+def window_reader(work, *, lines=False):
     flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=address,undefined",
              "-fno-sanitize-recover=all"]
     survey = build_survey(work, flags)
+    if lines:
+        flags.append("-DORCHARD_PMU_LINES")
     exe = work / "review-window"
     subprocess.run(["/usr/bin/clang++", "-std=c++17", *flags, "-DORCHARD_EFI_CACHE",
                     ROOT/"tools/gp106_saved_window.cpp", ROOT/"gpu/gp106/Vbios.cpp", survey,
@@ -310,15 +312,15 @@ def review_window(path, *, sample=None):
             or info.st_size != BOARD_BYTES):
         raise ValueError("Expected a private 576 KiB board capture owned by this user")
     with tempfile.TemporaryDirectory() as tmp:
-        reader = window_reader(Path(tmp))
+        original = sample() if sample is not None else None
+        reader = window_reader(Path(tmp), lines=original.lines if original is not None else False)
         data = read_saved(path)
         if not _unchanged(info, path.lstat()) or len(data) != BOARD_BYTES:
             raise ValueError("Board file changed before review")
         if sample is None:
             result = subprocess.run([reader], input=data, timeout=20)
         else:
-            original = sample()
-            report = struct.pack("<II", *original[2])
+            report = struct.pack("<II", *original.words)
             result = subprocess.run([reader, "--cached-power"], input=data+report, stdout=subprocess.PIPE, timeout=20)
             if original != sample():
                 raise ValueError("GP106 result changed during comparison. No new request.")

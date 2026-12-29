@@ -9,9 +9,14 @@ separately from the older plain boot. On Port, native Wi-Fi was on
 before login and passed bound HTTPS. Bluetooth was off. Both enhanced
 color cameras were registered, not capture-tested. An earlier plain boot
 [timed out before the radio claim](NATIVE-WIFI.md#deferred-login).
-The last plain boot [claimed the station but stopped before firmware](#wake-files);
-Apple's Bluetooth service failed verification there. The revised snapshot
-helpers are installed for plain and USB Work, not yet cold-boot tested.
+One plain boot [stopped before firmware](#wake-files). On the next two
+plain starts the revised helpers published the Wi-Fi port at 182 and
+183 seconds of uptime. Both passed an interface-bound HTTP 200 check.
+These were **login fallback** runs, not proof of pre-login Wi-Fi.
+HCI connected but Apple's Bluetooth service still failed verification.
+Keep using the working connection. Do not replay a radio request or
+authorize a hardware trial from that result. [Flow](FUSION.md#flow)
+is an independently selected, unbooted USB build.
 On those two entries, sign in during the first hour on AC without sleep.
 For Join, sign in promptly and leave the
 independent adapter connected. Never remove pending directories to force
@@ -380,12 +385,12 @@ app="$(bash scripts/build_hotspot.sh)" && open "$app"
 This builds and checks an ad hoc signed app on the logged-in Mac with
 Xcode. It does not install a driver. **Find Networks** lists visible,
 uniquely named WPA2 Personal candidates, even while you are connected.
-It will not disconnect the current network. Build 9 also recognizes
-some WPA2/WPA3 Personal advertisements on **Wake and Join, 24G720**.
+It will not disconnect the current network. Build 10 also recognizes
+some WPA2/WPA3 Personal advertisements on **Wake, Join and Flow, 24G720**.
 It still uses WPA2, not WPA3. Other driver builds, including the
 original internal station, retain the WPA2-only check.
 
-1. In build 9, type the exact iPhone name from **Settings > General >
+1. Type the exact iPhone name from **Settings > General >
    About > Name**, then click **Find Networks**. No password is needed
    for this check. The app checks that name even when other Wi-Fi
    networks appear. A matching entry is not a connection. If the app
@@ -401,6 +406,21 @@ original internal station, retain the WPA2-only check.
    before trying Join. **Do not do this over your only remote connection.**
 
 Never put a password in chat, shell arguments or reports.
+In build 10, pressing **Join** with a name but an empty password first
+checks a scan and focuses the password field on a usable match. It
+does not try an empty password. After granting Location access, review
+the result and press **Join** again. Edits, stale scan results and a
+cancelled switch cannot silently resume a pending connection.
+
+The [local updater](../tools/update_hotspot.py) checks two separate
+matching builds and the exact installed version 9. Its default is a
+dry run. With both builds supplied and `--apply`, it exchanges the
+app with a verified copy and retains the original in a private
+non-app directory. Use `--restore --apply` without build arguments
+for rollback. These hashes are for this Mac, not a public installer.
+Neither updating nor the app's compatibility check proves a tethered
+connection; verify link, DHCP and traffic separately.
+
 macOS may request Location access
 for Wi-Fi identifiers. The app does not request coordinates, store
 credentials or switch away from an active Wi-Fi link without confirmation.

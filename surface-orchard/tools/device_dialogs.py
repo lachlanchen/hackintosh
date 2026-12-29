@@ -14,7 +14,7 @@ PINS = {"gtx-consent": "7aa4684bc0077b91adf0cfc26bd698a51d1beac5b8e2a34fb3bbcdc9
         "peer-consent": "d52d03f3bc1c8792566d10772cc9fc51179a662356d176d527d93ae282354417"}
 
 
-def peer_command(identity, *, dialog=False, wake=False):
+def peer_command(identity, *, dialog=False, wake=False, durable=False):
     args = ["/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-O2",
             "-Wl,-reproducible", "-DORCHARD_PEER_LATE", "-DORCHARD_PEER_STEADY",
             "-DORCHARD_PEER_RELAY", f'-DORCHARD_DESKTOP_UUID="{identity}"']
@@ -22,6 +22,9 @@ def peer_command(identity, *, dialog=False, wake=False):
         args.append("-DORCHARD_PEER_DIALOG")
     if wake:
         args.append("-DORCHARD_PEER_WAKE")
+    if durable:
+        require(wake, "Durable request boundaries require the retained worker")
+        args.append("-DORCHARD_PEER_DURABLE")
     return [*args, "-framework", "Foundation", "-framework", "CoreGraphics",
             "-framework", "SystemConfiguration", "-framework", "IOKit", ROOT / "radio/peer/request_policy.m"]
 

@@ -1030,7 +1030,8 @@ if CommandLine.arguments.contains("--test-refresh") {
                "E6619B61-90E2-39C2-94D1-31B42A53075A",
                "700E9EF6-01B2-3AA3-A767-3E074272B199",
                "FDB2E777-5E82-324C-B676-6380707393E0", "22196E31-DBC7-3180-9713-26D09CC366E6",
-               "37BE3E25-816B-3808-AF92-A9EA56BD05A1", "F2FEAD52-0CF1-3EE3-ACCC-C95F1FD9E47F"] {
+               "37BE3E25-816B-3808-AF92-A9EA56BD05A1", "F2FEAD52-0CF1-3EE3-ACCC-C95F1FD9E47F",
+               "A1F1E188-2934-3288-B62E-89CEB6D3889A"] {
         var observer = UUID(uuidString: id)!.uuid
         var policyID = Data(bytes: &observer, count: 16)
         independent[wifiKey] = ["OSBundleUUID": policyID]

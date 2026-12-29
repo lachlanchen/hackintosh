@@ -249,6 +249,11 @@ static void IORecursiveLockLock(IORecursiveLock *l) {
 }
 static bool IORecursiveLockTryLock(IORecursiveLock *l) { return l->try_lock(); }
 static void IORecursiveLockUnlock(IORecursiveLock *l) { l->unlock(); }
+#ifdef ORCHARD_PEER_EARLY_MAC
+static uint64_t clockNow=100;
+static uint64_t mach_continuous_time() { return clockNow; }
+static void absolutetime_to_nanoseconds(uint64_t v,uint64_t *out) { *out=v; }
+#endif
 #include "PeerPort.hpp"
 #include "PeerPort.inc"
 
@@ -272,6 +277,12 @@ public:
     static void allow(OrchardPeerPort &port) { port.allowOutput(); }
     static bool current(OrchardPeerPort &port) { return port.groupsCurrent(); }
 };
+
+#ifdef ORCHARD_PEER_EARLY_MAC
+constexpr bool earlyAddress=true;
+#else
+constexpr bool earlyAddress=false;
+#endif
 
 struct Harness {
     IONetworkController card,foreign;
@@ -304,24 +315,40 @@ struct Harness {
         auto result=port.attachToDataLinkLayer(0,nullptr);
 #ifdef ORCHARD_PEER_RELAY
         if (result) return result;
-        assert(!queue.actions && !port.leaves && !child.changes && !peer.prepares);
+        const auto changes=child.changes;
+        assert(!queue.actions && !port.leaves && changes<=unsigned(earlyAddress) && !peer.prepares);
+#ifdef ORCHARD_PEER_EARLY_MAC
+        if (!advance()) {
+            assert(!step && !port.published() && !queue.actions && port.quiesce());
+            port.detachFromDataLinkLayer(0,nullptr);
+            return kIOReturnNotReady;
+        }
+        assert(!step && !port.published() && !queue.actions);
+#else
         assert(advance()!=port.inactive && !step && !port.published() && !queue.actions);
+#endif
         port.state=kIONetworkInterfaceRegisteredState;
         for (unsigned i=1;i<=3;++i) {
             if (!advance()) {
+                if (earlyAddress) assert(changes==child.changes);
                 assert(!port.leaves && !port.published());
                 assert(port.quiesce());
                 port.detachFromDataLinkLayer(0,nullptr);
                 return kIOReturnNotReady;
             }
             assert(step==i && port.published()==(i==3));
+            if (earlyAddress) assert(changes==child.changes);
         }
 #endif
         return result;
     }
     bool configure() {
         queue.gated=true;
+#ifdef ORCHARD_PEER_EARLY_MAC
+        const bool ok=port.configure(&peer,&station,100);
+#else
         const bool ok=port.configure(&peer,&station);
+#endif
         queue.gated=false;
         return ok;
     }
@@ -568,7 +595,7 @@ static bool detachAcrossBind() {
         if (!stack.available) ++blocked;
         if (advanced || before!=h.step || h.port.published()) ++stale;
         if (stack.available) {
-            assert(h.child.changes==unsigned(i>=2) && h.peer.prepares==unsigned(i==3));
+            assert(h.child.changes==unsigned(earlyAddress || i>=2) && h.peer.prepares==unsigned(i==3));
             assert(h.port.drained());
         }
         assert(h.port.quiesce());
@@ -579,6 +606,117 @@ static bool detachAcrossBind() {
     std::printf("Peer bind: %u waits, %u blocked detaches, %u stale advances.\n",cases,blocked,stale);
     return !blocked && !stale;
 }
+
+#if defined(ORCHARD_PEER_EARLY_MAC) || defined(ORCHARD_PEER_MAC_TEST)
+static bool addressCallback() {
+    unsigned blocked=0,late=0;
+    for (unsigned i=0;i<2;++i) {
+        Harness h;
+        if (i) h.peer.observed[4]=h.sta.addr[4]=h.child.addr[4]=7;
+        h.bind();
+        struct Callback {
+            Harness &h;
+            bool ran=false,available=false,registered=false;
+        } cb{h};
+        h.child.object=&cb;
+        h.child.during=[](void *ctx) {
+            auto &s=*static_cast<Callback *>(ctx);
+            assert(!s.ran && !s.h.queue.inGate());
+            s.ran=true;
+            s.registered=s.h.port.state!=0;
+            // Never spin a simulated detach against the same callback:
+            // check the lock from another thread, then let it return.
+            std::thread probe([&] { s.available=OrchardPeerOwner::available(s.h.port); });
+            probe.join();
+        };
+        assert(!h.port.attachToDataLinkLayer(0,nullptr));
+        h.port.state=kIONetworkInterfaceRegisteredState;
+        for (unsigned n=1;n<=3;++n) assert(h.advance() && h.step==n);
+        assert(cb.ran && !h.sta.changes && h.child.changes==1 && h.port.published());
+        blocked+=!cb.available;
+        late+=cb.registered;
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained() && h.port.leaves==1 && h.peer.finalizes==1);
+    }
+    std::printf("Address callbacks: %u/2 blocked port turns, %u/2 writes after registration.\n",blocked,late);
+    return !blocked && !late;
+}
+#endif
+
+#ifdef ORCHARD_PEER_EARLY_MAC
+static void interruptedAddress() {
+    for (unsigned i=0;i<17;++i) {
+        Harness h;
+        h.bind();
+        Ifnet copy=h.child;
+        struct Fault { Harness &h; unsigned id; Ifnet &copy; } fault{h,i,copy};
+        h.child.object=&fault;
+        h.child.during=[](void *ctx) {
+            auto &f=*static_cast<Fault *>(ctx);
+            auto &h=f.h;
+            assert(!h.queue.actions && !h.peer.prepares && !h.port.published() && !h.port.drained());
+            assert(h.advance() && h.step==0 && !h.queue.actions);
+            switch (f.id) {
+            case 0: ++h.child.index; break;
+            case 1: ++h.child.unit; break;
+            case 2: h.port.fn=&f.copy; break;
+            case 3: h.child.prefix="en"; break;
+            case 4: h.child.flags|=IFF_UP; break;
+            case 5: h.child.unreadable=true; break;
+            case 6: h.child.addr[4]^=1; break;
+            case 7: h.port.state=kIONetworkInterfaceDisabledState; break;
+            case 8: h.peer.inactive=true; break;
+            case 9: h.station.inactive=true; break;
+            case 10: clockNow=99; break;
+            case 11: clockNow=5000000100ULL; break;
+            default: assert(false);
+            }
+        };
+        if (i==12) clockNow=99;
+        if (i==13) clockNow=5000000100ULL;
+        if (i==14) h.port.state=kIONetworkInterfaceRegisteredState;
+        if (i==15) h.child.addr[4]=18;
+        if (i==16) h.port.fn=&h.sta;
+        assert(!h.port.attachToDataLinkLayer(0,nullptr));
+        // Restoring the visible values must not repair a failed callback.
+        h.port.fn=&h.child;
+        h.child.index=2; h.child.unit=7; h.child.prefix="awdl"; h.child.flags=IFF_MULTICAST;
+        h.child.unreadable=h.peer.inactive=h.station.inactive=false;
+        memcpy(h.child.addr,otherMac,6);
+        clockNow=100;
+        h.port.state=kIONetworkInterfaceRegisteredState;
+        assert(!h.advance() && !h.step && !h.port.published() && !h.peer.prepares);
+        assert(h.child.changes==unsigned(i<12) && !copy.changes && !h.sta.changes);
+        assert(h.port.quiesce());
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained() && h.port.leaves==1);
+    }
+    puts("Address callbacks: 17 interrupted or ineligible addresses blocked before publication.");
+}
+
+static void replacedAddress() {
+    for (unsigned i=0;i<6;++i) {
+        Harness h;
+        h.bind();
+        Ifnet replacement=h.sta; // same name, address and index, different owner
+        if (i%2) memcpy(h.child.addr,otherMac,6);
+        assert(!h.port.attachToDataLinkLayer(0,nullptr));
+        h.port.state=kIONetworkInterfaceRegisteredState;
+        assert(h.advance() && h.step==1);
+        switch (i/2) {
+        case 0: h.station.network=&replacement; break;
+        case 1: memcpy(h.child.addr,mainMac,6); break;
+        case 2: h.child.addr[4]^=1; break;
+        }
+        assert(!h.advance() && h.step==1 && !h.port.published() && !h.peer.prepares);
+        assert(h.child.changes==unsigned(!(i%2)) && !h.sta.changes && !replacement.changes);
+        assert(h.port.quiesce());
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained() && h.port.leaves==1);
+    }
+    puts("Address callbacks: 6 stale station or rewritten addresses refused, no late repair.");
+}
+#endif
 
 static void bindIdentity() {
     for (unsigned i=0;i<5;++i) {
@@ -606,7 +744,7 @@ static void bindIdentity() {
             break;
         }
         const auto before=h.step;
-        assert(!h.advance() && h.step==before && !h.port.published() && h.child.changes==unsigned(i!=0));
+        assert(!h.advance() && h.step==before && !h.port.published() && h.child.changes==unsigned(earlyAddress || i!=0));
         h.queue.afterWait=nullptr;
         assert(h.port.quiesce());
         h.port.detachFromDataLinkLayer(0,nullptr);
@@ -629,8 +767,13 @@ static bool bindGuardCases() {
         case 0: h.port.state|=kIONetworkInterfaceDisabledState; break;
         case 1: h.queue.disableOnEntry=&h.port.state; break;
         case 2: h.queue.disableOnExit=&h.port.state; break;
+#ifdef ORCHARD_PEER_EARLY_MAC
+        case 3: ++h.child.index; break;
+        case 4: ++h.child.unit; break;
+#else
         case 3: h.child.object=&h.child; h.child.during=[](void *p){ ++static_cast<Ifnet *>(p)->index; }; break;
         case 4: h.child.object=&h.child; h.child.during=[](void *p){ ++static_cast<Ifnet *>(p)->unit; }; break;
+#endif
         case 5: h.queue.disableOnEntry=&h.port.state; break;
         case 6: h.peer.disableInPrepare=&h.port.state; break;
         case 7: h.queue.disableOnExit=&h.port.state; break;
@@ -646,7 +789,7 @@ static bool bindGuardCases() {
         const bool advanced=h.advance();
         const bool prepared=i==6 || i==7 || i==13 || i==14;
         if (advanced || h.step!=before || h.port.published() || h.peer.prepares!=unsigned(prepared) ||
-            h.child.changes!=unsigned(i==3 || i==4 || last)) {
+            h.child.changes!=unsigned(earlyAddress || i==3 || i==4 || last)) {
             std::printf("Bind guard failure %u: advanced=%u published=%u prepares=%u changes=%u.\n",
                         i,unsigned(advanced),unsigned(h.port.published()),h.peer.prepares,h.child.changes);
             ++failed;
@@ -679,7 +822,7 @@ static void relayCases() {
         assert(!h.port.attachToDataLinkLayer(0,nullptr));
         assert(h.advance() && !h.step && !h.queue.actions && !h.port.leaves);
         h.port.state=kIONetworkInterfaceRegisteredState;
-        assert(h.advance() && h.step==1 && !h.child.changes);
+        assert(h.advance() && h.step==1 && h.child.changes==unsigned(earlyAddress));
         if (i==0) h.peer.confirmed=false;
         else {
             assert(h.advance() && h.step==2 && h.child.changes==1 && !h.peer.prepares);
@@ -700,7 +843,7 @@ static void relayCases() {
         assert(!h.advance() && !h.port.published() && !h.peer.prepares && !h.port.leaves);
         assert(h.port.quiesce());
         h.port.detachFromDataLinkLayer(0,nullptr);
-        assert(h.port.drained() && h.port.leaves==1 && h.child.changes==unsigned(i!=0));
+        assert(h.port.drained() && h.port.leaves==1 && h.child.changes==unsigned(earlyAddress || i!=0));
         assert(!h.advance());
     }
     puts("Relay: registration precedes bind, two verified private addresses, 12 interrupted turns.");
@@ -709,6 +852,13 @@ static void relayCases() {
 
 int main() {
 #ifdef ORCHARD_PEER_BIND_GUARD
+#if defined(ORCHARD_PEER_EARLY_MAC) || defined(ORCHARD_PEER_MAC_TEST)
+    if (!addressCallback()) return 12;
+#endif
+#ifdef ORCHARD_PEER_EARLY_MAC
+    interruptedAddress();
+    replacedAddress();
+#endif
     if (!bindGuardCases()) return 8;
     if (!detachAcrossBind()) return 9;
     if (!withdrawalIdentity()) return 10;

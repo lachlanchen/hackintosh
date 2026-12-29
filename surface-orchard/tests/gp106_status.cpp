@@ -30,7 +30,9 @@ struct Window {
         pci.bar.pages[3].words[0x108/4]=63|(89<<9);
 #ifdef ORCHARD_PMU_LIMITS
         pci.bar.pages[3].words[0x100/4]=0x10;
+#ifndef ORCHARD_PMU_LINES
         pci.bar.pages[3].words[0x008/4]=0x10;
+#endif
 #endif
     }
     void check(unsigned expected=0) {
@@ -135,14 +137,25 @@ void settleCases() {
 #ifdef ORCHARD_PMU_LIMITS
 void limitCases() {
     using F=pp::Field;
-    constexpr F fields[]={F::engine,F::dma,F::idle,F::control,F::interrupt,F::capacity};
+    constexpr F fields[]={F::engine,F::dma,F::idle,F::control,F::interrupt,F::capacity
+#ifdef ORCHARD_PMU_LINES
+                           ,F::mask,F::external
+#endif
+    };
     for (uint32_t irq:{0u,16u,32u,48u,UINT32_MAX,0xbad01000u,0xdead0010u}) {
         for (uint32_t size:{0u,63u,89u<<9,63u|(89u<<9),0xffffffffu,0xdead0201u,0x1003ffffu}) {
             const bool validIrq=pp::detail::readable(irq), simple=irq==0 || irq==16;
             const bool good=validIrq && (!simple ||
                 (pp::detail::readable(size) && (size&511u) && ((size>>9)&511u)));
-            const unsigned depth=simple ? 6 : 5;
-            const uint32_t words[]={0,0,0,0x10,irq,size};
+            unsigned depth=simple ? 6 : 5;
+            const uint32_t words[]={0,0,0,0x10,irq,size,0,0};
+            unsigned marker=ORCHARD_TRACE_TAG;
+#ifdef ORCHARD_PMU_LINES
+            if (!irq) {
+                depth=8;
+                marker|=OrchardLinesChecked;
+            }
+#endif
             for (unsigned fault=0;fault<=(good ? 3*depth : 0);++fault) {
                 unsigned n=0;
                 auto read=[&](F f,uint32_t &v) {
@@ -164,13 +177,47 @@ void limitCases() {
                 assert(n==depth*2 && orchard_power_reason(out.word)==reason);
                 assert((out.word&0x3ffff)==(simple ? size&0x3ffff : 0u));
                 assert(!orchard_pmu_report(out.word,initBlocks,bothBlocks,true));
-                assert(orchard_power_samples(out.word,ORCHARD_TRACE_TAG|reason)==1);
+                assert(orchard_power_samples(out.word,marker|reason)==1);
                 assert(!orchard_power_samples(out.word,0x34000000u|reason));
-                assert(orchard_power_samples(out.word,ORCHARD_TRACE_TAG|OrchardScrubBoth|(1161u<<8))==2);
+                assert(orchard_power_samples(out.word,marker|OrchardScrubBoth|(1161u<<8))==2);
             }
         }
     }
     puts("GP106 limits: status-only HALT and IRQ matrix, reverse readback and interrupted checks passed.");
+}
+#endif
+
+#ifdef ORCHARD_PMU_LINES
+void lineCases() {
+    using F=pp::Field;
+    static_assert(uint32_t(F::mask)==0x018 && uint32_t(F::external)==0x16c);
+    const uint32_t values[]={0,1,16,0xf3,0x7fffffff,0x80000000,0x80000001,~0u,0xbad01000,0xdead1234};
+    for (auto mask:values) for (auto error:values) {
+        const uint32_t words[]={0,0,0,0x10,0,256u|(256u<<9),mask,error};
+        unsigned n=0;
+        auto read=[&](F,uint32_t &v) {
+            assert(n<16);
+            v=words[n<8 ? n : 15-n];
+            ++n;
+            return true;
+        };
+        auto wait=[](unsigned,unsigned &) { assert(false); return false; };
+        pp::Status s{42,67};
+        const bool valid=pp::detail::readable(mask) && pp::detail::readable(error);
+        assert(pp::settle(read,wait,s)==valid);
+        if (!valid) {
+            assert(n==(pp::detail::readable(mask) ? 8u : 7u) && s.word==42 && s.trace==67);
+            continue;
+        }
+        assert(n==16 && orchard_power_samples(s.word,s.trace)==1);
+        assert(bool(s.trace&OrchardLocalMask)==bool(mask));
+        assert(bool(s.trace&OrchardExternalError)==bool(error>>31));
+        assert(!orchard_power_samples(s.word,s.trace^OrchardLinesChecked));
+        assert(!orchard_power_samples(s.word,0x38000000u|OrchardHaltClear));
+        for (unsigned k:{OrchardLocalMask,OrchardExternalError,OrchardLinesChecked})
+            assert(!orchard_power_samples(0x60000000u|(OrchardQuiet<<18)|513,ORCHARD_TRACE_TAG|OrchardQuiet|k));
+    }
+    puts("GP106 lines: 100 IRQ mask and external error pairs, no address or write.");
 }
 #endif
 
@@ -207,6 +254,9 @@ int main() {
     reason(2,0x10001,OrchardUnknownIdle);
 #ifdef ORCHARD_PMU_LIMITS
     limitCases();
+#ifdef ORCHARD_PMU_LINES
+    lineCases();
+#endif
 #else
     reason(3,0x10,OrchardHaltFlag);
 #endif
@@ -233,7 +283,9 @@ int main() {
     settleCases();
 #endif
     Window good;
-#ifdef ORCHARD_PMU_LIMITS
+#ifdef ORCHARD_PMU_LINES
+    good.check(OrchardHaltClear);
+#elif defined(ORCHARD_PMU_LIMITS)
     good.check(OrchardHaltPending);
 #else
     good.check(OrchardQuiet);
@@ -290,7 +342,10 @@ int main() {
     f.pci.bar.pages[3].words[0x100/4]=0x10;
     g.pci.power=3;
     a.check(); b.check(); c.check(); d.check(); e.check(); g.check();
-#ifdef ORCHARD_PMU_LIMITS
+#ifdef ORCHARD_PMU_LINES
+    f.pci.bar.pages[3].words[0x008/4]=0x10;
+    f.check(OrchardHaltPending);
+#elif defined(ORCHARD_PMU_LIMITS)
     f.pci.bar.pages[3].words[0x008/4]=0;
     f.check(OrchardHaltClear);
 #else

@@ -84,7 +84,8 @@ private func testMixed() {
     let prefix: [UInt8] = [1,0, 0,15,172,4, 1,0, 0,15,172,4, 2,0]
     let endings: [[UInt8]] = [[], [0,0], [0,0,0,15,172,6]]
     precondition(!Choice.compatible(nil) && !Choice.compatible(Data()))
-    for id in ["37BE3E25-816B-3808-AF92-A9EA56BD05A1", "F2FEAD52-0CF1-3EE3-ACCC-C95F1FD9E47F"] {
+    for id in ["37BE3E25-816B-3808-AF92-A9EA56BD05A1", "F2FEAD52-0CF1-3EE3-ACCC-C95F1FD9E47F",
+               "A1F1E188-2934-3288-B62E-89CEB6D3889A"] {
         var raw = UUID(uuidString: id)!.uuid
         var radio = Data(bytes: &raw, count: 16)
         precondition(Station.supportsTransition(build: "24G720", radio: radio))

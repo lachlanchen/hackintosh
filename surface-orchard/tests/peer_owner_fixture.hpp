@@ -475,7 +475,12 @@ struct OrchardPeerPort: IONetworkInterface {
         accepted=true;
     }
     bool waiting=false,blocked=false,base=false;
+#ifdef ORCHARD_PEER_EARLY_MAC
+    bool configure(OrchardPeerInterface *p,IO80211SkywalkInterface *,uint64_t start) {
+        assert(start && start<=now);
+#else
     bool configure(OrchardPeerInterface *p,IO80211SkywalkInterface *) {
+#endif
         assert(p->started); peer=p; return fault!=10;
     }
     void registerService() {

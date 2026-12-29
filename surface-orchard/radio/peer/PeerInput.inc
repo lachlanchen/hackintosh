@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include "PeerSizes.h"
 // Called synchronously on the main MLAN worker. Neither guard waits for
 // the Wi-Fi gate. A concurrent stop latches closing and must retry its drain.
 bool OrchardPeerOwner::input(MarvellW8897MlanHost::Context *ctx,const orchard_peer_registration &r,
                              const uint8_t *data,unsigned count,int (*check)(void *),void *arg) {
     Guard owner(busy);
     if (!owner || stopping() || stage!=Stage::checking || !claimed || !network || !host || host!=ctx ||
-        !card || !port || !peer || !data || !check || !arg || count<54 || count>1498 ||
+        !card || !port || !peer || !data || !check || !arg || count<OrchardOutMin || count>OrchardInMax ||
         data[12]!=0x86 || data[13]!=0xdd || !orchard_registration_same(&initial,&r) ||
         initial.sampled_ns!=r.sampled_ns) return false;
     OrchardPeerPort::Turn borrow(*port);

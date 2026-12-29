@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#if defined(ORCHARD_PEER_FULL_RX) && !defined(ORCHARD_PEER_EARLY_MAC)
+#error "The extended receive buffer is limited to the isolated early-address build"
+#endif
+#if defined(ORCHARD_PEER_EARLY_MAC) && (!defined(ORCHARD_PEER_CHILD_ID) || !defined(ORCHARD_PEER_JOIN) || \
+    !defined(ORCHARD_PEER_STANDBY))
+#error "Early address assignment requires the reviewed Join and child-identity paths"
+#endif
 #if defined(ORCHARD_PEER_CHILD_ID) && !defined(ORCHARD_PEER_TX_YIELD)
 #error "Child identity requires the reviewed guarded TX path"
 #endif

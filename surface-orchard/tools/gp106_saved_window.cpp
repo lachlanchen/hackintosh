@@ -21,6 +21,13 @@ static void compare(const orchard::vbios::CacheGeometry &geometry,const uint8_t 
     const auto imem=word&511,dmem=(word>>9)&511;
     std::printf("Released sample: %u IMEM, %u DMEM blocks. %u sample pairs.\n",
                 imem,dmem,orchard_power_samples(word,trace));
+#ifdef ORCHARD_PMU_LINES
+    if (trace&OrchardLinesChecked)
+        std::printf("Local IRQ mask: %s. External error valid: %s. CPUCTL still nonzero.\n",
+                    trace&OrchardLocalMask ? "nonzero" : "zero",
+                    trace&OrchardExternalError ? "set" : "clear");
+    else std::puts("No local IRQ mask or external error sample.");
+#endif
     if (result==Capacity::fits)
         std::printf("Capacity only: fits both estimates with %u IMEM and %u DMEM blocks spare.\n",
                     imem-(geometry.combined>>16),dmem-(geometry.combined&65535u));

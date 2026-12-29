@@ -37,26 +37,37 @@ def verify(folder, files):
 
 def publish(original, files, *, write):
     import join_startup as startup
+    publish_pair(original, files, write=write, startup=startup, fallback=mesh.WAKE, target=mesh.JOIN)
+
+
+def publish_pair(original, files, *, write, startup, fallback, target):
+    from stage_daily import automatic_chain, direct_profiles
+    profiles = direct_profiles()
+    require(automatic_chain(profiles).get(target.slug) == fallback.slug and
+            profiles[target.slug][0] == target and profiles[fallback.slug][0] == fallback,
+            "Unexpected desktop upgrade path")
+    check_target = profiles[target.slug][2]
+    check_fallback = profiles[fallback.slug][2]
     startup.ready()
     pair = mesh.stage_clean.paired()
     mounts = pair[0]
     usb = mounts[0]
     mesh.stage_clean.verify_inputs(*mounts)
     mesh.defaults.check_usb(usb, recommend=False)
-    lease.checked_entry(usb, mesh.WAKE, original, mesh.check_wake)
+    lease.checked_entry(usb, fallback, original, check_fallback)
     if write:
         before = startup.live()
         startup.ready()
         require(mesh.stage_clean.paired() == pair and startup.live() == before,
                 "Running profile or recovery media changed")
-        add_profile(*mounts, mesh.JOIN, files, mesh.check_join)
+        add_profile(*mounts, target, files, check_target)
         mesh.defaults.check_usb(usb, recommend=False)
-    lease.checked_entry(usb, mesh.JOIN, files, mesh.check_join)
-    mesh.defaults.check_usb(usb, recommend=False, live="join.cfg")
+    lease.checked_entry(usb, target, files, check_target)
+    mesh.defaults.check_usb(usb, recommend=False, live=target.slug + ".cfg")
     mesh.stage_clean.verify_inputs(*mounts)
     require(mesh.stage_clean.paired() == pair, "Recovery pair changed")
     startup.ready()
-    print("Join, Wake and recovery files verified. No boot selection, live permission or reboot.")
+    print(f"{target.slug}, {fallback.slug} and recovery files verified. No boot selection, live permission or reboot.")
 
 
 def main(action, radios=None, boards=None):
@@ -85,10 +96,14 @@ def main(action, radios=None, boards=None):
         print("Join: 392 files and desktop clients verified. No USB or system changes.")
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+def cli(description, entry):
+    parser = argparse.ArgumentParser(description=description, allow_abbrev=False)
     parser.add_argument("action", choices=("prepare", "private", "publish", "check"))
     parser.add_argument("--radios", nargs=2, type=Path)
     parser.add_argument("--boards", nargs=2, type=Path)
     args = parser.parse_args()
-    main(args.action, args.radios, args.boards)
+    entry(args.action, args.radios, args.boards)
+
+
+if __name__ == "__main__":
+    cli(__doc__, main)

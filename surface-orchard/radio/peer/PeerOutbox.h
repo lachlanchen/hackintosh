@@ -5,17 +5,17 @@
 #error "Isolated paired worker only"
 #endif
 #include "PeerPublication.h"
+#include "PeerSizes.h"
 
 /* One ordinary outbound Ethernet frame, never an mbuf or a caller pointer.
  * The port and worker never wait for one another. The owner keeping the
  * probe alive must also drain both sides before releasing its storage. */
 enum { OrchardOutEmpty, OrchardOutWriting, OrchardOutReady, OrchardOutReading, OrchardOutClosed };
-enum { OrchardOutMin=54, OrchardOutMax=1498 };
 typedef struct {
     orchard_peer_registration registration;
     uint64_t serial,policy,revision,observed_ns,until_ns,last_ns;
     unsigned count;
-    uint8_t bytes[OrchardOutMax];
+    uint8_t bytes[OrchardInMax]; // shared storage, outbound admission still uses OrchardOutMax
 #ifdef ORCHARD_PEER_TX_YIELD
     uint16_t after_tx; /* expected consumer plus one, including ring rollover */
 #endif

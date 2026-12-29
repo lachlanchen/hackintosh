@@ -32,6 +32,16 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
+**December 29: [Flow prepared](docs/FUSION.md#flow).** New USB-only
+code moves the peer address change outside the port lock, accepts
+full-size incoming IPv6 packets and checks two more GTX power fields
+without starting firmware. This is a tested build, **not** a working
+AirDrop or CUDA release. Two subsequent plain boots passed Marvell
+HTTPS via the login fallback. Bluetooth connected at the transport
+layer but the [Apple service integrity check](docs/references/STALLS.md#bluetooth-plugin-isolation)
+still blocks a hardware trial. The optional [Hotspot app](docs/DAILY-USE.md#iphone-hotspot)
+can now check a named network before requesting its password.
+
 **December 29: [Join, three physical starts](docs/FUSION.md#join).**
 The owner confirmed Wi-Fi and Bluetooth. On restart the Marvell station
 passed interface-bound HTTPS on channel 44, Apple Bluetooth was powered,

@@ -1,0 +1,63 @@
+"""Exercise the real macOS swap in a temporary tree, without running the radio."""
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import update_hotspot as app
+
+
+@unittest.skipUnless(sys.platform == "darwin", "requires renamex_np")
+class HotspotSwap(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.target = root / "Hotspot.app"
+        self.rollback = root / "hotspot-9-rollback"
+        self.pair = [root / "first.app", root / "second.app"]
+        for path, data in zip([self.target, *self.pair], (b"9", b"10", b"10")):
+            (path / app.BINARY).parent.mkdir(parents=True)
+            (path / app.BINARY).write_bytes(data)
+        self.enterContext(patch.multiple(app, TARGET=self.target, NINE=app.inventory(self.target),
+                                         TEN=app.inventory(self.pair[0]), private_folder=lambda: root))
+        self.idle = self.enterContext(patch.object(app, "idle"))
+        self.verify = self.enterContext(patch.object(app.subprocess, "run"))
+
+    def test_restore_and_then_reapply(self):
+        app.update(self.pair)
+        self.assertFalse(self.rollback.exists())
+        app.update(self.pair, apply=True)
+        self.assertEqual(app.inventory(self.target), app.TEN)
+        app.update([], restore=True, apply=True)
+        self.assertEqual(app.inventory(self.target), app.NINE)
+        self.assertEqual(app.inventory(self.rollback), app.TEN)
+        app.update(self.pair, apply=True)
+        self.assertEqual(app.inventory(self.target), app.TEN)
+        self.assertEqual(app.inventory(self.rollback), app.NINE)
+
+    def test_last_second_launch_does_not_swap(self):
+        self.idle.side_effect = [None, ValueError("running")]
+        with self.assertRaisesRegex(ValueError, "running"):
+            app.update(self.pair, apply=True)
+        self.assertEqual(app.inventory(self.target), app.NINE)
+        self.idle.side_effect = None
+        app.update(self.pair, apply=True)
+        self.assertEqual(app.inventory(self.target), app.TEN)
+
+    def test_readback_failure_undoes_swap(self):
+        def verify(*args, **kwargs):
+            if app.inventory(self.target) == app.TEN:
+                raise ValueError("signature rejected")
+        self.verify.side_effect = verify
+        with self.assertRaisesRegex(ValueError, "signature rejected"):
+            app.update(self.pair, apply=True)
+        self.assertEqual(app.inventory(self.target), app.NINE)
+        self.assertEqual(app.inventory(self.rollback), app.TEN)
+
+    def test_wrong_backup_and_repeated_build_refused(self):
+        with self.assertRaisesRegex(ValueError, "independent"):
+            app.update(self.pair[:1] * 2, apply=True)
+        self.rollback.mkdir()
+        with self.assertRaisesRegex(ValueError, "Unexpected"):
+            app.update(self.pair, apply=True)
+        self.assertEqual(app.inventory(self.target), app.NINE)

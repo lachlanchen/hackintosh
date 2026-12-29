@@ -12,7 +12,7 @@ static struct {
     mlan_buffer buffers[RingSize+1], *spare, *detached;
     mlan_pcie_data_buf descriptors[RingSize];
     t_u8 memory[RingSize+1][Storage] __attribute__((aligned(DMA_ALIGNMENT)));
-    t_u8 output[1498];
+    t_u8 output[OrchardInMax];
     t_u32 progressed,received,released,accepted,write_count,checks;
     t_u64 clock[3];
     unsigned limit,clock_fault;
@@ -257,7 +257,7 @@ static mlan_buffer *fill_arrival(unsigned payload)
     const unsigned descriptor=Rx_PD_SIZEOF(a);
     const unsigned index=ingress.progressed%RingSize;
     mlan_buffer *p=card.rx_buf_list[index];
-    assert(p && p->buf_pa && !adapter.rx_pkts_queued && payload<=1444);
+    assert(p && p->buf_pa && !adapter.rx_pkts_queued && payload<=OrchardInPayloadMax);
     t_u8 *header=rx_device_bytes(p);
     __builtin_memset(header,0,RxBytes);
     const unsigned frame_len=70+payload;
@@ -370,7 +370,7 @@ static void ingress_cases(const orchard_aw_grant *remote,orchard_local_aw owner,
     assert(orchard_aw_replace(&adapter,remote,&owner));
     for (unsigned i=0;i<4096+17;++i) {
         unsigned bad=i<4096 ? 0 : i-4095;
-        const unsigned length=bad ? 45 : i%1445;
+        const unsigned length=bad ? 45 : i%(OrchardInPayloadMax+1);
         const unsigned bytes=length+54;
         ingress.normal=!bad && (i%4==3);
         ingress.checks=0;

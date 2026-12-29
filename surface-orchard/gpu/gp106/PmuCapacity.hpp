@@ -11,6 +11,9 @@ constexpr uint32_t page=0x10a000;
 enum class Field : uint32_t {
 #ifdef ORCHARD_PMU_LIMITS
     interrupt=0x008,
+#ifdef ORCHARD_PMU_LINES
+    mask=0x018,external=0x16c,
+#endif
 #endif
     engine=0x3c0, dma=0x10c, idle=0x04c, control=0x100, capacity=0x108
 };
@@ -91,13 +94,30 @@ template<class Read> bool diagnose(Read &read,Status &out) {
     // This is status only. Never pass a size through compare() or
     // geometry() while CPUCTL is nonzero. IRQSTAT is not IRQSCLR.
     uint32_t irq=0;
+#ifdef ORCHARD_PMU_LINES
+    uint32_t lines=0;
+#endif
     if (s.control==0x10) {
         uint32_t v=0;
         if (!read(Field::interrupt,irq) || !detail::readable(irq)) return false;
-        if (!(irq&~0x10u) &&
-            (!read(Field::capacity,s.size) || !detail::readable(s.size) ||
-             !(s.size&511) || !((s.size>>9)&511) ||
-             !read(Field::capacity,v) || v!=s.size)) return false;
+        if (!(irq&~0x10u)) {
+            if (!read(Field::capacity,s.size) || !detail::readable(s.size) ||
+                !(s.size&511) || !((s.size>>9)&511)) return false;
+#ifdef ORCHARD_PMU_LINES
+            // GP106 IRQMASK and EXTERRSTAT only. Do not select IRQMSET,
+            // IRQMCLR, an error address or an acknowledgement register.
+            if (!irq) {
+                uint32_t mask=0,external=0;
+                if (!read(Field::mask,mask) || !detail::readable(mask) ||
+                    !read(Field::external,external) || !detail::readable(external) ||
+                    !read(Field::external,v) || v!=external ||
+                    !read(Field::mask,v) || v!=mask) return false;
+                lines=OrchardLinesChecked|(mask ? OrchardLocalMask : 0)|
+                      ((external>>31) ? OrchardExternalError : 0);
+            }
+#endif
+            if (!read(Field::capacity,v) || v!=s.size) return false;
+        }
         if (!read(Field::interrupt,v) || v!=irq) return false;
     }
 #endif
@@ -118,6 +138,9 @@ template<class Read> bool diagnose(Read &read,Status &out) {
     uint32_t word=0x60000000u|(kind<<18)|(s.size&0x3ffff);
     if (orchard_power_reason(word)!=kind) return false;
     out={word};
+#ifdef ORCHARD_PMU_LINES
+    out.trace=lines;
+#endif
     return true;
 }
 
@@ -151,7 +174,7 @@ template<class Read,class Wait> bool settle(Read &read,Wait &wait,Status &out) {
         const auto kind=orchard_power_reason(sample.word);
         if (!i || (i==1 && orchard_scrubbing(kind))) trace|=kind<<(4*i);
         if (i==2 || !orchard_scrubbing(kind)) {
-            sample.trace=trace|(elapsed<<8);
+            sample.trace|=trace|(elapsed<<8);
             if (orchard_power_samples(sample.word,sample.trace)!=i+1) return false;
             out=sample;
             return true;

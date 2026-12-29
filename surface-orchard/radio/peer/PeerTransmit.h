@@ -2,6 +2,7 @@
 #ifndef ORCHARD_PEER_TRANSMIT_H
 #define ORCHARD_PEER_TRANSMIT_H
 #include "PeerPacket.h"
+#include "PeerSizes.h"
 #include "PeerLifetime.h"
 #include "PeerTimeline.h"
 
@@ -13,7 +14,7 @@ static inline int orchard_peer_encode(orchard_tx_packet *tx, mlan_adapter *a,
     const t_ptr dst = (t_ptr)base, src = (t_ptr)eth;
     orchard_home_slot slot;
     t_u64 admitted;
-    if (!eth || !base || bytes < 54 || bytes > 1498 ||
+    if (!eth || !base || bytes < OrchardOutMin || bytes > OrchardOutMax ||
         (src >= dst ? src - dst < capacity : dst - src < bytes) ||
         eth[12] != 0x86 || eth[13] != 0xdd ||
         !orchard_aw_slot(a, revision, link, &slot) ||
@@ -47,6 +48,9 @@ static inline int orchard_peer_ready(mlan_adapter *a, const orchard_tx_packet *t
         return 1;
     const t_u8 *frame = tx->base + tx->offset;
     return tx->port == 1 && tx->offset == MLAN_MIN_DATA_HEADER_LEN &&
+#ifdef ORCHARD_PEER_FULL_RX
+           tx->length <= OrchardOutMax+OrchardPeerHeader &&
+#endif
            orchard_aw_queued(a, tx) &&
            orchard_peer_frame(frame, tx->length, tx->peer.local, tx->peer.remote) &&
            (frame[24] | (frame[25] << 8)) == tx->sequence;

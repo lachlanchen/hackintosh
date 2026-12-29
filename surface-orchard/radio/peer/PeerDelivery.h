@@ -39,7 +39,7 @@ static inline int orchard_worker_delivery(orchard_probe *p,mlan_adapter *a,void 
 {
     if (!p || !a || !host || a->pmoal_handle!=host || !sink || !packet ||
         packet->bss_index!=1 || !packet->pbuf || packet->data_len<OrchardOutMin+16 ||
-        packet->data_len>OrchardOutMax+16 || packet->data_offset>~(t_u32)0-packet->data_len ||
+        packet->data_len>OrchardInWireMax || packet->data_offset>~(t_u32)0-packet->data_len ||
         a->mlan_processing!=MTRUE || !a->orchard_rx_servicing || p->receiving ||
         !orchard_worker_pair(p,a)) return 0;
     p->receiving=1;

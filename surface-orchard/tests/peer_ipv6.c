@@ -82,7 +82,7 @@ static RxPD *prepare(unsigned channel, unsigned bytes)
 {
     static const t_u8 apple[16] = {0xaa, 0xaa, 3, 0, 0x17, 0xf2, 8, 0,
                                    3, 4, 0, 0, 0, 0, 0x86, 0xdd};
-    assert(bytes <= 1444);
+    assert(bytes <= OrchardInPayloadMax+1);
     const t_u32 pad = (-(t_ptr)(storage + MLAN_RX_HEADER_LEN)) % DMA_ALIGNMENT;
     packet = (mlan_buffer){.pbuf = storage, .data_offset = MLAN_RX_HEADER_LEN + pad + PCIE_INTF_HEADER_LEN,
                            .data_len = sizeof(RxPD) + 70 + bytes, .bss_index = 1};
@@ -134,7 +134,7 @@ static void exercise(void)
             prepare(ch, 8);
             deliver(ch == link.channel);
         }
-        for (unsigned bytes = 0; bytes <= 1444; ++bytes) {
+        for (unsigned bytes = 0; bytes <= OrchardInPayloadMax; ++bytes) {
             sequence = (t_u16)(bytes * 113);
             prepare(link.channel, bytes);
             deliver(1);
@@ -153,15 +153,34 @@ static void exercise(void)
             frame[55] = 5;
             assert(!orchard_peer_receive(&adapter, &packet, sizeof(storage), &link, &view));
         }
+        prepare(link.channel,OrchardInPayloadMax+1);
+        deliver(0);
     }
     link.channel = 6;
+#ifdef ORCHARD_PEER_FULL_RX
+    // The former cap lost long peer responses. Exercise exact IP sizes
+    // independently of the loop's symbolic maximum and the TX budget.
+    assert(OrchardInMax==1514 && OrchardOutMax==1498);
+    for (unsigned n=1484; n<=1501; ++n) {
+        prepare(6,n-40);
+        deliver(n<=1500);
+        if (n>1500) continue;
+        prepare(6,n-40);
+        storage[start+13]^=1;
+        deliver(0);
+        prepare(6,n-40);
+        storage[start+35]^=1;
+        deliver(0);
+    }
+    puts("Peer RX: accepted 1484..1500 IPv6, refused 1501 and mismatched inner or outer lengths.");
+#endif
     for (unsigned n = 0; n <= 65535; ++n) {
         sequence = n;
         prepare(6, 32);
         deliver(1);
     }
     printf("Passed: %u peer lengths and destinations on 3 channels; 1,536 channel values and all 65,536 sequences.\n",
-           3 * 1445 * 2);
+           3u * (OrchardInPayloadMax+1) * 2);
     for (unsigned i = 0; i < 30; ++i) {
         if (i == 24 || i == 25) continue;
         for (unsigned bit = 0; bit < 8; ++bit) {
@@ -204,7 +223,7 @@ static void exercise(void)
         deliver(0);
     }
 
-    prepare(6, 1444);
+    prepare(6, OrchardInPayloadMax);
     deliver(1);
     orchard_peer_ipv6 out = {0};
     const t_u32 end = packet.data_offset + packet.data_len;

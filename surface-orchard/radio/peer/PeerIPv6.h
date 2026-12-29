@@ -3,6 +3,7 @@
 #include "PeerLifetime.h"
 #include "PeerPacket.h"
 #include "PeerHome.h"
+#include "PeerSizes.h"
 
 /* Experimental PCIe data path. The owner binds one synchronized
  * neighbor and its epochs; receiving a data packet cannot create a binding.
@@ -60,7 +61,7 @@ static inline int orchard_peer_descriptor(const mlan_adapter *a, const mlan_buff
     return rx->bss_type == MLAN_BSS_TYPE_WIFIDIRECT && !rx->bss_num &&
            !rx->rx_pkt_type && !(rx->flags & ~RXPD_FLAG_UCAST_PKT) &&
            rx->rx_pkt_offset >= Rx_PD_SIZEOF(a) && rx->rx_pkt_length >= 70 &&
-           rx->rx_pkt_length <= 1514 && rx->rx_pkt_offset + rx->rx_pkt_length == (int)p->data_len &&
+           rx->rx_pkt_length <= OrchardInWireMax && rx->rx_pkt_offset + rx->rx_pkt_length == (int)p->data_len &&
 #ifdef ORCHARD_HOME_36
            orchard_home_primary(channel) &&
            (channel!=36 || (a->priv[0] && a->priv[0]->curr_bss_params.bss_descriptor.channel==36)) &&
@@ -83,7 +84,7 @@ static const t_u8 orchard_peer_snap[10] = {0xaa, 0xaa, 3, 0, 0x17, 0xf2, 8, 0, 3
 static inline int orchard_peer_datagram(const t_u8 *mac, const t_u8 *ip, unsigned bytes,
                                          const t_u8 *src, const t_u8 *dst)
 {
-    if (bytes < 40 || bytes > 1484 || __builtin_memcmp(mac + 6, src, 6) ||
+    if (bytes < 40 || bytes > OrchardInMax-14 || __builtin_memcmp(mac + 6, src, 6) ||
         ip[0] >> 4 != 6 || ((ip[4] << 8) | ip[5]) != (int)bytes - 40 ||
         !orchard_link_local(ip + 8))
         return 0;
@@ -95,7 +96,7 @@ static inline int orchard_peer_datagram(const t_u8 *mac, const t_u8 *ip, unsigne
 
 static inline int orchard_peer_frame(const t_u8 *frame, unsigned len, const t_u8 *src, const t_u8 *dst)
 {
-    return len >= 70 && len <= 1514 && ((frame[12] << 8) | frame[13]) == (int)len - 14 &&
+    return len >= 70 && len <= OrchardInWireMax && ((frame[12] << 8) | frame[13]) == (int)len - 14 &&
            !__builtin_memcmp(frame + 14, orchard_peer_snap, sizeof(orchard_peer_snap)) &&
            !frame[26] && !frame[27] && frame[28] == 0x86 && frame[29] == 0xdd &&
            orchard_peer_datagram(frame, frame + 30, len - 30, src, dst);

@@ -91,7 +91,13 @@ bool OrchardPeerOwner::startSkywalk() {
     reached(Startup::verified);
 #endif
     port=new OrchardPeerPort;
+#ifdef ORCHARD_PEER_EARLY_MAC
+    // Use the owner's original publication budget, never a fresh deadline.
+    const auto stamp=inactivePort() ? park.created : initial.sampled_ns;
+    return port && port->configure(peer,station,stamp) && valid();
+#else
     return port && port->configure(peer,station) && valid();
+#endif
 }
 
 void OrchardPeerOwner::releaseSkywalk() {

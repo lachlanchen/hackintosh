@@ -20,22 +20,26 @@ HELPER = "997c0f2f1eeb9f6dce958a4c438deddc681b5fdf95c093e5f0075521208e0596"
 POWER_HELPER = "9c446c39e91879a32976b8519d1200615f23f733268b872f9660d9ec4e8ac6d9"
 SETTLE_HELPER = "233fc4bfb36bbd0d4311fa76add266a33cb1c0dabf1a9410655c49aeaa7fbf83"
 LIMITS_HELPER = "a78bebcbc4d181ca6224f221d1c40089d81408d22ba25acac5370c80d6650f5b"
+LINES_HELPER = "5875ad98c9efb44dfec5971e2009af2098e46dee7a11ea8192fd539c0254909e"
 LENGTH = 0x90000
 
 
-def reader(root, *, power=False, settle=None, limits=False):
-    if power and settle is None and not limits:
+def reader(root, *, power=False, settle=None, limits=False, lines=False):
+    if power and settle is None and not (limits or lines):
         # Cached-only callers may not have a login receipt. Choose a reader
         # from the loaded policy, without submitting an IOService request.
         nodes = ir.camera.registry("-c", "OrchardGP106Qualification", 1)
         settle = len(nodes) == 1 and nodes[0].get("OrchardLayoutPolicy") == "state-v12"
         limits = len(nodes) == 1 and nodes[0].get("OrchardLayoutPolicy") == "state-v13"
-    require(not (settle and limits) and (power or not (settle or limits)), "One status-only observer required")
+        lines = len(nodes) == 1 and nodes[0].get("OrchardLayoutPolicy") == "state-v14"
+    require(sum(map(bool, (settle, limits, lines))) <= int(power), "One status-only observer required")
     name, pin, mode = ("request-power", POWER_HELPER, "power-state") if power else ("request-capture", HELPER, "capture")
     if settle:
         pin, mode = SETTLE_HELPER, "power-settle"
     if limits:
         pin, mode = LIMITS_HELPER, "power-limits"
+    if lines:
+        pin, mode = LINES_HELPER, "power-lines"
     for path in sorted((root / "build").glob("gp106.??????/" + name)):
         info = path.lstat()
         if (stat.S_ISREG(info.st_mode) and path.resolve(strict=True) == path and
@@ -73,7 +77,7 @@ def check_live(*, power=False):
              and not any(k in login for k in ("auto_peer", "auto_ready", "auto_share", "auto_wireless",
                                                "auto_home36", "auto_map", "auto_policy", "auto_late",
                                                "auto_visit", "auto_steady", "auto_relay", "auto_mesh", "auto_start",
-                                               "auto_wake", "auto_join")))
+                                               "auto_wake", "auto_join", "auto_flow")))
     require(early or state.automatic_profile(login) == profile, "Login and loaded station disagree")
     return login, profile
 
@@ -114,6 +118,8 @@ def power_status(usb=None, *, local=False):
     options = {"power": True, "settle": initial[1] == "wake.cfg"}
     if initial[1] == "join.cfg":
         options["limits"] = True
+    if initial[1] == "flow.cfg":
+        options["lines"] = True
     helper = reader(root, **options)
     mounts, pair = verified_media(usb, profile=initial[1], live=True)
     with (HELPERS / "request-trial").open("rb") as lock:

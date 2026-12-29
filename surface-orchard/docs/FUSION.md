@@ -1,5 +1,51 @@
 # One boot for three attended tests
 
+## Flow
+
+**December 29, 2026, 24G720. Prepared, not yet booted.** The Kingston
+and desktop have been read back. The normal boot choice is unchanged.
+The [plain startup](DAILY-USE.md) again passed Marvell traffic but
+the Apple Bluetooth signature check failed. This blocks hardware
+trials. Publication of files is not clearance to submit a request.
+
+Flow preserves 390 of 392 Join files. Its two changes are the
+[peer interface and receive path](NATIVE-WIFI.md#flow-peer-registration)
+and [GP106 status reader](NVIDIA-RESEARCH.md#flow-power-lines). Wi-Fi,
+USB Bluetooth, camera services, touch and the USB typing guard retain
+their own startup paths. Do not wait for AirDrop, GTX or the infrared
+sensor to use them. RGB cameras are available on demand; no capture,
+infrared illumination, peer start or GPU probe is scheduled.
+
+**Original recovery media only.** The direct shortcut is
+`configfile /flow.cfg` at Kingston GRUB, no letter after Return.
+The five-second picker selects macOS. For internal boot, power off
+and remove the Kingston. Preserve the earlier entries for recovery;
+do not retry a failed peer start on Join. Inspect
+`./orchard startup` and `./orchard check-defaults --flow --usb "$KINGSTON"`
+before any attended test. An invalid signature, storage fault or
+display failure is a stop, not a reason to force a retry.
+
+**Maintainer reproduction, private workspace only.** Use the Join
+radio recipe with `--flow` added (keep `--child-id`) and build
+`bash scripts/build_gp106.sh power-lines`, each twice with the 15.2
+SDK. Use distinct output folders:
+
+```sh
+python3 -B tools/stage_flow.py prepare --radios "$R1" "$R2" --boards "$G1" "$G2"
+python3 -B tools/stage_flow.py private
+python3 -B tools/flow_startup.py review "$POWER" "$BLUETOOTH"
+```
+
+The original desktop uses the signed power and Bluetooth helpers and
+the pinned menu. The separate `upgrade` action takes the two paths
+above. `verify` and `restore` take no paths. The exchange leaves the
+running jobs untouched. Only after review does `stage_flow.py publish`
+add a new shortcut and folder. Verification covered the prior Join
+tree, 1,042 recovery files and rollback tools. All seven virtual
+firmware cases preserved a synthetic stored argument record. No
+physical boot, peer traffic, training or imaging result follows from
+those tests.
+
 ## Join
 
 **Three physical starts, December 29, 24G720.** The original Surface

@@ -37,6 +37,9 @@ class OrchardPeerPort final : public IOEthernetInterface {
         explicit operator bool() const { return held!=nullptr; }
 #ifdef ORCHARD_PEER_BIND_GUARD
         bool handoff(Step,OrchardPeerBindCheck,ifnet_t &);
+#ifdef ORCHARD_PEER_EARLY_MAC
+        void addressChild();
+#endif
 #endif
     };
     bool attached=false,closed=false,busy=false,claimed=false,prepared=false,baseAttached=false;
@@ -66,6 +69,12 @@ class OrchardPeerPort final : public IOEthernetInterface {
     Bind bindingStep=Bind::pending;
     unsigned mainIndex=0;
     uint8_t checkedStation[6]{};
+#ifdef ORCHARD_PEER_EARLY_MAC
+    ifnet_t originalMain=nullptr; // identity only, never dereferenced off the Wi-Fi gate
+    uint64_t addressStart=0;
+    bool addressing=false;
+    bool attachingChild(ifnet_t) const;
+#endif
     bool registered() const;
 #ifdef ORCHARD_PEER_BIND_GUARD
 #ifdef ORCHARD_PEER_CHILD_ID
@@ -78,7 +87,11 @@ class OrchardPeerPort final : public IOEthernetInterface {
 #endif
 #endif
 public:
+#ifdef ORCHARD_PEER_EARLY_MAC
+    bool configure(OrchardPeerInterface *,IO80211SkywalkInterface *,uint64_t);
+#else
     bool configure(OrchardPeerInterface *,IO80211SkywalkInterface *);
+#endif
     bool published() const {
         return __atomic_load_n(&attached,__ATOMIC_ACQUIRE) &&
 #ifdef ORCHARD_PEER_BIND_GUARD
@@ -89,6 +102,9 @@ public:
     bool quiesce();
     bool drained() const {
         return __atomic_load_n(&closed,__ATOMIC_ACQUIRE) && !__atomic_load_n(&busy,__ATOMIC_ACQUIRE) &&
+#ifdef ORCHARD_PEER_EARLY_MAC
+            !__atomic_load_n(&addressing,__ATOMIC_ACQUIRE) &&
+#endif
             !__atomic_load_n(&attached,__ATOMIC_ACQUIRE) && !__atomic_load_n(&baseAttached,__ATOMIC_ACQUIRE);
     }
     const char *getNamePrefix() const override { return "awdl"; }

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <stdint.h>
+#if defined(ORCHARD_PMU_LINES) && (!defined(ORCHARD_PMU_LIMITS) || !defined(ORCHARD_PMU_SETTLE))
+#error "Local interrupt observations require the bounded capacity-only build"
+#endif
 
 // Disjoint from layout size comparisons and the historical geometry tag.
 // These are observations, never a grant to reset, write, or start a Falcon.
@@ -32,9 +35,16 @@ static inline unsigned orchard_power_reason(uint32_t word) {
     return orchard_power_capacity(kind) && (word&511) && ((word>>9)&511) ? kind : 0;
 }
 
+#ifdef ORCHARD_PMU_LINES
+#define ORCHARD_POWER_POLICY "state-v14"
+#define ORCHARD_POWER_BUDGET "one-lines-v1"
+#define ORCHARD_TRACE_TAG 0x40000000u
+enum { OrchardLinesChecked=1u<<28, OrchardLocalMask=1u<<26, OrchardExternalError=1u<<27 };
+#else
 #define ORCHARD_POWER_POLICY "state-v13"
 #define ORCHARD_POWER_BUDGET "one-limits-v1"
 #define ORCHARD_TRACE_TAG 0x38000000u
+#endif
 #else
 static inline unsigned orchard_power_reason(uint32_t word) {
     if ((word&0xff03ffffu)==0x60000000u) {
@@ -63,7 +73,15 @@ static inline unsigned orchard_scrubbing(unsigned kind) {
 static inline unsigned orchard_power_samples(uint32_t word,uint32_t trace) {
     const unsigned final=orchard_power_reason(word);
     const unsigned first=trace&15, middle=(trace>>4)&15, us=(trace>>8)&0x3ffff;
+#ifdef ORCHARD_PMU_LINES
+    // Only the no-IRQ path can return either flag. Never decode a
+    // missing measurement as an empty mask and clear error status.
+    const uint32_t flags=final==OrchardHaltClear ?
+        OrchardLinesChecked|(trace&(OrchardLocalMask|OrchardExternalError)) : 0;
+    if ((trace&0xfc000000u)!=(ORCHARD_TRACE_TAG|flags) || !final || us>=250000) return 0;
+#else
     if ((trace&0xfc000000u)!=ORCHARD_TRACE_TAG || !final || us>=250000) return 0;
+#endif
     if (!orchard_scrubbing(first)) return first==final && !us && !middle ? 1 : 0;
     if (final==OrchardPowerReset || us<1000) return 0;
     if (!middle) return !orchard_scrubbing(final) ? 2 : 0;

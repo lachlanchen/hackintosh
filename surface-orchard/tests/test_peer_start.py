@@ -38,7 +38,8 @@ class RequestRecord(unittest.TestCase):
         src = Path(__file__).resolve().with_name("peer_request_record.c")
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp)/"record"
-            for flags in ([], ["-DORCHARD_PEER_RELAY"]):
+            for flags in ([], ["-DORCHARD_PEER_RELAY"],
+                          ["-DORCHARD_PEER_RELAY", "-DORCHARD_PEER_DURABLE"]):
                 subprocess.run(["/usr/bin/xcrun", "clang", "-Wall", "-Wextra", "-Werror", *flags, src, "-o", binary],
                                cwd=tmp, check=True, timeout=40)
                 subprocess.run([binary], cwd=tmp, check=True, timeout=5)

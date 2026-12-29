@@ -42,13 +42,13 @@ def helper(name, *, root=DESKTOP, pins=CLIENTS):
     return path
 
 
-def clients(*, folder=DESKTOP, pins=CLIENTS, identity=mesh.devices.WAKE_UUID):
+def clients(*, folder=DESKTOP, pins=CLIENTS, identity=mesh.devices.WAKE_UUID, durable=False):
     if not os.path.lexists(folder):
         with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
             root = Path(temp)
             for name in ("request-peer", "peer-consent"):
                 review.compile_request(root, identity, dialog=name == "peer-consent",
-                                       expected=pins[name], wake=True)
+                                       expected=pins[name], wake=True, durable=durable)
             paths = {"request-peer": root/"one/request-peer", "peer-consent": root/"one-dialog/peer-consent",
                      "OrchardWiFi": review.build_menu(root, identity)}
             pending = root / "clients"
@@ -63,7 +63,7 @@ def clients(*, folder=DESKTOP, pins=CLIENTS, identity=mesh.devices.WAKE_UUID):
 
 
 def verify(folder, files, *, check=mesh.check_wake, radio=RADIO, station_uuid=mesh.devices.WAKE_UUID,
-           gpu_uuid=mesh.devices.SETTLE_UUID, limits=False):
+           gpu_uuid=mesh.devices.SETTLE_UUID, limits=False, lines=False):
     check(folder, files)
     lease.base.validation(folder)
     station = folder / review.WIFI_BIN
@@ -76,8 +76,8 @@ def verify(folder, files, *, check=mesh.check_wake, radio=RADIO, station_uuid=me
             "Missing stable-AC or desktop handoff checks")
     review.peer.check_linked_subtypes(linked, peer_subtype=True)
     review.peer.check_bind_symbols(linked.symbols, relay=True, bind_guard=True, hotspot=True,
-                                   late_notice=True, tx_yield=True, child_id=True)
-    review.verify_gpu(folder/review.GPU, power_settle=not limits, power_limits=limits)
+                                   late_notice=True, tx_yield=True, child_id=True, flow=lines)
+    review.verify_gpu(folder/review.GPU, power_settle=not (limits or lines), power_limits=limits, power_lines=lines)
     identifier = subprocess.check_output(["/usr/bin/xcrun", "dwarfdump", "-u", folder/review.GPU_BIN],
                                          text=True, timeout=15).split()
     require(identifier[:3] == ["UUID:", gpu_uuid, "(x86_64)"], "Wrong GTX build")
@@ -109,7 +109,7 @@ def stage(source, target, files, radio, gpu, validate):
     validate(target, files)
 
 
-def desktop_files(*, profile="wake.cfg", limits=False):
+def desktop_files(*, profile="wake.cfg", limits=False, lines=False):
     import gp106_board_copy as board
     import independent_infrared as ir
     import peer_start as peer
@@ -119,7 +119,7 @@ def desktop_files(*, profile="wake.cfg", limits=False):
     peer.check_launcher()
     ir.helpers()
     ir.local_tools()
-    board.reader(lease.base.ROOT, power=True, settle=not limits, limits=limits)
+    board.reader(lease.base.ROOT, power=True, settle=not (limits or lines), limits=limits, lines=lines)
 
 
 def publish(original, files, *, write):
