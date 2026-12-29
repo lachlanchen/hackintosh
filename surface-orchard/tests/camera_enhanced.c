@@ -183,6 +183,74 @@ static void rear_texture(void)
     assert(detail[1] > detail[0]*1.25 && noise[1] < noise[0]*.8);
 }
 
+// Independent cropped-window reference: no moving sums, row cache or SIMD.
+static int detail_shift(const uint8_t *luma, unsigned w, unsigned h, unsigned x, unsigned y)
+{
+    int sum=0, squares=0, count=0;
+    for (unsigned i=y>3 ? y-3 : 0; i<=y+3 && i<h; ++i)
+        for (unsigned j=x>3 ? x-3 : 0; j<=x+3 && j<w; ++j) {
+            int value=luma[i*w+j];
+            sum+=value;
+            squares+=value*value;
+            ++count;
+        }
+    float inverse=1.f/count, mean=sum*inverse;
+    float v=squares*inverse-mean*mean;
+    if (v<.01f || v>=384.f) return 0;
+    float factor=v<32.f ? -.38f*(1.f-v/32.f) :
+        .5f*fminf(1.f,(v-32.f)/64.f)*fminf(1.f,(384.f-v)/224.f);
+    float delta=factor*(luma[y*w+x]-mean);
+    return (int)roundf(fmaxf(-6.f,fminf(6.f,delta)));
+}
+
+static void detail_windows(void)
+{
+    uint32_t seed=0x8865;
+    unsigned pixels=0, bright=0, dark=0, clipped=0;
+    for (unsigned w=7; w<=800; ++w) {
+        const unsigned h=7+w%11, stride=4*w+w%13, offset=w%16;
+        const size_t size=offset+stride*h;
+        uint8_t *src=malloc(size), *dst=malloc(size), *luma=malloc(w*h);
+        assert(src && dst && luma);
+        memset(src,0x95,size);
+        for (unsigned y=0; y<h; ++y) for (unsigned x=0; x<w; ++x) {
+            uint8_t *p=src+offset+y*stride+4*x;
+            seed=1664525u*seed+1013904223u;
+            unsigned v=seed>>24;
+            switch ((x/32+w)%6) {
+            case 0: p[0]=p[1]=p[2]=v; break;
+            case 1: p[0]=p[1]=p[2]=112+(v&7); break;
+            case 2: p[0]=v&1; p[1]=48+(v&31); p[2]=80; break;
+            case 3: p[0]=220; p[1]=176+(v&31); p[2]=254+(v&1); break;
+            case 4: p[0]=p[1]=p[2]=255; break;
+            default: p[0]=64+(v&31); p[1]=80+(v&31); p[2]=96+(v&31); break;
+            }
+            p[3]=(uint8_t)seed;
+            luma[y*w+x]=(29*p[0]+150*p[1]+77*p[2]+128)/256;
+        }
+        memcpy(dst,src,size);
+        assert(oc_isp_rear_detail(dst+offset,stride*h,stride,w,h));
+        for (unsigned y=0; y<h; ++y) for (unsigned x=0; x<w; ++x) {
+            uint8_t *p=src+offset+y*stride+4*x;
+            int shift=detail_shift(luma,w,h,x,y), target=shift;
+            for (unsigned i=0; i<3; ++i) {
+                if (p[i]+shift<0) shift=-p[i];
+                if (p[i]+shift>255) shift=255-p[i];
+            }
+            for (unsigned i=0; i<3; ++i) p[i]+=shift;
+            ++pixels;
+            bright+=shift>0;
+            dark+=shift<0;
+            clipped+=target!=shift;
+        }
+        assert(!memcmp(dst,src,size));
+        free(luma); free(dst); free(src);
+    }
+    assert(bright && dark && clipped);
+    printf("Rear detail: %u pixels across 794 widths match the direct reference, %u shifts clipped.\n",
+           pixels,clipped);
+}
+
 static void comparison_frames(void)
 {
     uint32_t seed=0x7251;
@@ -221,6 +289,7 @@ int main(int argc, char **argv)
     reject();
     adapt();
     rear_texture();
+    detail_windows();
     for (unsigned order=0; order<4; order++) {
         for (unsigned w=4; w<84; w+=2) flat(w,w+6,order);
         flat(4,4,order);

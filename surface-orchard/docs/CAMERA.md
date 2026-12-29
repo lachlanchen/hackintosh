@@ -2337,6 +2337,37 @@ preview, the other person's received picture and their video on your
 screen. If only their video freezes, that alone says nothing about
 outgoing capture. Do not restart the extension during a call.
 
+#### Rear detail processing
+
+**Source test, not an installed app update.** The [rear detail
+pass](../camera/core/oc_enhance.c) now evaluates four overlapping
+7 x 7 luminance windows at a time on SSE2. Partial windows and the
+last one to three ungrouped columns use the scalar path. All three
+color channels get the same change limited by the darkest and
+brightest channels. No change to the camera mode, field of view,
+front processing, mirror setting or exposure.
+
+`bash scripts/build_camera.sh test` compares 3,845,378 pixels across
+all 794 supported widths against a [direct calculation](../tests/camera_enhanced.c).
+It includes 58,819 shifts limited by channel headroom, varied alpha,
+misalignment and row padding. The 3,232 synthetic conversions also
+matched the prior source, the size-optimized build and the scalar build.
+The direct test passed AddressSanitizer and UndefinedBehaviorSanitizer.
+
+On this Surface (24G720, Xcode 16.2), repeating the Core Video test
+above in ABBA/BAAB order gave these medians of four runs per version.
+A is the same checkout before the detail change; B includes it. Host
+load differed from the earlier builds, so compare within this table.
+
+| Enhanced, milliseconds | A median | B median | A p95 | B p95 |
+|---|---:|---:|---:|---:|
+| Front 640 x 480 | 5.29 | 5.38 | 5.62 | 5.71 |
+| Rear 800 x 600 | 18.26 | 15.04 | 19.22 | 15.83 |
+
+Each side generated 480/480 samples per version without late or skipped
+slots. This measures host processing, not sustained hardware delivery,
+the cause of a call freeze or an improvement in picture quality.
+
 Run `./orchard camera-call` soon after a freeze. This checks the current
 driver state and three minutes of local video and graphics events on this boot.
 `--minutes N` accepts 1 to 60. It neither connects to a camera nor reads

@@ -478,6 +478,76 @@ static void detail_pixel(uint8_t *p, int value, int sum, int squares, int n)
     p[0] += shift; p[1] += shift; p[2] += shift;
 }
 
+static inline void detail_span(uint8_t *row, const Detail *d, unsigned w, unsigned y,
+                               unsigned rows, unsigned first, unsigned end)
+{
+    unsigned left = first > Radius ? first-Radius : 0;
+    unsigned right = first+Radius < w ? first+Radius : w;
+    int sum = 0, squares = 0;
+    for (unsigned k=left; k<right; ++k) {
+        sum += d->sum[k]; squares += d->squares[k];
+    }
+    for (unsigned x=first; x<end; ++x) {
+        if (right<w) {
+            sum += d->sum[right]; squares += d->squares[right];
+            ++right;
+        }
+        detail_pixel(row+4*x, d->luma[y%Span][x], sum, squares, rows*(right-left));
+        if (x>=Radius) {
+            sum -= d->sum[left]; squares -= d->squares[left];
+            ++left;
+        }
+    }
+}
+
+#ifdef OC_FOUR_PIXELS
+// Four overlapping seven-column windows. All integer moments fit in
+// 32 bits, including a solid white 7 x 7 patch. Keep scalar FP order.
+static inline __m128 moments4(const int *columns)
+{
+    __m128i total = _mm_setzero_si128();
+    for (unsigned i=0; i<Span; ++i)
+        total = _mm_add_epi32(total,_mm_loadu_si128((const __m128i *)(columns+i)));
+    return _mm_cvtepi32_ps(total);
+}
+
+static inline void detail4(uint8_t *p, const Detail *d, unsigned x, unsigned y, float inverse)
+{
+    const __m128 zero = _mm_setzero_ps(), one = _mm_set1_ps(1);
+    const __m128 mean = moments4(d->sum+x-Radius)*inverse;
+    const __m128 variance = moments4(d->squares+x-Radius)*inverse - mean*mean;
+    const __m128 active = _mm_and_ps(_mm_cmpge_ps(variance,_mm_set1_ps(.01f)),
+                                     _mm_cmplt_ps(variance,_mm_set1_ps(384)));
+    if (!_mm_movemask_ps(active)) return;
+    const __m128 flat = _mm_cmplt_ps(variance,_mm_set1_ps(32));
+    const __m128 smooth = -.38f*(1.f-variance/32.f);
+    const __m128 sharpen = .50f * _mm_min_ps(one,_mm_max_ps(zero,(variance-32.f)/64.f))
+        * _mm_min_ps(one,_mm_max_ps(zero,(384.f-variance)/224.f));
+    const __m128 amount = _mm_or_ps(_mm_and_ps(flat,smooth),_mm_andnot_ps(flat,sharpen));
+    const __m128i zeros = _mm_setzero_si128();
+    int packed;
+    memcpy(&packed,d->luma[y%Span]+x,sizeof(packed));
+    const __m128i luma = _mm_unpacklo_epi8(_mm_cvtsi32_si128(packed),zeros);
+    const __m128 value = _mm_cvtepi32_ps(_mm_unpacklo_epi16(luma,zeros));
+    const __m128 delta = _mm_and_ps(active,_mm_max_ps(_mm_set1_ps(-6),
+        _mm_min_ps(_mm_set1_ps(6),amount*(value-mean))));
+    const __m128 half = _mm_or_ps(_mm_set1_ps(.5f),_mm_and_ps(delta,_mm_set1_ps(-0.f)));
+    const __m128i shift = _mm_cvttps_epi32(delta+half);
+
+    // Limit one common signed shift by each pixel's BGR headroom.
+    // Only the low byte is broadcast; the alpha lane is never changed.
+    const __m128i rgb = _mm_loadu_si128((const __m128i *)p), mask = _mm_set1_epi32(255);
+    const __m128i green = _mm_srli_epi32(rgb,8), red = _mm_srli_epi32(rgb,16);
+    const __m128i low = _mm_and_si128(mask,_mm_min_epu8(rgb,_mm_min_epu8(green,red)));
+    const __m128i high = _mm_and_si128(mask,_mm_max_epu8(rgb,_mm_max_epu8(green,red)));
+    const __m128i bounded = _mm_max_epi16(_mm_sub_epi32(zeros,low),
+        _mm_min_epi16(_mm_sub_epi32(mask,high),shift));
+    const __m128i s = _mm_and_si128(mask,bounded);
+    const __m128i changes = _mm_or_si128(s,_mm_or_si128(_mm_slli_epi32(s,8),_mm_slli_epi32(s,16)));
+    _mm_storeu_si128((__m128i *)p,_mm_add_epi8(rgb,changes));
+}
+#endif
+
 bool oc_isp_rear_detail(uint8_t *bgra, size_t capacity, size_t stride, unsigned w, unsigned h)
 {
     if (!bgra || w < Span || w > MaxWidth || h < Span || h > MaxHeight ||
@@ -497,16 +567,14 @@ bool oc_isp_rear_detail(uint8_t *bgra, size_t capacity, size_t stride, unsigned 
             }
         }
         unsigned rows = (y+Radius<h ? y+Radius+1 : h) - (y>Radius ? y-Radius : 0);
-        int sum = 0, squares = 0;
-        for (unsigned x=0; x<Radius; ++x) {
-            sum += d->sum[x]; squares += d->squares[x];
-        }
-        for (unsigned x=0; x<w; ++x) {
-            if (x+Radius<w) { sum += d->sum[x+Radius]; squares += d->squares[x+Radius]; }
-            if (x>Radius) { sum -= d->sum[x-Radius-1]; squares -= d->squares[x-Radius-1]; }
-            unsigned columns = (x+Radius<w ? x+Radius+1 : w) - (x>Radius ? x-Radius : 0);
-            detail_pixel(bgra+y*stride+x*4, d->luma[y%Span][x], sum, squares, rows*columns);
-        }
+        uint8_t *row = bgra+y*stride;
+        unsigned x = 0;
+#ifdef OC_FOUR_PIXELS
+        detail_span(row,d,w,y,rows,0,Radius);
+        const float inverse = 1.f/(rows*Span);
+        for (x=Radius; x+3+Radius<w; x+=4) detail4(row+4*x,d,x,y,inverse);
+#endif
+        detail_span(row,d,w,y,rows,x,w);
     }
     memset_s(d, sizeof(*d), 0, sizeof(*d));
     free(d);
