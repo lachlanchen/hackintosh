@@ -204,8 +204,15 @@ def publish_verified(usb,part,protected,trial,expected):
     """Only after checking the complete profile against its allowed file set."""
     if inventory(trial.profile)!=expected:
         raise ValueError("Private trial changed before publication")
-    def identity():
-        current=disk(usb)
+    def identity(*, final_read=False):
+        try:
+            current=disk(usb)
+        except subprocess.TimeoutExpired:
+            # FAT writeback can delay diskutil after the shortcut is durable.
+            # Retry only the query, never a copy, rename, sync or boot action.
+            if not final_read:
+                raise
+            current=disk(usb)
         if (any(current.get(k)!=part.get(k) for k in ("DeviceIdentifier","MountPoint","VolumeUUID")) or
                 os.stat(current["DeviceNode"]).st_rdev != usb.stat().st_dev or
                 any(digest(p)!=h for p,h in protected.items())):
@@ -238,7 +245,7 @@ def publish_verified(usb,part,protected,trial,expected):
     with shortcut.open("xb") as f:
         f.write(trial.shortcut); f.flush(); os.fsync(f.fileno())
     subprocess.run(["/bin/sync"],check=True)
-    identity()
+    identity(final_read=True)
     if inventory(final)!=expected or shortcut.read_bytes()!=trial.shortcut: raise ValueError("Final readback failed")
 
 

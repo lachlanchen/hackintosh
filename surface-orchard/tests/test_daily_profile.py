@@ -48,7 +48,7 @@ class DailyTests(unittest.TestCase):
         (self.kit/"recovery").write_bytes(b"rescue")
         self.files = daily.inventory(self.video) | daily.inventory(self.names)
 
-    def publish_fixture(self, mode):
+    def publish_fixture(self, mode, *, final_error=None):
         trial = SimpleNamespace(profile=self.video, slug="fixture", shortcut=b"boot")
         part = {"DeviceNode": str(self.root/"fake-node")}
         device = SimpleNamespace(st_rdev=self.usb.stat().st_dev)
@@ -70,9 +70,40 @@ class DailyTests(unittest.TestCase):
             if mode == "corrupt":
                 (target/"config.plist").write_bytes(b"changed")
 
-        with patch.object(profiles, "disk", return_value=part), patch.object(os, "stat", stat), \
+        reads=[]
+        def disk(path):
+            self.assertEqual(path,self.usb)
+            reads.append((self.usb/"fixture.cfg").exists())
+            if reads[-1] and final_error:
+                if reads.count(True)==1 or final_error=="repeat":
+                    raise subprocess.TimeoutExpired("diskutil info",12)
+                if final_error=="changed":
+                    return part | {"VolumeUUID": "different"}
+                if final_error=="payload":
+                    (self.kit/"fixture/config.plist").write_bytes(b"different")
+            return part
+
+        with patch.object(profiles, "disk", side_effect=disk), patch.object(os, "stat", stat), \
              patch.object(profiles.subprocess, "run"), patch.object(profiles, "exchange", publish):
             profiles.publish_verified(self.usb, part, {}, trial, expected)
+        return reads
+
+    def test_final_identity_timeout_retries_read_only(self):
+        self.assertEqual(self.publish_fixture("ok", final_error="timeout"), [False]*3+[True]*2)
+        self.assertEqual(daily.inventory(self.kit/"fixture"), daily.inventory(self.video))
+        self.assertEqual((self.usb/"fixture.cfg").read_bytes(), b"boot")
+
+    def test_final_identity_timeout_never_accepts_a_changed_volume(self):
+        with self.assertRaisesRegex(ValueError, "Recovery medium changed"):
+            self.publish_fixture("ok", final_error="changed")
+
+    def test_final_identity_retry_still_reads_the_entire_profile(self):
+        with self.assertRaisesRegex(ValueError, "Final readback failed"):
+            self.publish_fixture("ok", final_error="payload")
+
+    def test_second_final_identity_timeout_stops_verification(self):
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.publish_fixture("ok", final_error="repeat")
 
     def test_publish_keeps_fat_parent_and_verifies_before_shortcut(self):
         self.publish_fixture("ok")

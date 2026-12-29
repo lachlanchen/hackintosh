@@ -45,6 +45,14 @@ desktop, the file-only power, Bluetooth and next-login menu update passed
 readback without restarting the services. Hotspot 18 passed readback and
 the separate rollback check; it did not join a phone during preparation.
 
+**Original Kingston readback:** the first publication synced the shortcut
+and then timed out querying the volume identity. Publication was not
+repeated. A separate read-only `--carry check` passed on the physical
+stick: Carry, Wave, boot chain, menus, 1,042 recovery files and rollback
+helpers. The publisher now retries only that final read-only identity
+query once on timeout, then still verifies the complete payload. A changed
+device, repeated timeout or failed readback remains a stop condition.
+
 ## Wave
 
 **December 30, 2026. Original Surface, Kingston and 24G720 only.**
