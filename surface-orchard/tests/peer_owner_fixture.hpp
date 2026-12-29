@@ -119,8 +119,18 @@ struct TestService {
 #endif
 };
 using OSObject=TestService;
+#ifdef ORCHARD_PEER_ADMISSION
+struct IOCommandGate;
+#endif
 struct IO80211WorkQueue {
     bool gate=true,thread=false;
+#ifdef ORCHARD_PEER_ADMISSION
+    unsigned blocked=0,attempts=0;
+    bool noSource=false,disabled=false;
+    IOCommandGate *source=nullptr;
+    IOReturn addEventSource(IOCommandGate *);
+    IOReturn removeEventSource(IOCommandGate *);
+#endif
 #ifdef ORCHARD_PUMP_TEST
     void *gateContext=nullptr;
     void (*beforeEntry)(void *)=nullptr;
@@ -151,6 +161,9 @@ struct IO80211WorkQueue {
     }
 };
 using IOWorkLoop=IO80211WorkQueue;
+#ifdef ORCHARD_PEER_ADMISSION
+#include "peer_entry_fixture.inc"
+#endif
 struct IONetworkInterface: TestService {
     bool open=false,parent=false;
     bool isOpen() const { return open; }

@@ -1,24 +1,30 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // runAction is synchronous. Nothing in the gate waits for BSD or MLAN.
 OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *controller,
+#ifdef ORCHARD_PEER_ADMISSION
+                                                   const Start *start,bool shutdown,OrchardPeerEntry *entry) {
+    const auto refused=entry ? Advance::unentered : Advance::rejected;
+#else
                                                    const Start *start,bool shutdown) {
+    constexpr auto refused=Advance::rejected;
+#endif
     if (!controller || &controller->peerOwner!=this || !current_thread() ||
         (start && (shutdown || !start->token || start->token>UINT32_MAX ||
-                   !start->call || !start->check))) return Advance::rejected;
+                   !start->call || !start->check))) return refused;
     auto *wifi=controller->getWorkQueue();
     auto *net=controller->getWorkLoop();
     auto *irq=controller->fMlanWorkLoop;
-    if (!wifi || !net || !irq || net==wifi || net==irq || irq==wifi) return Advance::rejected;
+    if (!wifi || !net || !irq || net==wifi || net==irq || irq==wifi) return refused;
     const auto outside=[&] {
         return controller->getWorkQueue()==wifi && controller->getWorkLoop()==net &&
                controller->fMlanWorkLoop==irq && !wifi->inGate() && !wifi->onThread() &&
                !net->inGate() && !net->onThread() && !irq->inGate() && !irq->onThread();
     };
-    if (!outside()) return Advance::rejected;
+    if (!outside()) return refused;
     if (shutdown) __atomic_store_n(&closing,true,__ATOMIC_RELEASE);
     Guard worker(progressing);
-    if (!worker) return shutdown ? Advance::draining : Advance::rejected;
-    if (!shutdown && stopping()) return Advance::rejected;
+    if (!worker) return shutdown ? Advance::draining : refused;
+    if (!shutdown && stopping()) return refused;
 
     enum class Step { reject, wait, publish, renew, detach, drain, done
 #ifdef ORCHARD_PEER_RELAY
@@ -35,6 +41,9 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
         const Start *start;
         bool shutdown,entered=false;
         Step next=Step::reject;
+#ifdef ORCHARD_PEER_ADMISSION
+        OrchardPeerEntry *permit=nullptr;
+#endif
     } turn{controller,wifi,net,irq,start,shutdown};
     auto gated=[](OSObject *target,void *arg,void *,void *,void *) -> IOReturn {
         if (!arg) return kIOReturnBadArgument;
@@ -44,6 +53,10 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
             t.wifi->onThread() || c->getWorkLoop()!=t.net || c->fMlanWorkLoop!=t.irq ||
             t.net->inGate() || t.net->onThread() || t.irq->inGate() || t.irq->onThread())
             return kIOReturnNotReady;
+#ifdef ORCHARD_PEER_ADMISSION
+        if (t.permit && (!t.permit->current(c,t.wifi,timeNS()) || c->peerOwner.stopping() ||
+                         c->isInactive() || c->isCommandProhibited(0))) return kIOReturnNotReady;
+#endif
         t.entered=true;
         auto &o=c->peerOwner;
         Stage currentStage;
@@ -115,7 +128,19 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
 #endif
         return kIOReturnSuccess;
     };
+#ifdef ORCHARD_PEER_ADMISSION
+    if (entry && (shutdown || task.controller!=controller || task.token!=(start ? start->token : 0) ||
+                  task.last!=Advance::rejected || !entry->current(controller,wifi,timeNS()))) return Advance::unentered;
+    turn.permit=entry;
+    const auto status=entry ? entry->attempt(gated,&turn) :
+                              wifi->runAction(gated,controller,&turn,nullptr,nullptr,nullptr);
+    if (entry && status==kIOReturnCannotLock && !turn.entered && outside() && !stopping() &&
+        !controller->isInactive() && entry->current(controller,wifi,timeNS())) return Advance::occupied;
+    if (entry && !turn.entered) return Advance::unentered;
+    if (status!=kIOReturnSuccess ||
+#else
     if (wifi->runAction(gated,controller,&turn,nullptr,nullptr,nullptr)!=kIOReturnSuccess ||
+#endif
         !turn.entered || !outside()) {
         if (turn.next==Step::publish || turn.next==Step::renew)
             __atomic_store_n(&closing,true,__ATOMIC_RELEASE);

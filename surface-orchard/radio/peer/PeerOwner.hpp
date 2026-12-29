@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerTarget.h"
+#ifdef ORCHARD_PEER_ADMISSION
+#include "PeerEntry.hpp"
+#endif
 #ifndef ORCHARD_PEER_CORE
 #error "Do not publish a peer from the normal station"
 #endif
@@ -130,14 +133,23 @@ public:
         OrchardPeerCall *call;
         Admission check;
     };
+#ifdef ORCHARD_PEER_ADMISSION
+    enum class Advance { rejected, waiting, renewing, draining, done, occupied, parked, unentered };
+    Advance advance(MarvellW8897Controller *,const Start *,bool shutdown=false,OrchardPeerEntry *entry=nullptr);
+#else
     enum class Advance { rejected, waiting, renewing, draining, done, occupied, parked };
     Advance advance(MarvellW8897Controller *,const Start *,bool shutdown=false);
+#endif
     // One serialized network worker. The host owner must hold the original
     // Context and controller through a final done, including on errors.
     Advance service(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,
                     uint64_t token,bool shutdown=false);
 #ifdef ORCHARD_PEER_STANDBY
+#ifdef ORCHARD_PEER_ADMISSION
+    Advance attendedService(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t,bool,OrchardPeerEntry &);
+#else
     Advance standbyService(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,bool);
+#endif
     IOReturn typedStandby(IO80211SkywalkInterface *,apple80211_virt_if_create_data &);
 #endif
     void endAdmission() { __atomic_store_n(&closing,true,__ATOMIC_RELEASE); }
@@ -233,7 +245,12 @@ private:
     IOReturn nameStandby(IO80211SkywalkInterface *,apple80211_virt_if_create_data &,bool,const Guard &);
 #endif
     bool activateStandby(unsigned,bool &);
+#ifdef ORCHARD_PEER_ADMISSION
+    Advance servicePort(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t,bool,bool,
+                        OrchardPeerEntry *entry=nullptr);
+#else
     Advance servicePort(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t,bool,bool);
+#endif
 #endif
     // IOKit can reenter while preparing or terminating an interface.
     // An interrupting stop latches closing; the original worker drains.

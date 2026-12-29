@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#if defined(ORCHARD_PEER_ADMISSION) && (!defined(ORCHARD_PEER_RFC1042) || !defined(ORCHARD_PEER_WAKE) || !defined(ORCHARD_PEER_STEADY))
+#error "The first-turn gate requires the independent attended station"
+#endif
 #if defined(ORCHARD_PEER_RFC1042) && !defined(ORCHARD_TX_RECEIPT)
 #error "The separate receive envelope requires the reviewed TX receipt build"
 #endif

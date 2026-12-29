@@ -41,6 +41,9 @@ IOReturn OrchardPeerPump::setProperties(OSObject *value) {
 #ifdef ORCHARD_PEER_WAKE
             stationCall && !retired &&
 #endif
+#ifdef ORCHARD_PEER_ADMISSION
+            entry.available() &&
+#endif
             phase==Phase::fresh && now && now!=UINT64_MAX &&
             !__atomic_load_n(&policyStamp,__ATOMIC_ACQUIRE);
         const bool accepted=ready && __atomic_compare_exchange_n(&startStamp,&empty,now,false,
@@ -84,7 +87,11 @@ bool OrchardPeerPump::claimStartLocked() {
     uint64_t now=0;
     absolutetime_to_nanoseconds(mach_continuous_time(),&now);
     return requestedAt && requestedAt!=UINT64_MAX && now!=UINT64_MAX &&
+#ifdef ORCHARD_PEER_ADMISSION
+        now>=requestedAt && now-requestedAt<5000000000ULL && entry.arm(requestedAt);
+#else
         now>=requestedAt && now-requestedAt<5000000000ULL;
+#endif
 }
 #endif
 

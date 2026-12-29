@@ -91,6 +91,9 @@ private:
 #ifdef ORCHARD_PEER_LATE
     uint64_t startStamp=0;
 #ifdef ORCHARD_PEER_WAKE
+#ifdef ORCHARD_PEER_ADMISSION
+    OrchardPeerEntry entry;
+#endif
     thread_call_t stationCall=nullptr;
     bool retired=false;
 #endif

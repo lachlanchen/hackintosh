@@ -149,6 +149,16 @@ def check_station(old, new, cls):
 
 
 GET_REFERENCE = "__ZN17IO80211Controller16getAwdlInterfaceEv"
+ENTRY_FACTORY = "__ZN13IOCommandGate11commandGateEP8OSObjectPFiS1_PvS2_S2_S2_E"
+ENTRY_PATH = {
+    ENTRY_FACTORY: (96, "06aa149e95681f0f4a12b811b315c67a3e38e148ae730366cedd0e7f34581c76"),
+    "__ZN13IOCommandGate13attemptActionEPFiP8OSObjectPvS2_S2_S2_ES2_S2_S2_S2_":
+        (448, "8112e502be4aa45bfb2c7b72599ed077095d440f276c754d494a28283ce569d3"),
+    "__ZN16IO80211WorkQueue9runActionEPFiP8OSObjectPvS2_S2_S2_ES1_S2_S2_S2_S2_":
+        (18, "a2f5b68820e26330db5727c2c39edfca7521887308060648525bc30a298b0e97"),
+    "__ZN10IOWorkLoop9runActionEPFiP8OSObjectPvS2_S2_S2_ES1_S2_S2_S2_S2_":
+        (96, "42ddad5ca2b1ca4851b501da78fc0a811a324aa38b798c6d591b2f08195b6100"),
+}
 SET_REFERENCE = "__ZN17IO80211Controller16setAwdlInterfaceEP23IO80211VirtualInterface"
 REFERENCE_LINK = {
     GET_REFERENCE: "20d141d2c9e2828a3e2e7d2d91e6ab9d35945e7f3bc40a2f64761e00f3709977",
@@ -191,7 +201,7 @@ def check_reference_calls(driver, enabled):
 
 
 def check_combined(tmp, station, combined, baseline, imports, provided, revision=12, *, span=False,
-                   independent=False, policy=False, controller_peer=False):
+                   independent=False, policy=False, controller_peer=False, try_entry=False):
     from check_peer_build import IMAGE_SYMBOL, IMPORTS, PROBES
     from peer_capabilities import CACHE_LINK, check as check_cache
     # Keep the original digest. Require each new multicast, management
@@ -200,6 +210,9 @@ def check_combined(tmp, station, combined, baseline, imports, provided, revision
     if controller_peer:
         require(independent and policy, "Controller reference requires the isolated station")
         additions = additions | set(REFERENCE_LINK)
+    if try_entry:
+        require(controller_peer, "Peer admission requires a controller reference")
+        additions = additions | {ENTRY_FACTORY}
     # The automatic gate schedules its own work and no longer decodes the
     # manual command dictionary or a numeric report from a sibling.
     removed={TRANSLATED_BAR} if span else set()
@@ -229,6 +242,10 @@ def check_combined(tmp, station, combined, baseline, imports, provided, revision
     check_cache(kernel)
     if controller_peer:
         check_reference(kernel)
+    if try_entry:
+        for name, (length, digest) in ENTRY_PATH.items():
+            require(name in kernel.symbols and sha256(kernel.read(kernel.symbols[name], length)).hexdigest() == digest,
+                    "Review the peer entry path on this kernel")
     require(imports - baseline - {IMAGE_SYMBOL} <= kernel.symbols.keys(),
             "Missing new dependency in recorded family")
     a,b = Image(station, 1),Image(combined, 1)

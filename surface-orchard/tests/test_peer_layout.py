@@ -117,6 +117,18 @@ class PeerLayoutTests(unittest.TestCase):
                 check_bind_symbols(names, tx_receipt=True, rx_envelope=not present, **recipe)
         with self.assertRaises(ValueError):
             check_bind_symbols(ready | delivery | pair | {"_orchard_peer_envelope"}, rx_envelope=True, **recipe)
+        entry = {"__ZN16OrchardPeerEntry7attemptEPFiP8OSObjectPvS2_S2_S2_ES2_",
+                 "__ZNK16OrchardPeerEntry7currentEP8OSObjectP16IO80211WorkQueuey",
+                 "__ZNK16OrchardPeerEntry9availableEv",
+                 "__ZN16OrchardPeerOwner15attendedServiceEP22MarvellW8897ControllerPN20MarvellW8897MlanHost7ContextEybR16OrchardPeerEntry",
+                 "__ZN16OrchardPeerOwner7advanceEP22MarvellW8897ControllerPKNS_5StartEbP16OrchardPeerEntry"}
+        names = ready | delivery | pair | {"_orchard_peer_envelope", "_orchard_pair_status"}
+        check_bind_symbols(names | entry, tx_receipt=True, rx_envelope=True, try_entry=True, **recipe)
+        for field in entry:
+            with self.assertRaises(ValueError):
+                check_bind_symbols(names | (entry - {field}), tx_receipt=True, rx_envelope=True, try_entry=True, **recipe)
+            with self.assertRaises(ValueError):
+                check_bind_symbols(names | {field}, tx_receipt=True, rx_envelope=True, **recipe)
         for symbols, flow, reply in ((guarded_child | delivery, False, True),
                                      (ready | delivery, True, False), (ready, True, True),
                                      *((ready | (delivery - {name}), True, True) for name in delivery)):

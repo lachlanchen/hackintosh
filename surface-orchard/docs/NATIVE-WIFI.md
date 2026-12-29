@@ -2528,6 +2528,36 @@ exact digest for deployment and recovery; do not normalize either file on disk.
 
 ## iPhone sharing
 
+### First peer entry
+
+On this Surface, the last durable record before a reported freeze was
+the one-time prompt. The operator confirmed clicking Start Once. That
+does not identify which kernel operation ran, or prove a lock conflict.
+
+The optional `--try-entry` build extends `--rx-envelope`. It adds an
+[IOCommandGate](../radio/peer/PeerEntry.hpp) on the **Wi-Fi** queue,
+not on the MLAN or network loop. Only the first admitted turn uses
+[`attemptAction`](https://github.com/apple-oss-distributions/xnu/blob/main/iokit/Kernel/IOCommandGate.cpp#L253-L294).
+It can refuse an occupied gate without sleeping. Installation and removal
+of this passive event source are part of the peer service lifetime, not
+part of the button handler. Failed installation leaves the controller
+free to register its normal station without a peer worker.
+
+An occupied turn drops the temporary station, controller and three
+work-loop references. The pump can try again after 1, 2, 4, 8, 16, 32
+and 64 ms. It closes on the eighth collision. The original five-second
+deadline is checked before and inside the gate. A token arriving while
+standby is pending does not create a second grant. Only a refused
+lock **before** callback entry is retryable. Once an attachment may
+have started, normal withdrawal is still mandatory. This does not
+bound the duration of a callback, subsequent work or device teardown.
+
+The [fixture](../tests/peer_admission.inc) covers the collision limit,
+three installation failures and twenty interruptions, including expiry,
+termination and cancellation at entry. The [build](../tools/peer_controller.py)
+checks the command gate and work-loop implementations against 24G720.
+This is not evidence of an Apple peer connection or a file transfer.
+
 ### Wrapped peer frames
 
 The optional `--rx-envelope` build extends `--tx-receipt`. It is not

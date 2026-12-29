@@ -9,13 +9,23 @@ OrchardPeerOwner::Advance OrchardPeerOwner::service(MarvellW8897Controller *c,
     return servicePort(c,ctx,token,shutdown,false);
 }
 
+#ifdef ORCHARD_PEER_ADMISSION
+OrchardPeerOwner::Advance OrchardPeerOwner::attendedService(MarvellW8897Controller *c,
+        MarvellW8897MlanHost::Context *ctx,uint64_t token,bool shutdown,OrchardPeerEntry &entry) {
+    return servicePort(c,ctx,token,shutdown,!token,&entry);
+#else
 OrchardPeerOwner::Advance OrchardPeerOwner::standbyService(MarvellW8897Controller *c,
         MarvellW8897MlanHost::Context *ctx,bool shutdown) {
     return servicePort(c,ctx,0,shutdown,true);
+#endif
 }
 
 OrchardPeerOwner::Advance OrchardPeerOwner::servicePort(MarvellW8897Controller *c,
+#ifdef ORCHARD_PEER_ADMISSION
+        MarvellW8897MlanHost::Context *ctx,uint64_t token,bool shutdown,bool standby,OrchardPeerEntry *entry) {
+#else
         MarvellW8897MlanHost::Context *ctx,uint64_t token,bool shutdown,bool standby) {
+#endif
 #endif
     if (!c || &c->peerOwner!=this || !ctx ||
 #ifdef ORCHARD_PEER_STANDBY
@@ -118,14 +128,35 @@ OrchardPeerOwner::Advance OrchardPeerOwner::servicePort(MarvellW8897Controller *
         drain=true;
     }
     const Start start{token,&task.call,ownsCreation};
-    const auto result=advance(c,first &&
+#ifdef ORCHARD_PEER_ADMISSION
+    const auto result=first && entry && drain ? Advance::done :
+#else
+    const auto result=
+#endif
+        advance(c,first &&
 #ifdef ORCHARD_PEER_STANDBY
         !standby &&
 #endif
-        !drain ? &start : nullptr,drain);
+        !drain ? &start : nullptr,drain
+#ifdef ORCHARD_PEER_ADMISSION
+        ,first && !drain ? entry : nullptr
+#endif
+    );
+#ifdef ORCHARD_PEER_ADMISSION
+    // A failed try never entered the gate. Drop every temporary pin
+    // before the pump can observe another context or a cancellation.
+    const bool unentered=first && !drain && entry &&
+        (result==Advance::occupied || result==Advance::unentered);
+    if (unentered || (result==Advance::done && drain)) {
+        if (!unentered) {
+            task.call.cancel();
+            task.last=Advance::done;
+        }
+#else
     if (result==Advance::done && drain) {
         task.call.cancel();
         task.last=Advance::done;
+#endif
         task.context=nullptr;
         task.token=0;
         OSSafeReleaseNULL(task.irq);
@@ -133,6 +164,9 @@ OrchardPeerOwner::Advance OrchardPeerOwner::servicePort(MarvellW8897Controller *
         OSSafeReleaseNULL(task.wifi);
         OSSafeReleaseNULL(task.infra);
         OSSafeReleaseNULL(task.controller);
+#ifdef ORCHARD_PEER_ADMISSION
+        if (unentered) return result==Advance::occupied ? result : Advance::rejected;
+#endif
         return Advance::done;
     }
     if (drain || stopping() || (result!=Advance::waiting && result!=Advance::renewing

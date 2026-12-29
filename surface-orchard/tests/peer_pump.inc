@@ -223,10 +223,17 @@ static void pump() {
             assert(!p->arm(&c,&s.host,21));
         }
         assert(!scheduled->pending && c.refs==1 && s.station.refs==1 && p->refs==1);
+#ifdef ORCHARD_PEER_ADMISSION
+        assert(c.work.refs==2 && c.work.source && c.irq.refs==1 && c.network.refs==1);
+#else
         assert(c.work.refs==1 && c.irq.refs==1 && c.network.refs==1);
+#endif
         assert(p->notifications==1 && p->lastOptions==33);
         p->detach(&c);
         p->release();
+#ifdef ORCHARD_PEER_ADMISSION
+        assert(c.work.refs==1 && !c.work.source);
+#endif
         assert(!pumpLocks && !scheduled);
     }
     for (unsigned i=0;i<64;++i) {

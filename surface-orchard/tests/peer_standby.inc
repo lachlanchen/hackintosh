@@ -17,6 +17,9 @@ static void publishStandby(Scenario &s) {
 }
 
 #ifdef ORCHARD_PEER_STEADY
+#ifdef ORCHARD_PEER_ADMISSION
+#include "peer_admission.inc"
+#endif
 static void interruptedStandby() {
     for (bool network:{false,true}) for (unsigned mode=0;mode<5;++mode) {
         Scenario s;
@@ -66,6 +69,9 @@ static void interruptedStandby() {
 #endif
 
 static void standbyTurns() {
+#ifdef ORCHARD_PEER_ADMISSION
+    boundedAdmission();
+#endif
 #ifdef ORCHARD_PEER_STEADY
     interruptedStandby();
 #endif

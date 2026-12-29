@@ -51,7 +51,13 @@ static void parkIdlePort() {
     auto &c=path->card;
     c.work.gate=false;
     using A=OrchardPeerOwner::Advance;
+#ifdef ORCHARD_PEER_ADMISSION
+    OrchardPeerEntry entry;
+    assert(entry.install(&c,&c.work) && entry.arm(now));
+    auto prime=[&] { return c.owner.attendedService(&c,&path->host,0,false,entry); };
+#else
     auto prime=[&] { return c.owner.standbyService(&c,&path->host,false); };
+#endif
 #ifdef ORCHARD_PEER_STEADY
     assert(prime()==A::waiting && !c.client);
     assert(prime()==A::waiting && c.client && !path->port().waiting);
@@ -60,6 +66,9 @@ static void parkIdlePort() {
     auto &p=path->port();
     p.open=p.base=p.peer->bsd=true;
     assert(prime()==A::parked && c.cache.loads==1 && c.cache.bits[4]==1 && !c.cache.bits[3]);
+#ifdef ORCHARD_PEER_ADMISSION
+    entry.remove();
+#endif
 }
 
 extern "C" void peer_handoff_park(orchard_probe *first,orchard_probe *second,

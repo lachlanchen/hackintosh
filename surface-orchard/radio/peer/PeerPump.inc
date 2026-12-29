@@ -12,7 +12,11 @@ OrchardPeerPump *OrchardPeerPump::install(MarvellW8897Controller *c) {
     if (p->init() && (p->lock=IOLockAlloc()) &&
         (p->call=thread_call_allocate_with_options(fired,p,THREAD_CALL_PRIORITY_KERNEL,
                                                     THREAD_CALL_OPTIONS_ONCE)) && p->attach(c)) {
+#ifdef ORCHARD_PEER_ADMISSION
+        if (p->entry.install(c,c->getWorkQueue()) && p->start(c)) return p;
+#else
         if (p->start(c)) return p;
+#endif
         p->detach(c);
     }
     p->release();
@@ -193,11 +197,15 @@ void OrchardPeerPump::turn() {
     sooner=false;
 #endif
     IOLockUnlock(lock);
+#ifdef ORCHARD_PEER_ADMISSION
+    const auto next=controller->peerOwner.attendedService(controller,context,token,drain,entry);
+#else
     const auto next=
 #ifdef ORCHARD_PEER_STANDBY
         !token ? controller->peerOwner.standbyService(controller,context,drain) :
 #endif
         controller->peerOwner.service(controller,context,token,drain);
+#endif
 #ifdef ORCHARD_PEER_TURNS
     if (next==Advance::occupied) {
         // No callback ran. Leave the original request, pins and deadlines
@@ -317,6 +325,9 @@ void OrchardPeerPump::finish() {
 
 void OrchardPeerPump::free() {
     if (call) thread_call_free(call);
+#ifdef ORCHARD_PEER_ADMISSION
+    entry.remove();
+#endif
     if (lock) IOLockFree(lock);
     IOService::free();
 }
