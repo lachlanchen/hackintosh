@@ -26,7 +26,11 @@ if (!permit()) return no;
 if (current!=d.expectedBar) return no;
 #endif
 #else
+#ifdef ORCHARD_NESTED_POLL
+auto c=pollingState();
+#else
 auto c=pciState(&d.pci);
+#endif
 if (!c.card || c.power || d.pci.configRead32(kIOPCIConfigBaseAddress0)!=base) return no;
 auto current=d.pci.getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0);
 #endif

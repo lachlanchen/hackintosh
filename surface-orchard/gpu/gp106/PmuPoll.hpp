@@ -61,6 +61,22 @@ class Poll final : private Authority {
     IOSimpleLock &gate;
     Isolation pci{};
     unsigned phase=fresh;
+#ifdef ORCHARD_NESTED_POLL
+    uint8_t powerOffset=0;
+    uint32_t powerHeader=0;
+    bool confirmPower(unsigned state) {
+        UInt8 position=0;
+        uint32_t word=0;
+        if (!live(state) || !d.pci.findPCICapability(kIOPCIPowerManagementCapability,&position) ||
+            !live(state) || !pci.powerHeader(position,word) ||
+            (state==active && (position!=powerOffset || word!=powerHeader)) ||
+            d.pci.configRead32(position)!=word || !live(state) ||
+            (d.pci.configRead16(uint8_t(position+4))&0x8003) || !live(state)) return false;
+        powerOffset=position;
+        powerHeader=word;
+        return true;
+    }
+#endif
 
     bool live(unsigned state=active) const {
 #ifdef ORCHARD_PMU_ROUTES
@@ -91,6 +107,9 @@ class Poll final : private Authority {
                !loop.onThread() && !loop.inGate();
     }
     bool begin() {
+#ifdef ORCHARD_NESTED_POLL
+        if (!image.stoppedDevinitOnly || image.preos) return false;
+#endif
 #ifdef ORCHARD_PMU_DECODE
         if (seeded && !budget.check()) return false;
 #endif
@@ -111,8 +130,12 @@ class Poll final : private Authority {
 #endif
         if (!pci.capture(d.pci)) return false;
         if (!live(checking)) return false;
+#ifdef ORCHARD_NESTED_POLL
+        return confirmPower(checking) && owns();
+#else
         const auto config=pciState(&d.pci);
         return config.card && !config.power && config.command==lease.command && live(checking) && owns();
+#endif
     }
     bool approval(Approval &a) override {
         if (!live()) return false;
@@ -121,6 +144,9 @@ class Poll final : private Authority {
     }
     bool intact(const Approval &a) override {
         return live() && a.generation==image.generation && a.ticket==image.ticket &&
+#ifdef ORCHARD_NESTED_POLL
+               a.stoppedDevinitOnly && image.stoppedDevinitOnly &&
+#endif
                a.image.p==image.image.p && a.image.size==image.image.size &&
                a.version==image.version && a.hwcfg==image.hwcfg && a.preos==image.preos;
     }
@@ -193,11 +219,18 @@ public:
         if (!granted) return refused;
 
         Port<Bus> port(d,lease,*this);
+#ifdef ORCHARD_NESTED_POLL
+        port.powerOffset=powerOffset;
+        port.powerHeader=powerHeader;
+#endif
 #ifdef ORCHARD_PMU_DECODE
         if (seeded) port.outer=&budget;
 #endif
         const auto result=port.run();
         const bool complete=result.state==Progress::completed && live() && owns() &&
+#ifdef ORCHARD_NESTED_POLL
+                            confirmPower(active) &&
+#endif
                             pci.matches(d.pci,true) && !routes.stall && !routes.nonstall;
         IOSimpleLockLock(&gate);
         const bool valid=complete && live();

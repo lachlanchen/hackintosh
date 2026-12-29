@@ -459,6 +459,9 @@ public:
 #ifdef ORCHARD_PMU_POLL
     uint16_t capabilities[128]{};
     unsigned status=16,header=0,head=0x60,inspect=0,disturb=0;
+#ifdef ORCHARD_NESTED_POLL
+    unsigned reads=0,searches=0,badSearch=0;
+#endif
 #ifdef ORCHARD_PMU_DECODE
     void *decodeOwner=nullptr;
     void (*changeCommand)(IOPCIDevice &,uint16_t)=nullptr;
@@ -555,12 +558,18 @@ public:
         return 0;
     }
     bool findPCICapability(unsigned cap,UInt8 *pos) {
+#ifdef ORCHARD_NESTED_POLL
+        if (++searches==badSearch) { *pos=0x68; return true; }
+#endif
 #ifdef ORCHARD_PMU_STATUS
         statusAccess();
 #endif
         assert(cap==1); *pos=0x60; return true;
     }
     unsigned configRead8(unsigned reg) {
+#ifdef ORCHARD_NESTED_POLL
+        ++reads;
+#endif
 #ifdef ORCHARD_PMU_STATUS
         statusAccess();
 #endif
@@ -571,6 +580,9 @@ public:
         assert(reg==0x60); return 1;
     }
     unsigned configRead16(unsigned reg) {
+#ifdef ORCHARD_NESTED_POLL
+        ++reads;
+#endif
 #ifdef ORCHARD_PMU_STATUS
         statusAccess();
 #endif
@@ -591,6 +603,17 @@ public:
         return reg==4 ? command : power;
     }
     unsigned configRead32(unsigned reg) {
+#ifdef ORCHARD_NESTED_POLL
+        ++reads;
+        if (reg==4) {
+            if (++inspect==disturb) capabilities[0x6a/2]|=1;
+            return command|(status<<16);
+        }
+        if (reg>=0x40) {
+            assert(reg<=0xfc && !(reg&3));
+            return capabilities[reg/2]|(unsigned(capabilities[reg/2+1])<<16);
+        }
+#endif
 #ifdef ORCHARD_PMU_STATUS
         statusAccess();
 #endif

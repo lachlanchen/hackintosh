@@ -49,11 +49,32 @@ private:
         // Polling always requires 0x402. Only the cold copy consumer
         // can compare a snapshot against a bus-mastering command.
         // Interrupt status may reflect the internal HALT during polling.
+#ifdef ORCHARD_NESTED_POLL
+        const uint32_t pair=p.configRead32(uint8_t(4));
+        if (uint16_t(pair)!=expected) return false;
+        const unsigned status=pair>>16;
+#else
         if (p.configRead16(uint8_t(4))!=expected) return false;
         const unsigned status=p.configRead16(uint8_t(6));
+#endif
         return (status&0xf910)==0x10 && (!edge || !(status&8));
     }
 public:
+#ifdef ORCHARD_NESTED_POLL
+    // The initial walk bounded every header and rejected duplicate IDs.
+    // Pin only a location and the expected header, never a power state.
+    bool powerHeader(uint8_t position,uint32_t &word) const {
+        if (!count || count>4) return false;
+        for (unsigned i=0;i<count;++i) {
+            const auto &c=list[i];
+            if (c.id!=1 || c.position!=position) continue;
+            const unsigned next=i+1<count ? list[i+1].position : 0;
+            word=c.id|(next<<8)|(uint32_t(c.control)<<16);
+            return true;
+        }
+        return false;
+    }
+#endif
 #ifdef ORCHARD_COLD_COPY
     template<class PCI> bool copyState(PCI &p,uint16_t word) const {
         if (expected || (word!=0 && word!=2 && word!=6)) return false;
@@ -70,9 +91,13 @@ public:
         for (unsigned i=0;i<count;++i) {
             const auto &c=list[i];
             const unsigned next=i+1<count ? list[i+1].position : 0;
+#ifdef ORCHARD_NESTED_POLL
+            if (p.configRead32(c.position)!=(c.id|(next<<8)|(uint32_t(c.control)<<16))) return false;
+#else
             if (p.configRead16(c.position)!=(c.id|(next<<8)) ||
                 p.configRead16(uint8_t(c.position+2))!=c.control) return false;
-#ifdef ORCHARD_PMU_DECODE
+#endif
+#if defined(ORCHARD_PMU_DECODE) || defined(ORCHARD_NESTED_POLL)
             // Require D0 without PME status and no PCIe device errors
             // or pending transactions even when decode is still off.
             if ((c.id==1 && (p.configRead16(uint8_t(c.position+4))&0x8003)) ||

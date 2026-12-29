@@ -6,11 +6,15 @@
 #if !defined(ORCHARD_PMU_SEQUENCE) || defined(ORCHARD_PMU_WINDOW) || defined(ORCHARD_BOARD_WINDOW)
 #error "Separate PPWR object only; the board reader is read-only"
 #endif
+#if defined(ORCHARD_NESTED_POLL) && (!defined(ORCHARD_NESTED_PORT) || !defined(ORCHARD_PMU_POLL))
+#error "The nested poller requires its isolated nested port"
+#endif
 #if defined(ORCHARD_NESTED_PORT)
 #if !defined(ORCHARD_GP106_NESTED) || !defined(ORCHARD_PMU_PORT) || defined(ORCHARD_COLD_COPY) || \
-    defined(ORCHARD_PMU_HOST) || defined(ORCHARD_PMU_POLL) || defined(ORCHARD_PMU_DECODE) || \
+    defined(ORCHARD_PMU_HOST) || (defined(ORCHARD_PMU_POLL) != defined(ORCHARD_NESTED_POLL)) || \
+    defined(ORCHARD_PMU_DECODE) || defined(ORCHARD_ROUTE_PROBE) || \
     defined(ORCHARD_PMU_POST) || defined(ORCHARD_PMU_ROUTES) || defined(ORCHARD_COPY_CARD)
-#error "Separate nested port object only; no board owner, worker or copy path"
+#error "Separate nested port object only; no PCI writer, controller or copy path"
 #endif
 #elif defined(ORCHARD_GP106_NESTED) && (defined(ORCHARD_PMU_PORT) || defined(ORCHARD_COLD_COPY))
 #error "Do not attach the nested sequencer to a generic MMIO transport"

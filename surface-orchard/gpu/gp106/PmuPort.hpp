@@ -103,6 +103,30 @@ class PhysicalWords final {
 // release of the board or permission for a second attempt.
 template<class Bus>
 class Port final : private Transport {
+#ifdef ORCHARD_NESTED_POLL
+    template<class> friend class Poll;
+    uint8_t powerOffset=0;
+    uint32_t powerHeader=0;
+
+    Config pollingState() const {
+        constexpr Config no{false,0xffff,-1};
+        auto &p=d.pci;
+        if (powerOffset<0x40 || powerOffset>0xf8 || (powerOffset&3) ||
+            (powerHeader&255)!=1 || !alive() || p.isInactive()) return no;
+        const auto vendor=p.configRead32(kIOPCIConfigVendorID);
+        if (!alive() || vendor!=0x1c2010de) return no;
+        const auto sub=p.configRead32(kIOPCIConfigSubSystemVendorID);
+        if (!alive() || sub!=0x00241414) return no;
+        const auto revision=p.configRead32(kIOPCIConfigRevisionID);
+        if (!alive() || !endpoint(vendor,sub,revision,p.getBusNumber(),p.getDeviceNumber(),
+                                  p.getFunctionNumber()) || !alive()) return no;
+        const uint32_t pair=p.configRead32(kIOPCIConfigCommand);
+        if (uint16_t(pair)!=lease.command || ((pair>>16)&0xf910)!=0x10 || !alive() ||
+            p.configRead32(powerOffset)!=powerHeader || !alive() ||
+            (p.configRead16(uint8_t(powerOffset+4))&0x8003) || !alive()) return no;
+        return {true,uint16_t(pair),0};
+    }
+#endif
 #ifdef ORCHARD_PMU_DECODE
     template<class> friend class Poll;
     CommandBudget *outer=nullptr;

@@ -4944,6 +4944,44 @@ optional private window still goes only to the separate survey process.
 The fixture uses generated data; it did not reset, upload to, or run
 code on the GTX. This target is not a boot driver, CUDA or NVML.
 
+##### Nested polling
+
+**December 30, 24G720.** `NestedPoll.o` connects the separate stopped
+port to the [polling owner](../gpu/gp106/PmuPoll.hpp). It requires a
+retained, already-open provider with PCI command 0x402, delivery disabled,
+the dedicated mapper and the explicit DEVINIT-only grant. It cannot set
+the command, open the device, enable bus mastering or acknowledge a
+power transition. A stopped or interrupted poller cannot be reused.
+
+```sh
+bash scripts/build_gp106.sh nested-poll --nvgpu "$NVGPU"
+bash scripts/build_gp106.sh nested-poll-tsan --nvgpu "$NVGPU" --image "$PRIVATE_WINDOW"
+python3 -B tools/gp106_imports.py nested-poll "$BUILD/NestedPoll.o"
+```
+
+On the [generated PCI fixture](../tests/gp106_pmu_poll.inc), one
+two-clock run took 9,792 writes. The initial nested port integration
+also made 517,412 explicit configuration reads and 54,276 calls to
+`findPCICapability`. The [polling variant](../gpu/gp106/PmuIsolation.hpp)
+compares aligned command/status and capability header/control pairs,
+checks the PM location against the bounded capability walk at entry
+and exit, and checks its complete header and live PMCSR on each BAR
+state check. It also rejects PME status, PCIe errors and pending
+transactions. Same write sequence, **478,133 reads and two searches**.
+These are call counts, not elapsed time or a measurement of the Surface.
+
+Both sanitizer suites compared 39,152 writes with the pinned nvgpu
+reference over four clock policies. Eight additional writes close
+the MC and Falcon gates, two per run. The nested checks covered nine
+refusals and three interruptions, including a late lookup mismatch.
+The shared polling tests checked all 65,536 values of each of four
+control/status words, 23 refusals and 33 cutoffs, including concurrent
+revocation. Both nested builds matched the same object and 23 BootKC
+imports. The original `pmu-poll` build reproduced its existing pinned
+object and all 17 imports. The generated input never supplies a board pin. The
+optional real window remains in the survey process. No controller
+service, boot driver, GPU execution, NVML or CUDA result.
+
 #### Controller status
 
 ##### Wake and Join

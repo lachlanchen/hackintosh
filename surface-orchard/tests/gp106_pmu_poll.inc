@@ -73,7 +73,7 @@ static void checkIsolation() {
     c[0xb4/2]=0x11;
     c[0x68/2]=0x7805;
     c[0x78/2]=16; c[0x7a/2]=2;
-#ifdef ORCHARD_PMU_DECODE
+#if defined(ORCHARD_PMU_DECODE) || defined(ORCHARD_NESTED_POLL)
     // The old PCIe version word is now Device Status. A non-fatal
     // error in the relocated capability must block the cold owner.
     assert(!accept());
@@ -94,18 +94,101 @@ struct PollRig final : PowerRig {
         bar.pages[0].words[0x140/4]=chip.grants.stall=0;
         bar.pages[0].words[0x144/4]=chip.grants.nonstall=0;
         owner.loop=&loop;
+#ifdef ORCHARD_NESTED_POLL
+        assert(candidate.preos && !candidate.stoppedDevinitOnly);
+        candidate.preos=false;
+        candidate.stoppedDevinitOnly=true;
+        chip.control=16;
+        chip.releaseOnReset=true;
+#endif
     }
     Polled make() {
         return Polled(device,lease,candidate,chip.grants,loop,gate);
     }
 };
 
+#ifdef ORCHARD_NESTED_POLL
+static void checkNestedPoll(const Buffer &image) {
+    unsigned writes=0;
+    for (unsigned policy=0;policy<4;++policy) {
+        PollRig r(image);
+        if (!(policy&1)) r.chip.grants.subsystem=PC::leave;
+        if (!(policy&2)) r.chip.grants.block=PC::leave;
+        auto worker=r.make();
+        assert(worker.run().state==PP::completed && !r.locked &&
+               r.chip.starts==1 && r.chip.clears==1 && !r.chip.interrupts && !r.chip.mask &&
+               !r.chip.grants.stall && !r.chip.grants.nonstall && r.bar.calls==148);
+        Chip expected;
+        expected.save=true;
+        expected.grants.subsystem=r.chip.grants.subsystem;
+        expected.grants.block=r.chip.grants.block;
+        auto job=selected;
+        job.preos=false;
+        assert(expected.exercise(r.candidate.image,job).state==PP::completed);
+        // The PCI poller, unlike the reference sequence, must leave both
+        // interrupt gates closed. Compare those two final writes separately.
+        const auto n=expected.ops.size();
+        assert(r.trace.size()==n+4 && !std::memcmp(expected.ops.data(),r.trace.data(),n*4));
+        assert(r.trace[n]==0x180 && r.trace[n+1]==pp::pmuUnit &&
+               r.trace[n+2]==uint32_t(PO::clearMask) && r.trace[n+3]==UINT32_MAX);
+#ifdef ORCHARD_PMU_REFERENCE
+        Trace source;
+        assert(di::replay(r.candidate.image,false,first,source)==di::Result::traceComplete);
+        Words nv(source.words.size()+256);
+        assert(nvgpu_sequence(source.words.data(),source.words.size(),nv.data(),nv.size(),policy)==n &&
+               !std::memcmp(nv.data(),r.trace.data(),n*4));
+#endif
+        assert(r.pci.searches==2 && r.pci.reads<517412);
+        writes+=r.ops;
+    }
+    for (unsigned fault=0;fault<6;++fault) {
+        PollRig r(image);
+        switch (fault) {
+        case 0: r.candidate.stoppedDevinitOnly=false; break;
+        case 1: r.candidate.preos=true; break;
+        case 2: r.chip.control=0; break;
+        case 3: r.chip.interrupts=16; break;
+        case 4: r.chip.releaseOnReset=false; break;
+        case 5: r.chip.resetValue=1; break;
+        }
+        auto worker=r.make();
+        const auto state=worker.run().state;
+        assert((fault<4 ? state==PP::refused && !r.ops : state==PP::isolated && r.ops) &&
+               !r.chip.starts && !r.chip.clears && !r.locked);
+        if (fault<2) assert(!r.pci.reads && !r.bar.calls);
+        assert(worker.run().state==PP::refused);
+    }
+    for (unsigned fault=0;fault<6;++fault) {
+        PollRig r(image);
+        if (fault<2) r.pci.badSearch=fault+1;
+        if (fault==2) r.pci.power=0x8000;
+        if (fault==3) r.pci.capabilities[0x8a/2]=0x20;
+        if (fault==4) r.pci.capabilities[0x8a/2]=0x01;
+        if (fault==5) r.pci.capabilities[0x8a/2]=0x08;
+        auto worker=r.make();
+        const auto state=worker.run().state;
+        if (fault==1) assert(state==PP::isolated && r.chip.starts==1 && r.chip.clears==1);
+        else assert(state==PP::refused && !r.ops && !r.bar.calls);
+        assert(!r.locked && worker.run().state==PP::refused);
+    }
+    std::printf("Nested polling: %u writes with 8 cleanup writes, 9 refusals and 3 interruptions.\n",
+                writes);
+}
+#endif
+
 static void checkPowerPoll() {
     checkIsolation();
     IOMapper system;
     IOMapper::gSystem=&system;
+#ifdef ORCHARD_NESTED_POLL
+    const auto image=syntheticNested();
+    checkNestedPoll(image);
+    constexpr unsigned launches=1;
+#else
     Buffer image=romFixture(0,512,true,true,1);
     image.resize(0x90000,0xff);
+    constexpr unsigned launches=2;
+#endif
     Words checks,acquisitions,clears;
     unsigned finish=0,finalRead=0;
     {
@@ -113,17 +196,21 @@ static void checkPowerPoll() {
         auto worker=r.make();
         const auto out=worker.run();
         assert(out.state==PP::completed && out.transfer==di::Result::traceComplete);
-        assert(!r.locked && r.chip.clears==2 && r.chip.starts==2 && !r.chip.mask);
+        assert(!r.locked && r.chip.clears==launches && r.chip.starts==launches && !r.chip.mask);
         assert(!r.chip.grants.stall && !r.chip.grants.nonstall && !r.chip.interrupts);
         assert(r.pci.command==0x402 && !(r.pci.capabilities[0x6a/2]&1));
         for (unsigned i=0;i<r.ops;++i) if (r.trace[2*i]==uint32_t(PO::clear))
             clears.push_back(i);
-        assert(clears.size()==2 && r.trace[2*r.ops-4]==0x180 &&
+        assert(clears.size()==launches && r.trace[2*r.ops-4]==0x180 &&
                r.trace[2*r.ops-2]==uint32_t(PO::clearMask));
         checks=r.writeChecks;
         acquisitions=r.writeLocks;
         finish=r.locks;
         finalRead=r.pci.inspect;
+#ifdef ORCHARD_NESTED_POLL
+        std::printf("Nested poll: %u writes, %u guards, %u PCI reads, %u capability searches.\n",
+                    r.ops,r.locks,r.pci.reads,r.pci.searches);
+#endif
         assert(r.ops==checks.size() && checks.size()==acquisitions.size());
         assert(worker.run().state==PP::refused && r.locks==finish && r.pci.inspect==finalRead);
     }
@@ -160,7 +247,9 @@ static void checkPowerPoll() {
         assert(worker.run().state==PP::refused);
     }
     const auto last=unsigned(checks.size()-1);
-    for (auto i:{0u,3u,last/2,clears[0],clears[1],last-1,last}) {
+    Words cutoffs{0u,3u,last/2,clears.front(),last-1,last};
+    if (launches>1) cutoffs.push_back(clears.back());
+    for (auto i:cutoffs) {
         for (unsigned kind=0;kind<4;++kind) {
             PollRig r(image);
             auto worker=r.make();
@@ -210,6 +299,7 @@ static void checkPowerPoll() {
         assert(result.state==PP::isolated && r.chip.starts==1 && !r.chip.clears && !r.locked);
     }
     IOMapper::gSystem=nullptr;
-    std::puts("PPWR polling: 262144 control words, 23 refusals, 37 cutoffs. Synthetic PCI only.");
+    std::printf("PPWR polling: 262144 control words, 23 refusals, %zu cutoffs. Synthetic PCI only.\n",
+                cutoffs.size()*4+9);
 }
 }

@@ -206,7 +206,7 @@ void PowerBus::write(volatile uint32_t *p,uint32_t value) {
 }
 
 namespace {
-#ifdef ORCHARD_NESTED_PORT
+#if defined(ORCHARD_NESTED_PORT) && !defined(ORCHARD_NESTED_POLL)
 #include "gp106_nested_port.inc"
 #elif !defined(ORCHARD_PMU_POLL)
 static void checkPowerPort() {

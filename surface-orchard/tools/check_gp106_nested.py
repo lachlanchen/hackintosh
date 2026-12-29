@@ -11,7 +11,7 @@ import check_gp106_vbios as bios
 from compare_gp106_pascal import read_private
 
 
-def build(work, sanitizer, nvgpu, port_headers=None):
+def build(work, sanitizer, nvgpu, port_headers=None, *, poll=False):
     flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize="+sanitizer, "-fno-sanitize-recover=all"]
     cxx = ["/usr/bin/clang++", "-std=c++17", *flags, "-include", "gpu/gp106/NestedProfile.hpp"]
     reference = bios.nvgpu_reference(nvgpu, work, flags) if nvgpu else []
@@ -20,6 +20,10 @@ def build(work, sanitizer, nvgpu, port_headers=None):
     test = work/"fixture"
     port = (["-DORCHARD_PMU_PORT", "-DORCHARD_NESTED_PORT", "-I", port_headers,
              "-Ibuild/pascal-launch"] if port_headers else [])
+    if poll:
+        if not port_headers:
+            raise ValueError("The nested poller requires the host PCI fixture")
+        port.extend(["-DORCHARD_PMU_POLL", "-DORCHARD_NESTED_POLL"])
     subprocess.run([*cxx, *reference, *port, "-DORCHARD_PMU_SEQUENCE", "tests/gp106_vbios.cpp",
                     "gpu/gp106/Vbios.cpp", "gpu/gp106/Devinit.cpp", "gpu/gp106/PmuSequence.cpp",
                     "-Wl,-dead_strip", "-o", test],
@@ -57,12 +61,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sanitizer", choices=("address,undefined", "thread"))
     parser.add_argument("--port-headers", type=Path, help="Use the host-only PCI fixture headers")
+    parser.add_argument("--poll", action="store_true", help="Run through the message-disabled PCI owner")
     parser.add_argument("--nvgpu", type=Path, help="Pinned drivers/gpu/nvgpu source (generated data only)")
     parser.add_argument("--image", type=Path, help="Optional private 576 KiB capture for a counts-only survey")
     args = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     with tempfile.TemporaryDirectory() as tmp:
-        reader = build(Path(tmp), args.sanitizer, args.nvgpu, args.port_headers)
+        reader = build(Path(tmp), args.sanitizer, args.nvgpu, args.port_headers, poll=args.poll)
         check(reader, bytes(bios.BOARD_BYTES), matched=False)
         if args.image:
             try:

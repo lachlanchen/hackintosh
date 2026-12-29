@@ -972,7 +972,9 @@ int main(int argc, char **argv) {
 #ifdef ORCHARD_GP106_NESTED
     if (argc!=2 || std::strcmp(argv[1],"--nested")) return 77;
     checkNestedDriver();
-#ifdef ORCHARD_NESTED_PORT
+#ifdef ORCHARD_NESTED_POLL
+    checkPowerPoll();
+#elif defined(ORCHARD_NESTED_PORT)
     checkPowerPort();
 #endif
     return 0;
