@@ -974,6 +974,9 @@ int main(int argc, char **argv) {
     checkNestedDriver();
 #ifdef ORCHARD_NESTED_POLL
     checkPowerPoll();
+#ifdef ORCHARD_NESTED_DECODE
+    checkPowerDecode();
+#endif
 #elif defined(ORCHARD_NESTED_PORT)
     checkPowerPort();
 #endif

@@ -98,6 +98,7 @@ NESTED_OBJECT = "054e8f11f4ef32936a90e3990aef5aac22bd8254799b59a954bfe455961b8a8
 NESTED_PMU_OBJECT = "72ba19352d94215e9101e612dfd6b4d02d8c7ba7ebb3dad62fc0db629c86bc78"
 NESTED_PORT_OBJECT = "f1414a789b076d5c376484395031ae46dc26a7081bfdf4eb69210e01b1a7268a"
 NESTED_POLL_OBJECT = "4d048979dfce66e0e4d5bbfa9ae28a849ddb85d8de08976bddeffd92cccf3903"
+NESTED_DECODE_OBJECT = "0c0376fe744eaecbf0a60a44d02ec5e51f0814f0c630e9a3867a062322059312"
 COLD_SERVICE_ADDITIONS = "92e91b03df9b1e8e5c4fc6b32bff2cb3175c89bfb54da8b105a86be210b0a326"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
@@ -266,10 +267,13 @@ def verify_cold_surface(path, *, build=False):
     _service(path, "Surface callback service", "ColdSurfaceDriver.o", COLD_SURFACE_OBJECT, build)
 
 
-def verify_nested(path, *, build=False, power=False, port=False, poll=False):
+def verify_nested(path, *, build=False, power=False, port=False, poll=False, decode=False):
     names = FALCON_IMPORTS | {"_SHA256_Init", "_SHA256_Update", "_SHA256_Final"}
     owners = {name: "com.apple.kpi.libkern" for name in names}
-    if poll:
+    if decode:
+        owners.update(PMU_DECODE_IMPORTS)
+        role, name, pin = "nested PPWR decode", "NestedDecode.o", NESTED_DECODE_OBJECT
+    elif poll:
         owners.update(PMU_HOST_IMPORTS)
         role, name, pin = "nested PPWR polling", "NestedPoll.o", NESTED_POLL_OBJECT
     elif port:
@@ -537,6 +541,8 @@ if __name__ == "__main__":
         verify_nested(args.bundle, port=True, build=args.mode=="nested-port-build")
     elif args.mode in ("nested-poll", "nested-poll-build"):
         verify_nested(args.bundle, poll=True, build=args.mode=="nested-poll-build")
+    elif args.mode in ("nested-decode", "nested-decode-build"):
+        verify_nested(args.bundle, decode=True, build=args.mode=="nested-decode-build")
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

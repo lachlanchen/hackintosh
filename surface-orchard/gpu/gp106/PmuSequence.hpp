@@ -9,12 +9,15 @@
 #if defined(ORCHARD_NESTED_POLL) && (!defined(ORCHARD_NESTED_PORT) || !defined(ORCHARD_PMU_POLL))
 #error "The nested poller requires its isolated nested port"
 #endif
+#if defined(ORCHARD_NESTED_DECODE) && (!defined(ORCHARD_NESTED_POLL) || !defined(ORCHARD_PMU_DECODE))
+#error "Nested PCI decode requires the isolated nested poller"
+#endif
 #if defined(ORCHARD_NESTED_PORT)
 #if !defined(ORCHARD_GP106_NESTED) || !defined(ORCHARD_PMU_PORT) || defined(ORCHARD_COLD_COPY) || \
     defined(ORCHARD_PMU_HOST) || (defined(ORCHARD_PMU_POLL) != defined(ORCHARD_NESTED_POLL)) || \
-    defined(ORCHARD_PMU_DECODE) || defined(ORCHARD_ROUTE_PROBE) || \
+    (defined(ORCHARD_PMU_DECODE) != defined(ORCHARD_NESTED_DECODE)) || defined(ORCHARD_ROUTE_PROBE) || \
     defined(ORCHARD_PMU_POST) || defined(ORCHARD_PMU_ROUTES) || defined(ORCHARD_COPY_CARD)
-#error "Separate nested port object only; no PCI writer, controller or copy path"
+#error "Separate nested port only; no generic writer, controller or copy path"
 #endif
 #elif defined(ORCHARD_GP106_NESTED) && (defined(ORCHARD_PMU_PORT) || defined(ORCHARD_COLD_COPY))
 #error "Do not attach the nested sequencer to a generic MMIO transport"

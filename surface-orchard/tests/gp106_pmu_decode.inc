@@ -118,8 +118,14 @@ static bool coldBudget(const Buffer &image,const Words &locks) {
 static void checkPowerDecode() {
     IOMapper system;
     IOMapper::gSystem=&system;
+#ifdef ORCHARD_NESTED_DECODE
+    const auto image=syntheticNested();
+    constexpr unsigned launches=1;
+#else
     auto image=romFixture(0,512,true,true,1);
     image.resize(0x90000,0xff);
+    constexpr unsigned launches=2;
+#endif
     const Words complete{0x400,0x402,0x400,0};
     unsigned writes=0;
     Words locks;
@@ -149,7 +155,12 @@ static void checkPowerDecode() {
         assert(after.posted==0x102 && after.mc==0x2030112c && after.pb==10);
         assert(!std::memcmp(after.devices,r.p.bar.pages[5].words+0x700/4,sizeof(after.devices)));
 #endif
-        assert(!r.p.pci.command && r.p.chip.starts==2 && r.p.chip.clears==2);
+        assert(!r.p.pci.command && r.p.chip.starts==launches && r.p.chip.clears==launches);
+#ifdef ORCHARD_NESTED_DECODE
+        assert(r.p.pci.searches==10 && !r.p.chip.mask && !r.p.chip.interrupts && r.p.bar.calls==148);
+        if (!kind) std::printf("Nested decode: %u PCI reads for 4 changes and %u power checks.\n",
+                               r.p.pci.reads,r.p.pci.searches);
+#endif
         assert(r.p.ops && (!writes || writes==r.p.ops));
         writes=r.p.ops;
         if (!kind) locks=r.p.writeLocks;
@@ -157,6 +168,27 @@ static void checkPowerDecode() {
         assert(worker.run().state==PP::refused && r.transitions==complete);
     }
     assert(locks.size()==writes && coldBudget(image,locks));
+#ifdef ORCHARD_NESTED_DECODE
+    for (unsigned failure=1;failure<=10;++failure) {
+        ColdRig r(image);
+        r.p.pci.badSearch=failure;
+        auto worker=r.make();
+        const auto state=worker.run().state;
+        assert(state==(failure==1 ? PP::refused : PP::isolated));
+        const unsigned count=failure<=4 ? failure/2 : failure<=6 ? 2 : (failure-2)/2;
+        assert(r.transitions==Words(complete.begin(),complete.begin()+count));
+        assert(r.p.pci.searches==failure && r.p.ops==(failure>5 ? writes : 0));
+        assert(!r.p.locked && worker.run().state==PP::refused && r.p.pci.searches==failure);
+    }
+    for (unsigned i=0;i<2;++i) {
+        ColdRig r(image);
+        if (i) r.p.candidate.preos=true;
+        else r.p.candidate.stoppedDevinitOnly=false;
+        auto worker=r.make();
+        assert(worker.run().state==PP::refused && r.transitions.empty() && !r.p.pci.reads && !r.p.ops);
+    }
+    std::puts("Nested decode: 10 power-search mismatches and 2 non-DEVINIT approvals stopped.");
+#endif
 #ifdef ORCHARD_PMU_POST
     verifyPost(image,writes);
 #ifdef ORCHARD_PMU_ROUTES

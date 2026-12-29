@@ -125,6 +125,10 @@ class Poll final : private Authority {
             !live(checking)) return false;
 #ifdef ORCHARD_PMU_DECODE
         if (seeded) {
+#ifdef ORCHARD_NESTED_DECODE
+            if (!commandLock || !powerOffset || !powerHeader ||
+                d.pci.configRead16(kIOPCIConfigCommand)!=Isolation::command || !live(checking)) return false;
+#endif
             if (!pci.matches(d.pci,true)) return false;
         } else
 #endif
@@ -216,6 +220,12 @@ public:
         const bool granted=ready && live(checking);
         __atomic_store_n(&phase,granted ? active : closed,__ATOMIC_RELEASE);
         IOSimpleLockUnlock(&gate);
+#ifdef ORCHARD_NESTED_DECODE
+        // The enclosing owner already changed PCI command twice. Do not
+        // park against a different endpoint after a failed handoff.
+        if (seeded && !granted)
+            return {Progress::isolated,vbios::devinit::Result::badReceipt};
+#endif
         if (!granted) return refused;
 
         Port<Bus> port(d,lease,*this);

@@ -4982,6 +4982,40 @@ object and all 17 imports. The generated input never supplies a board pin. The
 optional real window remains in the survey process. No controller
 service, boot driver, GPU execution, NVML or CUDA result.
 
+##### Nested PCI decode
+
+**December 30, 24G720.** The isolated [decode owner](../gpu/gp106/PmuDecode.hpp)
+can now take a stopped, nested DEVINIT-only approval through the
+previous [nested polling](#nested-polling) path from PCI command zero.
+It still requires an open provider, matching BAR and mapper, stable
+power and a separately supplied approval. It cannot supply any of them.
+
+The only command sequence is `0 -> 0x400 -> 0x402 -> 0x400 -> 0`.
+Disable INTx before opening memory decode and close decode first on
+return. No bus mastering, I/O enable, interrupt acknowledgement, or
+write to the adjacent PCI status register. At each configuration edge
+compare the PCI capability walk with the power location reported by the
+provider. Repeat at the handoff to polling and at completion. Losing
+the device during handoff after an attempted write is **isolated**,
+not a clean refusal or permission to write a cleanup command.
+
+```sh
+bash scripts/build_gp106.sh nested-decode --nvgpu "$NVGPU"
+bash scripts/build_gp106.sh nested-decode-tsan --nvgpu "$NVGPU" --image "$PRIVATE_WINDOW"
+python3 -B tools/gp106_imports.py nested-decode "$BUILD/NestedDecode.o"
+```
+
+Two builds matched the same object with 26 BootKC imports. Both
+sanitizers exercised the [synthetic configuration owner](../tests/gp106_pmu_decode.inc)
+with and without MSI-X. Each run completed 9,792 PPWR writes and
+four configuration transitions. The four-capability run made 478,287
+PCI reads and ten power searches. Tests covered all ten mismatched
+searches, two wrong approvals, 30 initial refusals, 48 interrupted
+transitions, nine clock cutoffs, shadow changes, failed unmap and
+concurrent revocation. The optional saved window was still only input
+to a separate survey. No trusted board firmware, PRE_OS, service,
+hardware write, VRAM access or GPU computation is implied by the test.
+
 #### Controller status
 
 ##### Wake and Join

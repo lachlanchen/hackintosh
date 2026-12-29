@@ -33,7 +33,7 @@ class Decode final {
         return true;
     }
 #endif
-#ifdef ORCHARD_COLD_JOB
+#if defined(ORCHARD_COLD_JOB) && !defined(ORCHARD_NESTED_DECODE)
     template<class> friend class orchard::pascal::copy::ColdJob;
     // The worker has returned. An initial refusal is not evidence
     // that this open can be returned to the bus owner.
@@ -60,9 +60,36 @@ class Decode final {
         vbios::Layout layout{};
         vbios::devinit::Plan plan{};
         return vbios::inspect(a.image,layout)==vbios::Result::layoutOnly && !layout.primary.offset &&
-               layout.version==a.version && bool(layout.preos.code.bytes)==a.preos &&
+               layout.version==a.version &&
+#ifdef ORCHARD_NESTED_DECODE
+               a.stoppedDevinitOnly && !a.preos && layout.preos.code.bytes &&
+#else
+               bool(layout.preos.code.bytes)==a.preos &&
+#endif
                vbios::devinit::size(a.image,a.hwcfg,a.preos,plan)==vbios::devinit::Result::fits;
     }
+#ifdef ORCHARD_NESTED_DECODE
+    // Decode edges use the OS capability search as well as the captured
+    // header. Only the inner port may poll the fixed position directly.
+    Config pollingState() {
+        constexpr Config no{false,0xffff,-1};
+        auto &p=work.d.pci;
+        if (!live() || !work.owns()) return no;
+        const auto vendor=p.configRead32(kIOPCIConfigVendorID);
+        if (!live() || vendor!=0x1c2010de) return no;
+        const auto sub=p.configRead32(kIOPCIConfigSubSystemVendorID);
+        if (!live() || sub!=0x00241414) return no;
+        const auto revision=p.configRead32(kIOPCIConfigRevisionID);
+        if (!live() || !endpoint(vendor,sub,revision,p.getBusNumber(),p.getDeviceNumber(),
+                                  p.getFunctionNumber()) || !live()) return no;
+        const uint32_t pair=p.configRead32(kIOPCIConfigCommand);
+        const auto phase=__atomic_load_n(&work.phase,__ATOMIC_ACQUIRE);
+        if (uint16_t(pair)!=work.pci.expected || ((pair>>16)&0xf918)!=0x10 ||
+            (phase!=work.fresh && phase!=work.closed) || !live() || !work.confirmPower(phase) ||
+            !live() || !work.owns()) return no;
+        return {true,uint16_t(pair),0};
+    }
+#endif
     Config state(uint64_t generation,uint32_t base) {
         auto &d=work.d;
 #include "BarState.inc"
