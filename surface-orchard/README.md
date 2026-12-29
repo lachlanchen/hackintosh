@@ -32,6 +32,16 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
+**December 29: [Port results and Host trial](docs/FUSION.md#host).**
+Native Wi-Fi was on before login. After a later [traffic interruption](docs/NATIVE-WIFI.md#association-without-traffic),
+a rejoin restored six of six Marvell-bound HTTPS samples. Both
+enhanced camera formats were available on demand. The internal Bluetooth
+controller appeared, but macOS did not power it on. Host changes the
+USB compatibility match only. The [deferred-login update](docs/NATIVE-WIFI.md#deferred-login)
+is installed for plain boot and USB Work with verified rollback copies.
+It still needs a daily boot test. Manual diagnostics and archived boot
+profiles do not acquire automatic startup from this change.
+
 **December 27: [plain-boot radio startup verified](docs/NATIVE-WIFI.md#station-readiness).**
 The updated helper waited through a console change and published native
 Wi-Fi at 51 seconds. Apple's switch was on. Six of six HTTPS requests
@@ -72,8 +82,8 @@ creating AWDL. **No AirDrop or Universal Clipboard transfer verified.**
 experiment, not a daily driver or an internal EFI update. The separate
 [plain firmware startup fix](docs/NATIVE-WIFI.md#station-readiness)
 has not been installed. The next [plain boot after Twin](docs/NATIVE-WIFI.md#deferred-login)
-timed out waiting for login before either radio started. The deferred
-login candidate passed build and policy checks, not a physical boot.
+timed out waiting for login before either radio started. The December 29
+installation addresses that wait, not a failed firmware transfer.
 
 On the [Work boot](docs/NATIVE-WIFI.md#early-usb-startup), Wi-Fi
 published at 103 seconds and passed a bound HTTPS request. The owner

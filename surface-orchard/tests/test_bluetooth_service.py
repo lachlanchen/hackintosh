@@ -13,7 +13,7 @@ import surface_bluetooth as hci
 
 class BluetoothServiceTests(unittest.TestCase):
     def test_port_rejects_wrong_or_reenumerated_legacy_device(self):
-        def sample(n, vendor=hci.LEGACY_VENDOR):
+        def sample(n, vendor=hci.LEGACY_VENDOR, *, compat=False):
             child = dict(IOObjectClass="IOUSBHostInterface", bInterfaceNumber=0, bConfigurationValue=1,
                          bInterfaceClass=224, bInterfaceSubClass=1, bInterfaceProtocol=1)
             common = hci.MATCH | hci.PROPERTIES | {"USB Product Name":hci.PRODUCT,
@@ -23,9 +23,16 @@ class BluetoothServiceTests(unittest.TestCase):
                                  IORegistryEntryChildren=[child,child | {"bInterfaceNumber":1}])
             alias = common | dict(IOObjectClass="AppleUSBDevice", IORegistryEntryID=n+1,
                                   AppleUSBAlternateServiceRegistryID=n, kUSBProductString=hci.PRODUCT, idVendor=vendor)
+            if compat:
+                host.update({"idVendor":hci.LEGACY_VENDOR, "kUSBProductString":hci.PRODUCT})
+                for view in (host, alias):
+                    view.update({hci.MARKER:hci.HOST_MARKER, hci.ORIGINAL:0x1286})
             return [[dict(IOObjectClass="AppleUSB20XHCIPort", IORegistryEntryName="HS06",
                           UsbConnector=255,locationID=hci.PORT,IORegistryEntryChildren=[host])], [alias]]
         for initial, final, queries, rc in ((sample(3),sample(3),1,0), (sample(3),sample(5),1,77),
+                                            (sample(3,compat=True),sample(3,compat=True),1,0),
+                                            (sample(3,compat=True),sample(5,compat=True),1,77),
+                                            (sample(3,0x1286,compat=True),[],0,77),
                                             (sample(3),sample(3,0x1286),1,77), (sample(3,0x1286),[],0,77)):
             with patch("check_airdrop.registry", side_effect=initial+final), \
                  patch("check_airdrop.powered_controller", return_value=23) as power, \

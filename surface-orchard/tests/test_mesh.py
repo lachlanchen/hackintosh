@@ -15,6 +15,33 @@ import stage_wireless
 
 
 class MeshProfile(unittest.TestCase):
+    def test_host_alias_keeps_physical_match_and_only_changes_one_file(self):
+        bt = mesh.bt
+        source = {str(i): "same" for i in range(391)} | {bt.PLIST: sha256(bt.payload()).hexdigest()}
+        raw = bt.payload(composite=True, host=True)
+        expected = source | {bt.PLIST: sha256(raw).hexdigest()}
+        with patch.object(mesh, "START_TREE", mesh.fingerprint(source)), \
+             patch.object(mesh, "HOST_TREE", mesh.fingerprint(expected)):
+            self.assertEqual(combo.project(source, host=True), (expected, raw))
+            self.assertRaises(ValueError, combo.project, expected, host=True)
+            self.assertRaises(ValueError, combo.project, source, host=True, port=True)
+        self.assertRaises(ValueError, bt.payload, host=True)
+        self.assertRaises(ValueError, bt.payload, host=True, twin=True, composite=True)
+        p = plistlib.loads(raw)["IOKitPersonalities"]
+        alias = {bt.MARKER:bt.HOST_MARKER, bt.ORIGINAL:bt.MATCH["idVendor"], "idVendor":bt.LEGACY_VENDOR}
+        for name in ("internal HCI", "legacy HCI"):
+            row = p["Surface Book 2 " + name]
+            self.assertTrue(bt.MATCH.items() <= row.items())
+            self.assertEqual(row["IOProviderMergeProperties"], alias)
+        for name in ("HS06 host configuration", "inherited legacy HCI"):
+            row = p["Surface Book 2 " + name]
+            self.assertTrue((bt.MATCH | {"idVendor":bt.LEGACY_VENDOR}).items() <= row.items())
+            match = bt.PROPERTIES | {"USB Product Name":bt.PRODUCT, "kUSBProductString":bt.PRODUCT}
+            if name == "HS06 host configuration":
+                match.update(alias)
+            self.assertEqual(row["IOPropertyMatch"], match)
+        self.assertEqual(stage_wireless.desktop("host.cfg"), (mesh.HOST, mesh.check_host))
+
     def test_port_changes_legacy_vendor_not_host_or_product(self):
         bt = mesh.bt
         source = {str(i): "same" for i in range(391)} | {bt.PLIST: sha256(bt.payload()).hexdigest()}
@@ -99,6 +126,25 @@ class MeshProfile(unittest.TestCase):
         host["idVendor"] = bt.LEGACY_VENDOR
         self.assertNotIn(bt.selection(ports), bt.KNOWN)
         self.assertEqual(bt.legacy_label(ports, [alias]), "unconfirmed")
+        self.assertFalse(bt.physical_or_marked(host))
+        host.update({bt.MARKER:bt.HOST_MARKER, "kUSBProductString":bt.PRODUCT})
+        self.assertTrue(bt.physical_or_marked(host))
+        self.assertEqual(bt.selection(ports), "unconfirmed")
+        host[bt.ORIGINAL] = 0x1286
+        self.assertEqual(bt.selection(ports), "host")
+        self.assertEqual(bt.legacy_label(ports, [alias]), "unconfirmed")
+        alias.update({bt.MARKER:bt.HOST_MARKER, bt.ORIGINAL:0x1286})
+        self.assertEqual(bt.legacy_label(ports, [alias]), "host-compatible")
+        for bad in ({bt.ORIGINAL:bt.LEGACY_VENDOR}, {"idVendor":0x1286}, {"Built-In":False},
+                    {"USB Product Name":bt.HCI}, {"AppleUSBAlternateServiceRegistryID":2}):
+            self.assertEqual(bt.legacy_label(ports, [alias | bad]), "unconfirmed")
+        with patch("camera_runtime.registry", side_effect=[ports,[alias]] * 3):
+            self.assertRaises(ValueError, mesh.defaults.start_variant, variants)
+            variants.append((mesh.HOST,392,mesh.HOST_TREE))
+            self.assertRaises(ValueError, mesh.defaults.start_variant, variants[::-1])
+            self.assertEqual(mesh.defaults.start_variant(variants), variants)
+        ports[0]["UsbConnector"] = 0
+        self.assertEqual(bt.selection(ports), "unconfirmed")
 
     def test_combo_changes_only_one_codeless_plist(self):
         bt = mesh.bt
@@ -149,7 +195,7 @@ class MeshProfile(unittest.TestCase):
                                                               "auto_station_family":"start.cfg"}))
         with patch("camera_runtime.registry", return_value=[]), patch("surface_bluetooth.selection") as match:
             for kind, label in (("composite","combo.cfg"), ("twin","twin.cfg"), ("port","port.cfg"),
-                                ("selected","start.cfg")):
+                                ("host","host.cfg"), ("selected","start.cfg")):
                 match.return_value = kind
                 self.assertTrue(surface_orchard.start_label().startswith(label))
             match.return_value = "selected"

@@ -1,11 +1,13 @@
 # Surface Orchard daily-use checkpoint
 
-**December 28 update:** The latest plain boot [timed out before the
-radio claim](NATIVE-WIFI.md#deferred-login). Neither built-in radio
-started and the Apple Bluetooth service failed verification. The earlier
-passes below are historical. Leave the independent adapter connected.
-The deferred-login fix is built, not installed. Never remove pending
-directories to force another attempt.
+**December 29 update:** On [Port](FUSION.md#host), native Wi-Fi was on
+before login and passed bound HTTPS. Bluetooth was off. Both enhanced
+color cameras were registered, not capture-tested. The last plain boot
+[timed out before the radio claim](NATIVE-WIFI.md#deferred-login) and
+Apple's Bluetooth service failed verification. The new waiting policy is
+installed for plain and USB Work, not tested on a new boot. Leave the
+independent adapter connected. Never remove pending directories to force
+another attempt.
 
 macOS 15.7.7 (24G720), Surface Book 2 15-inch. The [normal station
 pair](NATIVE-WIFI.md#normal-station-recovery) has been installed and
@@ -57,6 +59,17 @@ also defaults to that loader. Pressing A selects manual diagnostics,
   No daily infrared stream. Keep the emitter off.
 
 ## Pre-login Wi-Fi
+
+**Port, December 29.** The v2 helper observed the native interface about
+25.6 seconds into boot and found power already on at 25.7 seconds. No
+additional power request was necessary. The Marvell link on channel 36
+passed HTTPS before and after Bluetooth diagnostics. On plain and Work
+the new [login wait](NATIVE-WIFI.md#deferred-login) handles an incomplete
+previous attempt. That path intentionally waits for an active user; it
+does not override the earlier startup guard or force pre-login attachment.
+Later on Port, [traffic stopped despite an active link](NATIVE-WIFI.md#association-without-traffic).
+The station reached its gateway again after a Wi-Fi toggle and a saved
+network request. The pre-login job is not a connection watchdog.
 
 **Twin, December 28.** The original job ended about 19 seconds after
 boot, before driver initialization at about 21 seconds. The Wi-Fi
@@ -121,6 +134,14 @@ and HTTPS. To remove the two reviewed files for the next boot, use
 `python3 -B tools/boot_power.py rollback`. The login menu stays installed.
 
 ## Bluetooth at boot
+
+**December 29, Port.** Both HS06 interfaces appeared. The Apple service
+passed verification, but still rejected the Marvell device after seeing
+the physical vendor ID. An off controller prevents testing AirPods and
+Instant Hotspot. [Host](FUSION.md#host) is a separate USB trial, not a
+change to the plain boot driver. The signed Orchard Hotspot build 8
+probe saw the active station and independent route. No switch to the
+phone was attempted.
 
 **December 27.** There are three distinct checks: the shared station
 must start for the original USB device to appear, macOS must select the

@@ -4,6 +4,7 @@ import plistlib
 import subprocess
 
 from audit_hardware import nodes, registry
+from surface_bluetooth import physical_or_marked
 
 
 def report(pci, usb, interfaces, details=()):
@@ -13,7 +14,7 @@ def report(pci, usb, interfaces, details=()):
     drivers = [n for n in subtree if n.get("IOObjectClass") == "MarvellW8897Controller"]
     by_id = {n["IORegistryEntryID"]: n for n in details if "IORegistryEntryID" in n}
     props = [by_id.get(n.get("IORegistryEntryID"), n) for n in drivers]
-    radios = [n for n in usb if n.get("idVendor") == 0x1286 and n.get("idProduct") == 0x204c]
+    radios = [n for n in usb if physical_or_marked(n)]
     names = {n.get(key) for n in subtree for key in ("IOBSDName", "BSD Name")
              if isinstance(n.get(key), str)}
     return {

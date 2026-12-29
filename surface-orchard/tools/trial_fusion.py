@@ -152,8 +152,9 @@ def observe(login, *, board_reference=None):
     cards = registry("-c","MarvellW8897Controller",2)
     steps = next_steps(row,cards)
     if steps[0]!="measure-clock":
-        require(not any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c
-                        for n in registry("-c","IOUSBHostDevice",1)), "Unexpected active Bluetooth radio")
+        from surface_bluetooth import physical_or_marked
+        require(not any(map(physical_or_marked, registry("-c","IOUSBHostDevice",1))),
+                "Unexpected active Bluetooth radio")
     require(not camera_clients_present() and no_legacy_service(registry) and route_present() and
             b"AC Power" in run("/usr/bin/pmset","-g","ps") and registry("-c","IntelAccelerator",1),
             "Require closed cameras, independent en1, AC and the Intel panel")

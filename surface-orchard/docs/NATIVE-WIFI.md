@@ -1320,6 +1320,33 @@ Only `enable` instead of `review` installs. To restore only the original
 USB login timing use `python3 -B tools/early_station.py --usb rollback`.
 Neither action reloads the job.
 
+### Association without traffic
+
+**December 29, Port, binding-18.** After earlier successful requests on
+channel 36, two bound HTTPS probes failed at TCP on the same recorded
+join. The Apple interface still showed power, service, station mode and
+an active link. IPv4 was still assigned. The station's scoped IPv4
+gateway had an incomplete ARP record and a reject route. Gateway probes
+on that interface received no reply. At the same time the separate
+adapter reached its own gateway and returned HTTP 200 from Apple.
+This does not identify where packets were lost.
+
+With that separate adapter primary, one macOS Wi-Fi off/on cycle
+completed. Both power transitions were confirmed. No automatic rejoin
+was observed during the initial wait. An undirected scan returned six
+results. A request for the previously saved network, without passing
+credentials, was followed by another recorded association, IPv4 and a
+gateway reply. No firmware reload, default route change or reboot.
+Six HTTPS samples over two minutes on that second association all
+returned HTTP 200 with the matching Marvell source IPv4 address.
+This is a recovery observation, not proof the intermittent loss is fixed.
+
+On a failed bound request, `./orchard wifi-link --https` now checks the
+station's scoped default gateway and ARP cache. It reports an incomplete
+entry only for the same link, address, interface and unchanged gateway.
+It never prints the gateway, pings it, disconnects or retries. Do not
+automate a power cycle from an ARP observation.
+
 ### Deferred login
 
 **December 28, 24G720, physical internal boot after Twin.** Binding-12,
@@ -1339,7 +1366,13 @@ grant a second attempt. Bluetooth service verification failed on plain
 boot; [plugin isolation](references/STALLS.md#bluetooth-plugin-isolation)
 is separate. No retry, pairing reset or changes to the internal EFI.
 
-**Candidate only.** In the pending-guard case, [StationLogin](../radio/StationLogin.swift)
+**December 29, installed on 24G720; next daily boot untested.** From
+the physical [Port desktop](FUSION.md#host), both signed binding-12
+helpers and their pinned v4 rollback copies passed readback. Both
+pending guards were retained. No reload or second firmware request.
+The earlier refusal below was on plain boot, not this Port session.
+
+In the pending-guard case, [StationLogin](../radio/StationLogin.swift)
 waits up to the first hour of uptime for two matching user console
 observations before starting the 180 s hardware budget. It stops on
 system wake or a changed user and rechecks before claiming and before

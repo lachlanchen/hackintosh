@@ -28,6 +28,34 @@ def default_port():
     return ports[0] if len(ports) == 1 and re.fullmatch(rb"[a-z]+[0-9]+", ports[0]) else None
 
 
+def unresolved_gateway(name):
+    """Read only the station's IPv4 default and cache, never the backup route."""
+    if not re.fullmatch(r"en[0-9]{1,13}", name):
+        return False
+
+    def read(*argv):
+        return subprocess.check_output(argv, stderr=subprocess.DEVNULL, timeout=3)
+
+    def gateway():
+        route = read("/sbin/route", "-n", "get", "-ifscope", name, "default")
+        if re.findall(rb"^[ \t]*interface:[ \t]+(\S+)[ \t]*$", route, re.M) != [name.encode()]:
+            return None
+        value, = re.findall(rb"^[ \t]*gateway:[ \t]+(\S+)[ \t]*$", route, re.M)
+        address = IPv4Address(value.decode("ascii"))
+        if not (address.is_multicast or address.is_unspecified or address.is_loopback):
+            return str(address)
+
+    try:
+        ip = gateway()
+        if not ip:
+            return False
+        row = read("/usr/sbin/arp", "-n", "-i", name, ip).strip()
+        expected = f"? ({ip}) at (incomplete) on {name} ifscope".encode()
+        return row in (expected, expected + b" [ethernet]") and gateway() == ip
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
 def ipv4(name):
     try:
         output = subprocess.check_output(["/usr/sbin/ipconfig", "getifaddr", name],
@@ -213,6 +241,10 @@ def _transfer(original, address, route=None, generation=None):
                 return 77
             if result.returncode or not current():
                 print(f"Could not verify Marvell IPv4 HTTPS on a stable interface at sample {index}.")
+                if (result.returncode and route is not None and current() and
+                        unresolved_gateway(name) and current()):
+                    print("Wi-Fi still associated, but the station gateway ARP entry is incomplete. "
+                          "No power or connection change requested.")
                 return 77
             print(f"Apple HTTPS {index}/{len(schedule)}: HTTP 200 via the Marvell port with matching local IPv4.",
                   flush=True)

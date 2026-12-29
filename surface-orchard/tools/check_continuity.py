@@ -14,7 +14,7 @@ import bluetooth_health
 import check_airdrop as peer
 import check_bluetooth as bt
 from apple_preference import boolean
-from surface_bluetooth import KNOWN, selection
+from surface_bluetooth import KNOWN, LABELS, legacy_label, port_identity, selection
 
 PREF = Path("/Library/Preferences/com.apple.MobileBluetooth.debug.plist")
 AGENTS = ("com.apple.sharingd", "com.apple.rapportd", "com.apple.coreservices.useractivityd")
@@ -451,13 +451,24 @@ def observe(*, events=False, handoff_only=False):
         return link, pair, (claim, owner, data.get("auto_late") is True), nodes[0]
 
     def usb():
-        return selection(peer.registry("-c", "AppleUSBHostPort", 2))
+        ports = peer.registry("-c", "AppleUSBHostPort", 3)
+        profile = selection(ports)
+        if profile not in KNOWN:
+            return None
+        if profile not in ("host", "port"):
+            return (profile, None)
+        # An alias can survive a failed controller selection. Require the
+        # reciprocal USB view and the same device throughout observation.
+        if legacy_label(ports, peer.registry("-c", "IOUSBDevice", 1)) != LABELS[profile]:
+            return None
+        pair = port_identity(ports)
+        return (profile, pair) if pair else None
 
     boot, _, visible, service = bt.sample()
     healthy = bool(boot) and bluetooth_health.check(boot)
     original = station()
     port = usb()
-    check_power = healthy and visible and port in KNOWN
+    check_power = healthy and visible and port is not None
     powered = peer.powered_controller() if check_power else None
     first = listeners() if handoff_only else None
     processes = agents()
@@ -471,9 +482,9 @@ def observe(*, events=False, handoff_only=False):
     history = startup(service.pid) if events and check_power and service.running else None
     early = peer_startup(boot, original[0][0]) if events and original[0] and not handoff_only else None
     later, _, present, current = bt.sample()
-    stable = bool(boot and later == boot and visible and present and powered and
-                  service == current and current.running and current.pid > 1 and
-                  port == usb() and powered == peer.bluetooth_identity())
+    same_service = (check_power and boot == later and present and service == current
+                    and current.running and current.pid > 1 and port == usb())
+    stable = bool(same_service and powered and powered == peer.bluetooth_identity())
     if not healthy:
         print("Bluetooth power not queried: system service health check failed.")
     elif not check_power:
@@ -481,8 +492,6 @@ def observe(*, events=False, handoff_only=False):
     else:
         print("Stable powered Surface Bluetooth:", stable)
     if events and check_power:
-        same_service = (boot == later and present and service == current and current.running
-                        and current.pid > 1 and port == usb())
         if same_service and history:
             setup = [key for key in STARTUP_EVENTS if history.get(key)]
             if setup:

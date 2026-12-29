@@ -15,10 +15,13 @@ COMPOSITE = "com.apple.driver.usb.AppleUSBHostCompositeDevice"
 COMBO_MARKER = "hs06-composite-v1"
 TWIN_MARKER = "hs06-twin-v1"
 PORT_MARKER = "hs06-port-v1"
-# USB vendor for the generic CSR dongle route, legacy registry view only.
+HOST_MARKER = "hs06-host-v1"
+# Registry compatibility value for the generic USB transport.
 # Never use this value to identify an actual device, load firmware or open USB.
 LEGACY_VENDOR = 0x0a12
-KNOWN = ("original", "selected", "composite", "twin", "port")
+KNOWN = ("original", "selected", "composite", "twin", "port", "host")
+LABELS = {"twin":"matched", "port":"legacy-compatible", "host":"host-compatible"}
+ORIGINAL = "OrchardPhysicalVendor"
 CONFIGURED = "configuration 1, HCI and audio present"
 
 
@@ -35,7 +38,7 @@ def plugin_loaded(output):
     return bool(rows)
 
 
-def payload(*, composite=False, twin=False, port=False):
+def payload(*, composite=False, twin=False, port=False, host=False):
     # Codeless. Match the observed internal device, not Bluetooth devices in
     # general. Do not change hardware descriptors, entitlements or power.
     name = BUNDLE.split(".")[0]
@@ -44,8 +47,8 @@ def payload(*, composite=False, twin=False, port=False):
                        IOPropertyMatch=PROPERTIES | {"USB Product Name":PRODUCT},
                        IOProviderMergeProperties={"USB Product Name":HCI,MARKER:"hs06-v1"})
     personalities = {"Surface Book 2 internal HCI": personality}
-    if port and (twin or not composite):
-        raise ValueError("The port profile requires composite setup without the internal label")
+    if (host or port) and (twin or not composite or (host and port)):
+        raise ValueError("Choose a single composite transport without the internal label")
     if twin and not composite:
         raise ValueError("The legacy alias requires composite configuration")
     if composite:
@@ -56,10 +59,22 @@ def payload(*, composite=False, twin=False, port=False):
         personalities["Surface Book 2 HS06 configuration"] = dict(
             MATCH, CFBundleIdentifier=COMPOSITE, IOClass="AppleUSBHostCompositeDevice",
             IOProviderClass="IOUSBHostDevice", IOPropertyMatch=PROPERTIES.copy())
-    if twin or port:
+    if twin or port or host:
         # AppleUSBDevice is a separate legacy registry view. The host
         # properties do not propagate to it even on the same HS06 port.
-        if port:
+        if host:
+            # Port changed only the legacy nub. The USB selector still saw
+            # the host vendor and explicitly rejected it. Keep the physical
+            # match separate from either compatibility property.
+            alias = {MARKER:HOST_MARKER, ORIGINAL:MATCH["idVendor"], "idVendor":LEGACY_VENDOR}
+            personality["IOProviderMergeProperties"] = alias.copy()
+            # If matching runs again after the host merge, only the exact
+            # marked alias may acquire the same composite driver.
+            configured = personalities["Surface Book 2 HS06 configuration"]
+            personalities["Surface Book 2 HS06 host configuration"] = configured | {
+                "idVendor":LEGACY_VENDOR, "IOPropertyMatch":PROPERTIES | alias | {
+                    "USB Product Name":PRODUCT, "kUSBProductString":PRODUCT}}
+        elif port:
             # The internal label selects the vendor-specific boot sequence
             # which the Marvell chip rejected on Twin (HCI reason 108).
             personality["IOProviderMergeProperties"] = {MARKER:PORT_MARKER}
@@ -72,6 +87,11 @@ def payload(*, composite=False, twin=False, port=False):
             IOClass="AppleUSBMergeNub", IOProviderClass="IOUSBDevice",
             IOPropertyMatch=PROPERTIES | {"USB Product Name":PRODUCT, "kUSBProductString":PRODUCT},
             IOProviderMergeProperties=alias)
+        if host:
+            # The legacy client can inherit the compatibility VID when the
+            # host merge wins the race. Still require the exact built-in device.
+            legacy = personalities["Surface Book 2 legacy HCI"]
+            personalities["Surface Book 2 inherited legacy HCI"] = legacy | {"idVendor":LEGACY_VENDOR}
     return plistlib.dumps(dict(CFBundleIdentifier="art.lazying.driver."+name,
                                CFBundleName=name,CFBundleInfoDictionaryVersion="6.0",
                                CFBundlePackageType="KEXT", CFBundleVersion="1.0.0",
@@ -97,10 +117,19 @@ def extend(data, *, mesh=False):
     return plistlib.dumps(cfg, sort_keys=False)
 
 
+def physical_or_marked(node):
+    """Include the marked host in busy checks. Never infer one from a CSR VID alone."""
+    return (node.get("idProduct") == MATCH["idProduct"] and
+            (node.get("idVendor") == MATCH["idVendor"] or node.get(MARKER) == HOST_MARKER))
+
+
+def candidates(ports):
+    return [(p, n) for p in ports for n in p.get("IORegistryEntryChildren", []) if physical_or_marked(n)]
+
+
 def selection(ports):
     """Report only the matching class, never the USB tree or a peripheral name."""
-    devices = [(port,node) for port in ports for node in port.get("IORegistryEntryChildren",[])
-               if node.get("idVendor")==MATCH["idVendor"] and node.get("idProduct")==MATCH["idProduct"]]
+    devices = candidates(ports)
     if not devices:
         return "absent"
     if len(devices)!=1:
@@ -109,9 +138,14 @@ def selection(ports):
     expected = {"IOObjectClass":"AppleUSB20XHCIPort","IORegistryEntryName":"HS06",
                 "UsbConnector":255,"locationID":PORT}
     device = MATCH | PROPERTIES | {"IOObjectClass":"IOUSBHostDevice"}
+    if node.get(MARKER) == HOST_MARKER:
+        device.update({"idVendor":LEGACY_VENDOR, ORIGINAL:MATCH["idVendor"],
+                       "USB Product Name":PRODUCT, "kUSBProductString":PRODUCT})
     if any(type(actual.get(key)) is not type(value) or actual[key]!=value
            for actual,template in ((port,expected),(node,device)) for key,value in template.items()):
         return "unconfirmed"
+    if node.get(MARKER) == HOST_MARKER:
+        return "host"
     if node.get("USB Product Name")==PRODUCT and MARKER not in node:
         return "original"
     if node.get("USB Product Name")==HCI and node.get(MARKER)=="hs06-v1":
@@ -128,10 +162,9 @@ def selection(ports):
 def legacy_label(ports, aliases):
     """Require both registry views to identify the same physical HS06."""
     profile = selection(ports)
-    if profile not in ("composite", "twin", "port") or interfaces(ports) != CONFIGURED:
+    if profile not in ("composite", *LABELS) or interfaces(ports) != CONFIGURED:
         return "unconfirmed"
-    host, = [n for p in ports for n in p.get("IORegistryEntryChildren", [])
-             if n.get("idVendor") == MATCH["idVendor"] and n.get("idProduct") == MATCH["idProduct"]]
+    (_, host), = candidates(ports)
     matches = [n for n in aliases if n.get("idProduct") == MATCH["idProduct"] and
                n.get("idVendor") in (MATCH["idVendor"], LEGACY_VENDOR)]
     if len(matches) != 1:
@@ -144,10 +177,15 @@ def legacy_label(ports, aliases):
                                       "kUSBProductString":PRODUCT, "AppleUSBAlternateServiceRegistryID":a}
     if profile == "port" and alias.get(MARKER) == PORT_MARKER:
         expected["idVendor"] = LEGACY_VENDOR
+    if profile == "host":
+        expected.update({"idVendor":LEGACY_VENDOR, ORIGINAL:MATCH["idVendor"],
+                         MARKER:HOST_MARKER, "USB Product Name":PRODUCT})
     reference = host.get("IOServiceLegacyMatchingRegistryID")
     if (type(reference) is not int or reference != b or
             any(type(alias.get(k)) is not type(v) or alias[k] != v for k, v in expected.items())):
         return "unconfirmed"
+    if profile == "host":
+        return LABELS[profile]
     if alias.get("USB Product Name") == PRODUCT and MARKER not in alias:
         return "original"
     if profile == "port" and alias.get(MARKER) == PORT_MARKER and alias.get("USB Product Name") == PRODUCT:
@@ -161,7 +199,7 @@ def port_identity(ports):
     """Compare host and alias IDs only after legacy_label validated both."""
     rows = [(node.get("IORegistryEntryID"), node.get("IOServiceLegacyMatchingRegistryID"))
             for port in ports for node in port.get("IORegistryEntryChildren", [])
-            if node.get(MARKER) == PORT_MARKER]
+            if node.get(MARKER) in (PORT_MARKER, HOST_MARKER)]
     return rows[0] if len(rows) == 1 and all(type(n) is int and n > 0 for n in rows[0]) else None
 
 
@@ -169,8 +207,7 @@ def interfaces(ports):
     """Distinguish USB setup from Apple's controller selection and actual power."""
     if selection(ports) not in KNOWN:
         return "unconfirmed"
-    device, = [n for p in ports for n in p.get("IORegistryEntryChildren", [])
-               if n.get("idVendor") == MATCH["idVendor"] and n.get("idProduct") == MATCH["idProduct"]]
+    (_, device), = candidates(ports)
     config = device.get("kUSBCurrentConfiguration")
     children = [n for n in device.get("IORegistryEntryChildren", [])
                 if n.get("IOObjectClass") == "IOUSBHostInterface"]

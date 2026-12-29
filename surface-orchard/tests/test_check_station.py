@@ -21,6 +21,39 @@ NATIVE = dict(CTRL, OrchardNativeController=True, OrchardNativePort=True, Marvel
 
 
 class StationTests(unittest.TestCase):
+    @patch("check_station.subprocess.check_output")
+    def test_station_gateway_is_scoped_and_must_not_change(self, read):
+        route = b"  gateway: 192.0.2.1\n  interface: en7\n"
+        row = b"? (192.0.2.1) at (incomplete) on en7 ifscope [ethernet]\n"
+        self.assertFalse(check.unresolved_gateway("en7\n"))
+        read.assert_not_called()
+        read.side_effect = [route, row, route]
+        self.assertTrue(check.unresolved_gateway("en7"))
+        self.assertEqual(read.call_args_list[0].args[0][-3:], ("-ifscope", "en7", "default"))
+        self.assertEqual(read.call_args_list[1].args[0][-3:], ("-i", "en7", "192.0.2.1"))
+        for values in ([route.replace(b"en7", b"en1")], [route + route],
+                       [route, row, route.replace(b".1", b".2")],
+                       [route, row.replace(b"en7", b"en1")], [route, row + row],
+                       [route, row.replace(b"(incomplete)", b"01:02:03:04:05:06")],
+                       [route, subprocess.TimeoutExpired("arp", 3)], [OSError()]):
+            read.side_effect = values
+            self.assertFalse(check.unresolved_gateway("en7"))
+
+    @patch("check_station.unresolved_gateway", return_value=True)
+    @patch("check_station.default_port", return_value=b"en1")
+    @patch("check_station.ipv4", return_value="192.0.2.2")
+    @patch("check_station.registry", return_value=[NATIVE])
+    @patch("check_station.observe", return_value=0)
+    @patch("check_station.subprocess.run")
+    def test_https_failure_reports_incomplete_arp_without_identifiers(self, run, observe, registry,
+                                                                     address, route, gateway):
+        run.return_value.returncode = 1
+        with patch("sys.stdout", new=io.StringIO()) as output:
+            self.assertEqual(check.connection(https=True), 77)
+        gateway.assert_called_once_with("en7")
+        self.assertIn("gateway ARP entry is incomplete", output.getvalue())
+        self.assertNotIn("192.0.2", output.getvalue())
+
     @patch("check_station.time.sleep")
     @patch("check_station.ipv4", return_value="private-address")
     @patch("check_station.station_sample")

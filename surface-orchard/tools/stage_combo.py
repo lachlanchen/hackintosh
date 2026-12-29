@@ -15,15 +15,27 @@ from stage_daily import add_profile, fingerprint
 from update_camera_app import exchange
 
 
-def project(original, *, twin=False, port=False):
+def variants():
+    return ((mesh.COMBO, mesh.check_combo, mesh.COMBO_TREE),
+            (mesh.TWIN, mesh.check_twin, mesh.TWIN_TREE),
+            (mesh.PORT, mesh.check_port, mesh.PORT_TREE),
+            (mesh.HOST, mesh.check_host, mesh.HOST_TREE))
+
+
+def project(original, *, twin=False, port=False, host=False):
     bt = mesh.bt
     require(len(original) == 392 and fingerprint(original) == mesh.START_TREE and
             original.get(bt.PLIST) == mesh.sha256(bt.payload()).hexdigest(), "Unexpected Start source")
-    payload = bt.payload(composite=True, twin=twin, port=port)
+    payload = bt.payload(composite=True, twin=twin, port=port, host=host)
     files = original | {bt.PLIST: mesh.sha256(payload).hexdigest()}
-    expected = mesh.PORT_TREE if port else mesh.TWIN_TREE if twin else mesh.COMBO_TREE
+    expected = variants()[variant_index(twin, port, host)][2]
     require(fingerprint(files) == expected, "Unreviewed USB configuration")
     return files, payload
+
+
+def variant_index(twin, port, host):
+    require(sum((twin, port, host)) <= 1, "Select one transport")
+    return next((i for i, flag in enumerate((twin, port, host), 1) if flag), 0)
 
 
 def prepare(original, files, payload, trial, verify):
@@ -94,18 +106,18 @@ def combo_desktop(*, twin=False, port=False):
     return data["boot_session"], link
 
 
-def main(action, *, twin=False, port=False):
+def main(action, *, twin=False, port=False, host=False):
     require(action in ("prepare", "publish", "check") and
             mesh.lease.receipt.cover.checked_workspace() == mesh.COMBO.profile.parent and
             subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"]).strip() == b"24G720",
             "Expected the original desktop on build 24G720")
     original = mesh.inventory(mesh.START.profile)
-    files, payload = project(original, twin=twin, port=port)
-    trial, verify = ((mesh.PORT, mesh.check_port) if port else
-                     (mesh.TWIN, mesh.check_twin) if twin else (mesh.COMBO, mesh.check_combo))
-    if twin or port:
-        prior, check_prior = (mesh.TWIN, mesh.check_twin) if port else (mesh.COMBO, mesh.check_combo)
-        fallback, _ = project(original, twin=port)
+    index = variant_index(twin, port, host)
+    files, payload = project(original, twin=twin, port=port, host=host)
+    trial, verify, _ = variants()[index]
+    if index:
+        prior, check_prior, _ = variants()[index-1]
+        fallback, _ = project(original, twin=port, port=host)
         check_prior(prior.profile, fallback)
     for name in start.CLIENTS:
         start.helper(name)
@@ -119,12 +131,15 @@ def main(action, *, twin=False, port=False):
     usb, root = pair[0]
     if action == "publish":
         def gate():
-            return combo_desktop(twin=port) if twin or port else maintenance()
+            if host:
+                station.installed(station.LOGIN)
+                return station.login_guard()
+            return combo_desktop(twin=port) if index else maintenance()
 
         initial = gate()
         mesh.defaults.check_usb(usb, recommend=False)
         mesh.lease.checked_entry(usb, mesh.START, original, mesh.check_start)
-        if twin or port:
+        if index:
             mesh.lease.checked_entry(usb, prior, fallback, check_prior)
         require(mesh.stage_clean.paired() == pair and gate() == initial, "Mount or startup changed")
         add_profile(usb, root, trial, files, verify)
@@ -141,5 +156,6 @@ if __name__ == "__main__":
     variant = parser.add_mutually_exclusive_group()
     variant.add_argument("--twin", action="store_true", help="Check both HS06 registry views")
     variant.add_argument("--port", action="store_true", help="Test legacy transport selection on HS06")
+    variant.add_argument("--host", action="store_true", help="Test HS06 USB host compatibility")
     args = parser.parse_args()
-    main(args.action, twin=args.twin, port=args.port)
+    main(args.action, twin=args.twin, port=args.port, host=args.host)

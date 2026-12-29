@@ -81,28 +81,28 @@ def hci_connected():
 def controller():
     """Explicit power check. Never start firmware or toggle a Bluetooth device."""
     from check_airdrop import powered_controller, registry
-    from surface_bluetooth import KNOWN, interfaces, legacy_label, port_identity, selection
+    from surface_bluetooth import KNOWN, LABELS, interfaces, legacy_label, port_identity, selection
     ports=lambda: registry("-c","AppleUSBHostPort",3)
     snapshot=ports()
     before=selection(snapshot)
     print("Surface USB HCI match:",before)
     if before not in KNOWN:
         return 77
-    if before in ("composite", "twin", "port"):
+    if before in ("composite", *LABELS):
         label = legacy_label(snapshot, registry("-c","IOUSBDevice",1))
         print("HS06 legacy USB label:", label)
-        if before == "port" and (label != "legacy-compatible" or not port_identity(snapshot)):
-            print("Port legacy compatibility not confirmed. No power query.")
+        if before in ("host", "port") and (label != LABELS[before] or not port_identity(snapshot)):
+            print("HS06 compatibility not confirmed. No power query.")
             return 77
     power=powered_controller(diagnostic=True)
     after=ports()
     if selection(after)!=before:
         print("USB match changed during the power check.")
         return 77
-    if before == "port":
-        if (legacy_label(after, registry("-c","IOUSBDevice",1)) != "legacy-compatible" or
+    if before in ("host", "port"):
+        if (legacy_label(after, registry("-c","IOUSBDevice",1)) != LABELS[before] or
                 port_identity(snapshot) != port_identity(after)):
-            print("Port USB identities changed during the power check.")
+            print("HS06 USB identities changed during the power check.")
             return 77
     print("Marvell USB interfaces:",interfaces(after))
     print("Built-in Bluetooth USB powered:", "yes" if power else "not confirmed")

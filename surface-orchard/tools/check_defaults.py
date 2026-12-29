@@ -123,9 +123,11 @@ def direct_entries(usb):
     for trial, expected, _ in direct_profiles().values():
         shortcut, folder = usb / (trial.slug + ".cfg"), usb / "SB2" / trial.slug
         if os.path.lexists(shortcut) or os.path.lexists(folder):
-            extra = isinstance(trial, PrimaryTrial) or trial.slug in ("hci", "start", "combo", "twin", "port")
+            extra = isinstance(trial, PrimaryTrial) or trial.slug in ("hci", "start", "combo", "twin", "port", "host")
             present.append((trial, 392 if extra else 391, expected))
     slugs = {trial.slug for trial, _, _ in present}
+    if "host" in slugs and "port" not in slugs:
+        raise ValueError("Host requires the Port fallback")
     if "twin" in slugs and "combo" not in slugs:
         raise ValueError("Twin requires the Combo fallback")
     if "port" in slugs and "twin" not in slugs:
@@ -151,20 +153,20 @@ def mesh_variant(direct):
 
 def start_variant(direct):
     from camera_runtime import registry
-    from surface_bluetooth import CONFIGURED, interfaces, legacy_label, selection
+    from surface_bluetooth import CONFIGURED, LABELS, interfaces, legacy_label, selection
     ports = registry("-c", "AppleUSBHostPort", 3)
     match = selection(ports)
     if match == "selected":
         return []
     variant = [row for row in direct if row[0].slug == "combo"]
-    if match in ("twin", "port"):
-        twin = [row for row in direct if row[0].slug == "twin"]
-        port = [row for row in direct if row[0].slug == "port" and match == "port"]
-        label = "legacy-compatible" if match == "port" else "matched"
-        if (len(twin) != 1 or len(variant) != 1 or (match == "port" and len(port) != 1)
-                or legacy_label(ports, registry("-c", "IOUSBDevice", 1)) != label):
+    if match in LABELS:
+        order = ("combo", "twin", "port", "host")
+        required = order[:order.index(match)+1]
+        active = [row for row in direct if row[0].slug in required]
+        if (tuple(row[0].slug for row in active) != required or
+                legacy_label(ports, registry("-c", "IOUSBDevice", 1)) != LABELS[match]):
             raise ValueError("Need both HS06 views and matching profile and fallback files")
-        return variant + twin + port
+        return active
     if match != "composite" or len(variant) != 1 or interfaces(ports) != CONFIGURED:
         raise ValueError("No matching Start/Combo controller and recovery files")
     return variant
@@ -269,7 +271,9 @@ def check_usb(usb, *, recommend=True, live=None):
             print("Peer: macOS progress-bar stall reported. Do not retry that profile.")
         if direct[-1][0].slug in ("run", "visit", "steady"):
             print("Run, Visit and Steady: desktop stalls reported. Do not retry peer startup.")
-        if preferred and preferred.slug == "port":
+        if preferred and preferred.slug == "host":
+            print("Host tests the HS06 host match. Verify with python3 -B tools/stage_combo.py check --host")
+        elif preferred and preferred.slug == "port":
             print("Port tests legacy transport selection. Verify with python3 -B tools/stage_combo.py check --port")
         elif preferred and preferred.slug == "twin":
             print("Twin tests the legacy USB label. Verify with python3 -B tools/stage_combo.py check --twin")

@@ -336,6 +336,17 @@ class Continuity(unittest.TestCase):
             self.assertEqual(c.observe(), 77)
             listeners.assert_not_called()
             self.assertEqual(c.observe(handoff_only=True), 0)
+            for profile in ("port", "host"):
+                with patch.object(c, "selection", return_value=profile), \
+                     patch.object(c, "legacy_label", return_value="unconfirmed") as label, \
+                     patch.object(c, "port_identity", return_value=(9,10)) as pair_id:
+                    with patch.object(c.peer, "powered_controller") as query:
+                        self.assertEqual(c.observe(handoff_only=True), 77)
+                        query.assert_not_called()
+                    label.return_value = c.LABELS[profile]
+                    self.assertEqual(c.observe(handoff_only=True), 0)
+                    pair_id.side_effect = [(9,10),(11,12)]
+                    self.assertEqual(c.observe(handoff_only=True), 77)
             health.return_value = False
             power.reset_mock()
             skipped = io.StringIO()

@@ -324,6 +324,7 @@ def lab_state(nodes, loaded, ports, bdf, camera, uuid):
 
 def report(only_trial=False, *, retry_inventory=False):
     from cuda_pascal import surface_endpoint, surface_ports
+    from surface_bluetooth import physical_or_marked
     import independent_devices as auto
     inventory = ("/usr/bin/kmutil", "showloaded", "--list-only")
     # A cold kmutil query on Twin exhausted both 18 s login windows.
@@ -437,7 +438,7 @@ def report(only_trial=False, *, retry_inventory=False):
                         fusion["fusion_initial_roles"]=row["initial_roles"]
             initial=("identify","station-only") if row.get("audit") else ("identify",)
             if (steps == initial and no_legacy_service(registry) and not camera_clients_present() and
-                    not any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb)):
+                    not any(map(physical_or_marked, usb))):
                 fusion.update(fusion_trial="waiting",fusion_generation=row["generation"],
                               fusion_passive_legacy=row["passive_legacy"])
         except (KeyError, ValueError, TypeError, AttributeError):
@@ -484,7 +485,7 @@ def report(only_trial=False, *, retry_inventory=False):
                       if uuid in STATION_REVISIONS else None,
         "marvell_controller_attached": len(controllers)==1,
         "marvell_interface_published": marvell_interface(controllers),
-        "marvell_bluetooth_usb": any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb),
+        "marvell_bluetooth_usb": any(map(physical_or_marked, usb)),
         "touch_agent_running": running("touch"), "orchard_menu_running": running("wifi-menu"),
         "ac_power": b"AC Power" in run("/usr/bin/pmset","-g","ps"),
         "not_tested_by_observer": ["physical display", "Wi-Fi scan/join/traffic", "Bluetooth audio",

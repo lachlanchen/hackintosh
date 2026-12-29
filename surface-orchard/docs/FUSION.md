@@ -1,5 +1,55 @@
 # One boot for three attended tests
 
+## Host
+
+**December 29, 2026, physical Port boot, 24G720.** The pre-login
+helper found native Wi-Fi already on at about 26 s. A single station
+association on channel 36 passed HTTPS with the source address bound
+to the Marvell interface before and after the Bluetooth check. The
+independent adapter remained primary. The enhanced front and rear
+formats, touchscreen client and 400 ms typing guard were present. No
+new camera capture, physical input or GTX test. The
+[plain and USB Work startup helpers](NATIVE-WIFI.md#deferred-login)
+were upgraded on this desktop and verified without loading them.
+
+Port published both HS06 interfaces and its legacy vendor alias. The
+host retained vendor 0x1286. BlueTool timed out and a power request
+returned BT_ERROR_NOT_IMPLEMENTED. During one temporary firmware-update
+opt-out, the Apple boot and init scripts completed, but bluetoothd
+explicitly rejected 1286:204c as neither Broadcom nor CSR. The service
+fell back to internal selection and relaunched. The opt-out was removed,
+the failed service instance retired and no extra launches were observed
+over 45 s. Do not repeat this experiment at startup. Apple's service
+signature passed. **Bluetooth stayed off.** The peer worker was present,
+but no AWDL pair, AirDrop transfer, Instant Hotspot connection or remote
+clipboard paste was confirmed. No live peer request was made.
+
+**Host is an optional Kingston experiment.** Of the 392 files in Port,
+only the [codeless Bluetooth personality](../tools/surface_bluetooth.py)
+changes. Both the USB host and reciprocal legacy views request vendor
+0x0a12 for the built-in HS06 device. Retain its original vendor in a
+separate registry property, and preserve the product, names, interfaces
+and hardware descriptors. A compatibility ID alone cannot establish
+device identity. macOS could still read the physical ID or time out
+earlier. No system binary patch, firmware substitution, default change
+or internal EFI edit. This does not establish controller power.
+
+Seven virtual firmware cases passed. The Kingston shortcut, 392 Host
+files, previous profiles, rollback helpers and 1,042 recovery files
+passed readback. No physical Host boot yet. For this workstation only:
+save work, shut down fully, keep the Kingston, base, AC and independent
+adapter connected. Hold Volume Down at power-on, press `c` in GRUB,
+enter `configfile /host.cfg`, select macOS and sign in with Camera
+closed. No timed hotkey. On regression, shut down and use
+`configfile /port.cfg` for the preceding USB configuration.
+
+Maintainer: `python3 -B tools/stage_combo.py check --host` verifies the
+medium. Check `./orchard startup` and `./orchard bluetooth --health`.
+Only on a clean result, `./orchard bluetooth --controller` should show
+`host`, `host-compatible`, both interfaces and USB power on. Check
+service stability, audio, bound HTTPS and each camera separately. Stop
+on a blackout, repeated service launches or an integrity error.
+
 ## Port
 
 **December 28, 2026, 24G720.** On the physical Twin boot, native Wi-Fi
@@ -32,7 +82,7 @@ for firmware selection. No change to normal EFI or security policy.
 
 Seven synthetic firmware cases passed. The Kingston shortcut, all 392
 Port files, earlier entries, rollback helpers and 1,042 recovery files
-passed readback. No physical Port boot or Bluetooth power result yet.
+passed readback. For the later physical Port result, see [Host](#host).
 
 The GTX was present at 8 GT/s x4 with board-audit policy. The login
 observer hit its kmutil timeout. A missing observation is not evidence
