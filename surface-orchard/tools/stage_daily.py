@@ -98,6 +98,7 @@ def direct_profiles():
         (mesh.TWIN, mesh.TWIN_TREE, mesh.check_twin),
         (mesh.PORT, mesh.PORT_TREE, mesh.check_port),
         (mesh.HOST, mesh.HOST_TREE, mesh.check_host),
+        (mesh.WAKE, mesh.WAKE_TREE, mesh.check_wake),
     )}
 
 

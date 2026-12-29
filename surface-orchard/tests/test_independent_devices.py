@@ -51,6 +51,23 @@ class Automatic(unittest.TestCase):
         self.gate["OrchardStartupCheck"] = "ac-timeout"
         self.assertIn("ac-timeout", state.wifi_status(auto.observe(self.loaded, [], [self.radio], [])))
 
+    def test_wake_station_is_independent_but_gpu_requires_the_exact_pair(self):
+        self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.WAKE_UUID)
+        for gpu, expected in (("", False), (auto.FENCED_UUID, False), (auto.SETTLE_UUID, True)):
+            loaded = self.loaded + (f"{auto.GPU} (0.1.0) {gpu}\n" if gpu else "")
+            result = auto.observe(loaded, [], [self.radio], [self.card])
+            self.assertTrue(result["auto_wake"])
+            self.assertTrue(result["fusion_peer"])
+            self.assertEqual(result["auto_gtx_loaded"], expected)
+            self.assertEqual(state.automatic_profile(result | {"auto_passive": True}), "wake.cfg")
+            self.assertEqual(state.automatic_profile(result | {"auto_passive": True, "auto_start": True}),
+                             "private channel observer")
+            self.assertNotIn("fusion_next", result)
+        self.card["OrchardStationRoleResult"] = 0
+        observed = self.observation()
+        self.assertNotIn("auto_wake", observed)
+        self.assertEqual(state.station_label(observed), "wake.cfg driver")
+
     def test_station_without_gpu_or_camera(self):
         data = self.observation()
         self.assertTrue(state.station_matches(data, [self.card]))

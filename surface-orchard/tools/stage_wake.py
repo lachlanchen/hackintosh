@@ -1,0 +1,174 @@
+"""Build or add the optional Wake profile. Never activate a device or select a boot."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from uuid import UUID
+
+from fusion_state import require
+from gp106_imports import POWER_SETTLE
+import stage_mesh as mesh
+from stage_daily import add_profile, fingerprint
+from stage_start import RADIO as ORIGINAL
+from update_camera_app import exchange
+from verify_recovery import digest
+
+review = mesh.review
+lease = mesh.lease
+RADIO = "a34d41da3f4bfb94702d208de9b200cfbc4705a7ec05bc73ebb741544140566a"
+CLIENTS = {"request-peer": "0689e76fc8620db68eb71101ffc2a5898935f65341f3b95087f6c6c099aa9770",
+           "peer-consent": "3c4346b203da41636bd53b4791b3e36bf1ccd1fd28b6a6a5b1edac5948aff0e4",
+           "OrchardWiFi": mesh.defaults.WAKE_MENU}
+DESKTOP = mesh.WAKE.profile.parent / "wake-clients-1"
+
+
+def project(files, station, board):
+    require(len(files) == 392 and fingerprint(files) == mesh.HOST_TREE and
+            files.get(review.WIFI_BIN) == ORIGINAL and files.get(review.GPU_BIN) == review.POWER_FENCED[1] and
+            station == RADIO and board == POWER_SETTLE[1], "Expected Host and both reviewed binaries")
+    result = files | {review.WIFI_BIN: station, review.GPU_BIN: board}
+    require(fingerprint(result) == mesh.WAKE_TREE, "Unexpected Wake projection")
+    return result
+
+
+def helper(name):
+    require(name in CLIENTS, "Unknown Wake client")
+    mesh.update_menu.owned(DESKTOP, directory=True)
+    path = DESKTOP / name
+    info = mesh.update_menu.owned(path)
+    require(info.st_mode & 0o100 and digest(path) == CLIENTS[name], "Unexpected Wake client")
+    return path
+
+
+def clients():
+    if not os.path.lexists(DESKTOP):
+        with tempfile.TemporaryDirectory(dir=DESKTOP.parent) as temp:
+            root = Path(temp)
+            identity = mesh.devices.WAKE_UUID
+            for name in ("request-peer", "peer-consent"):
+                review.compile_request(root, identity, dialog=name == "peer-consent",
+                                       expected=CLIENTS[name], wake=True)
+            paths = {"request-peer": root/"one/request-peer", "peer-consent": root/"one-dialog/peer-consent",
+                     "OrchardWiFi": review.build_menu(root, identity)}
+            pending = root / "clients"
+            pending.mkdir(mode=0o700)
+            for name, path in paths.items():
+                require(digest(path) == CLIENTS[name], "Client changed during compilation")
+                shutil.copyfile(path, pending/name, follow_symlinks=False)
+                (pending/name).chmod(0o700)
+            exchange(pending, DESKTOP, exclusive=True)
+    for name in CLIENTS:
+        helper(name)
+
+
+def verify(folder, files):
+    mesh.check_wake(folder, files)
+    lease.base.validation(folder)
+    station = folder / review.WIFI_BIN
+    require(digest(station) == RADIO and review.peer.verify(folder/review.RADIO, peer=True,
+            independent=True, **review.peer.POLICY) == 1084, "Invalid station or imports")
+    linked = review.peer.Image(station, 11)
+    require(str(UUID(bytes=review.peer.uuid(linked))).upper() == mesh.devices.WAKE_UUID and
+            all(k in linked.data for k in (b"OrchardStartupCheck\0", b"ac-timeout\0",
+                                            b"mapped-claim\0", b"OrchardPeerHandoff\0")),
+            "Missing stable-AC or desktop handoff checks")
+    review.peer.check_linked_subtypes(linked, peer_subtype=True)
+    review.peer.check_bind_symbols(linked.symbols, relay=True, bind_guard=True, hotspot=True,
+                                   late_notice=True, tx_yield=True, child_id=True)
+    review.verify_gpu(folder/review.GPU, power_settle=True)
+    identifier = subprocess.check_output(["/usr/bin/xcrun", "dwarfdump", "-u", folder/review.GPU_BIN],
+                                         text=True, timeout=15).split()
+    require(identifier[:3] == ["UUID:", mesh.devices.SETTLE_UUID, "(x86_64)"], "Wrong GTX build")
+    mesh.check_wake(folder, files)
+
+
+def prepare(original, radios, boards):
+    radio, pin = review.paired(radios, review.RADIO, original)
+    gpu, board = review.paired(boards, review.GPU, original)
+    files = project(original, pin, board)
+    source, target = mesh.HOST.profile, mesh.WAKE.profile
+    replacements = {review.WIFI_BIN: radio, review.GPU_BIN: gpu}
+    if not os.path.lexists(target):
+        with tempfile.TemporaryDirectory(dir=target.parent) as temp:
+            dest = Path(temp)/"OC"
+            for key in files:
+                path = dest / key
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(replacements.get(key, source/key), path, follow_symlinks=False)
+            verify(dest, files)
+            exchange(dest, target, exclusive=True)
+    verify(target, files)
+    mesh.check_host(source, original)
+    clients()
+    print("Wake: two independent builds per driver, 392 files and desktop helpers verified. Private only.")
+
+
+def desktop_files():
+    import gp106_board_copy as board
+    import independent_infrared as ir
+    import peer_start as peer
+    for name in CLIENTS:
+        helper(name)
+    peer.reader(lease.base.ROOT, "wake.cfg")
+    peer.paired_client("wake.cfg", "peer-consent")
+    peer.check_launcher()
+    ir.helpers()
+    ir.local_tools()
+    board.reader(lease.base.ROOT, power=True, settle=True)
+
+
+def publish(original, files, *, write):
+    import wake_startup as startup
+    desktop_files()
+    startup.ready()
+    if write:
+        before = startup.stopped()
+    pair = mesh.stage_clean.paired()
+    mounts = pair[0]
+    usb = mounts[0]
+    mesh.stage_clean.verify_inputs(*mounts)
+    mesh.defaults.check_usb(usb, recommend=False)
+    lease.checked_entry(usb, mesh.HOST, original, mesh.check_host)
+    if write:
+        startup.ready()
+        require(startup.stopped() == before and mesh.stage_clean.paired() == pair,
+                "Station or recovery pair changed")
+        add_profile(*mounts, mesh.WAKE, files, mesh.check_wake)
+        mesh.defaults.check_usb(usb, recommend=False)
+    lease.checked_entry(usb, mesh.WAKE, files, mesh.check_wake)
+    mesh.defaults.check_usb(usb, recommend=False, live="wake.cfg")
+    mesh.stage_clean.verify_inputs(*mounts)
+    require(mesh.stage_clean.paired() == pair, "Recovery pair changed")
+    startup.ready()
+    print("Wake/Host files and recovery pair verified. No live approval, boot selection or reboot.")
+
+
+def main(action, radios=None, boards=None):
+    require(os.getuid() == os.geteuid() != 0 and action in ("prepare", "private", "publish", "check") and
+            bool(radios) == bool(boards) == (action == "prepare") and
+            lease.receipt.cover.checked_workspace() == mesh.WAKE.profile.parent and
+            subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"]).strip() == b"24G720",
+            "Use the recorded workspace and two pairs of builds for prepare only")
+    original = mesh.inventory(mesh.HOST.profile)
+    mesh.check_host(mesh.HOST.profile, original)
+    if action == "prepare":
+        prepare(original, radios, boards)
+        return
+    files = project(original, RADIO, POWER_SETTLE[1])
+    verify(mesh.WAKE.profile, files)
+    if action == "private":
+        desktop_files()
+        print("Private files only. No hardware request or USB change.")
+        return
+    publish(original, files, write=action == "publish")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("action", choices=("prepare", "private", "publish", "check"))
+    parser.add_argument("--radios", nargs=2, type=Path)
+    parser.add_argument("--boards", nargs=2, type=Path)
+    args = parser.parse_args()
+    main(args.action, args.radios, args.boards)

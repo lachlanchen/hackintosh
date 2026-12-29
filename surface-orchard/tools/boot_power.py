@@ -13,7 +13,8 @@ LABEL = "art.lazying.surface-orchard.boot-power"
 HELPER = Path("/Library/Application Support/SurfaceOrchard/boot-power")
 JOB = Path("/Library/LaunchDaemons") / (LABEL + ".plist")
 FIRST = "f4a970a9c1eb95dd2e140588910743d1b62ab0e18ccd9df3b4e2a2e166d42936"
-PIN = "f48dce7d2ba155fc0cebb4b1ab3350b12211d9c3a69265fd4716d045ae3f35be"
+SECOND = "f48dce7d2ba155fc0cebb4b1ab3350b12211d9c3a69265fd4716d045ae3f35be"
+PIN = "fecedad37641294ad247ded3da8993c26d9c60a4a6405ba2ca2192facf0eeeea"
 
 
 def job():
@@ -38,15 +39,16 @@ def admin(*args):
     subprocess.run(["/usr/bin/sudo", "-n", *args], check=True, timeout=15)
 
 
-def swap(source, previous, new):
-    stage = HELPER.with_name(".boot-power-" + uuid4().hex)
-    verify(HELPER, previous, 0o755)
+def swap(source, previous, new, *, target=None):
+    target = HELPER if target is None else target
+    stage = target.with_name(".boot-power-" + uuid4().hex)
+    verify(target, previous, 0o755)
     admin("/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "755", source, stage)
     try:
         verify(stage, new, 0o755)
-        verify(HELPER, previous, 0o755)
-        admin("/bin/mv", "-f", stage, HELPER)
-        verify(HELPER, new, 0o755)
+        verify(target, previous, 0o755)
+        admin("/bin/mv", "-f", stage, target)
+        verify(target, new, 0o755)
     finally:
         if os.path.lexists(stage):
             admin("/bin/rm", stage)
@@ -67,23 +69,30 @@ def run(action, source=None):
                 sha256(source.read_bytes()).hexdigest() != PIN):
             raise ValueError("Expected exact reviewed helper")
     if action in ("upgrade", "restore"):
-        backup = HELPER.with_name("boot-power-v1")
+        backup = HELPER.with_name("boot-power-v2")
         verify(*files[1])
+        # A v2 backup takes precedence over the older v1 archive. Never
+        # silently downgrade past a damaged or mismatching newer backup.
+        previous = SECOND
+        if not os.path.lexists(backup) and (action == "restore" or
+                (stat.S_ISREG(HELPER.lstat().st_mode) and sha256(HELPER.read_bytes()).hexdigest() == FIRST)):
+            previous = FIRST
+            backup = HELPER.with_name("boot-power-v1")
         if action == "restore":
-            verify(backup, FIRST, 0o755)
-            swap(backup, PIN, FIRST)
-            print("Restored the original helper for next boot.")
+            verify(backup, previous, 0o755)
+            swap(backup, PIN, previous)
+            print("Restored the previous helper for next boot.")
             return
-        verify(HELPER, FIRST, 0o755)
+        verify(HELPER, previous, 0o755)
         if not os.path.lexists(backup):
             admin("/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "755", HELPER, backup)
-        verify(backup, FIRST, 0o755)
-        swap(source.resolve(strict=True), FIRST, PIN)
+        verify(backup, previous, 0o755)
+        swap(source.resolve(strict=True), previous, PIN)
         try:
             verify(*files[1])
             inspect()
         except BaseException:
-            swap(backup, PIN, FIRST)
+            swap(backup, PIN, previous)
             raise
         print("Updated only the pre-login helper. No job reload or power request.")
         return

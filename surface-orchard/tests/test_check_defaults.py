@@ -321,6 +321,10 @@ class DefaultTests(unittest.TestCase):
                     self.assertEqual(orchard_setup.main(cli + ["--relay"]), 0 if ok else 77)
                     preflight.assert_called_with(usb, "relay.cfg")
                     self.assertEqual("configfile /relay.cfg" in out.getvalue(), ok)
+                with redirect_stdout(StringIO()) as out:
+                    self.assertEqual(orchard_setup.main(cli + ["--wake"]), 0 if ok else 77)
+                    preflight.assert_called_with(usb, "wake.cfg")
+                    self.assertEqual("Wake tools and startup files verified" in out.getvalue(), ok)
             route.return_value = True
             preflight.side_effect = None
             health.return_value = False
@@ -367,6 +371,10 @@ class DefaultTests(unittest.TestCase):
             self.assertFalse(defaults.menu(start=True))
             digest.return_value.hexdigest.return_value = defaults.START_MENU
             self.assertTrue(defaults.menu(start=True))
+            self.assertFalse(defaults.menu(wake=True))
+            digest.return_value.hexdigest.return_value = defaults.WAKE_MENU
+            self.assertTrue(defaults.menu(wake=True))
+            self.assertTrue(defaults.menu(start=True))
             self.assertTrue(defaults.menu(mesh=True))
             self.assertTrue(defaults.menu(relay=True))
             self.assertTrue(defaults.menu(steady=True))
@@ -378,6 +386,7 @@ class DefaultTests(unittest.TestCase):
         with patch.object(defaults.os, "getuid", return_value=501), \
              patch.object(defaults.os, "geteuid", return_value=501), \
              patch.object(defaults, "report", return_value=data), \
+             patch("boot_bluetooth.files", return_value=[]), \
              patch.object(defaults, "startup_profile", return_value=None) as active, \
              patch.object(defaults, "trusted", return_value=True) as dispatch, \
              patch.object(defaults, "radio_job", return_value=True) as radio, \

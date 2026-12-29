@@ -669,14 +669,17 @@ def claimed_history(node):
 
 def binding_complete(data, node):
     """A Skywalk name alone is not a completed desktop bind."""
+    if ("OrchardPeerHandoff" in node or data.get("auto_wake") is True) and (
+            type(node.get("OrchardPeerHandoff")) is not int or node["OrchardPeerHandoff"] != 1):
+        return False
     key = "OrchardPeerBindHistory"
-    if not any(key in data for key in ("auto_late", "auto_relay", "auto_mesh", "auto_start")):
+    if not any(key in data for key in ("auto_late", "auto_relay", "auto_mesh", "auto_start", "auto_wake")):
         return key not in node  # Pre-desktop builds do not publish these steps.
     profile = automatic_profile(data)
     if (data.get("fusion_trial") != "auto" or type(node.get("OrchardPeerStartHistory")) is not int or
             node["OrchardPeerStartHistory"] != 11):
         return False
-    if profile in ("relay.cfg", "mesh.cfg", "start.cfg"):
+    if profile in ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg"):
         return type(node.get(key)) is int and node[key] == 3
     return profile in ("run.cfg", "visit.cfg", "steady.cfg") and key not in node
 
@@ -822,7 +825,27 @@ def start_progress(before, current):
     return f"Last peer startup step: {steps[stage-1]} ({stage}/{len(steps)}). Not link proof."
 
 
+def explain_handoff(before, current):
+    """A one-shot grant is not a port, a paired peer or an Apple claim."""
+    key = "OrchardPeerHandoff"
+    if key not in before and key not in current:
+        return None   # Earlier drivers only reported steps after admission.
+    outcomes = ("station worker queued the peer owner", "device or power transition",
+                "station no longer authorized and published", "missing or changed join",
+                "clock changed or request expired", "home association or reservation refused",
+                "peer owner refused startup", "station address not verified at publication",
+                "no publication timestamp", "no verified first home at publication")
+    stage = _repeatable_uint(before, current, key, 1, len(outcomes))
+    if stage is None:
+        print("No stable station handoff result. Do not repeat this request.")
+        return False
+    print(f"Station handoff: {outcomes[stage-1]}. Not a peer link. Do not repeat this request.")
+    return stage == 1
+
+
 def explain_creation(before, current):
+    if explain_handoff(before, current) is False:
+        return False
     startup = start_progress(before, current)
     if startup:
         print(startup)
@@ -896,8 +919,8 @@ def explain_survey(nodes, original):
             if (not pair and before.get("auto_late") is True and after.get("auto_late") is True
                     and all(k not in node for node in (nodes[0], current[0]) for k in
                             ("OrchardPeerStartHistory", "OrchardPeerCreateHistory", "OrchardPeerSetupHistory",
-                             "OrchardPeerBindHistory"))):
-                print("No peer startup recorded. This build defers peer creation. Check ./orchard peer-start locally.")
+                             "OrchardPeerBindHistory", "OrchardPeerHandoff"))):
+                print("No peer startup recorded. A submitted request may leave no history. Do not repeat it.")
             else:
                 claimed = explain_creation(nodes[0], current[0])
         if (claimed and pair and pair[1]=="OrchardPeerPort" and

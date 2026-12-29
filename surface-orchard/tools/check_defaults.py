@@ -11,7 +11,7 @@ from camera_runtime import PASSIVE_RELEASES, verify_stream_release
 from check_native_startup import startup_profile
 from check_restart import BOOT_FILES
 from check_startup import (COMBO_SCRIPT, EARLY_PENDING, EARLY_USB_PENDING, LEGACY_RADIO, NORMAL_SCRIPT, RADIO,
-                           LOGIN_PINS, agent, camera_job, early_files, early_installed, radio_job)
+                           LOGIN_PINS, SNAPSHOT_PINS, agent, camera_job, early_files, early_installed, radio_job)
 from fusion_state import station_label, wifi_status
 from native_startup import SCRIPT, trusted
 from normal_front import mounted
@@ -36,6 +36,7 @@ STEADY_MENU = "68dfb488cb8af53d7fef8796d9e6dc9f32db0ff3ccebe4d4b575b67fda4b4e78"
 RELAY_MENU = "e8229e53dfbbd17b175e5f7207e7b4caa89bcda042fd085ce9183fe2c2cdfdfa"
 MESH_MENU = "139646b95795b2173ecf2b67ce89d70ded01b59f1073a1833d7a0cf23061c837"
 START_MENU = "c9372b9c688ff656d9350a579d6e94166ba867e7a5a7737959294d867a2b5d4d"
+WAKE_MENU = "91c386a89ddbc7191bd375389b4eb63aebc41652c33ffc243483cfc4a7a9fbc7"
 
 
 def payload_state(files):
@@ -105,9 +106,9 @@ def hci_staging_dispatch():
     return repaired_inputs()
 
 
-def menu(*, visit=False, steady=False, relay=False, mesh=False, start=False):
-    revisions = (MENU, VISIT_MENU, STEADY_MENU, RELAY_MENU, MESH_MENU, START_MENU)
-    pins = revisions[5 if start else 4 if mesh else 3 if relay else 2 if steady else 1 if visit else 0:]
+def menu(*, visit=False, steady=False, relay=False, mesh=False, start=False, wake=False):
+    revisions = (MENU, VISIT_MENU, STEADY_MENU, RELAY_MENU, MESH_MENU, START_MENU, WAKE_MENU)
+    pins = revisions[6 if wake else 5 if start else 4 if mesh else 3 if relay else 2 if steady else 1 if visit else 0:]
     return agent("wifi-menu", "Menu", "OrchardWiFi") and sha256(existing()[1]).hexdigest() in pins
 
 
@@ -123,9 +124,11 @@ def direct_entries(usb):
     for trial, expected, _ in direct_profiles().values():
         shortcut, folder = usb / (trial.slug + ".cfg"), usb / "SB2" / trial.slug
         if os.path.lexists(shortcut) or os.path.lexists(folder):
-            extra = isinstance(trial, PrimaryTrial) or trial.slug in ("hci", "start", "combo", "twin", "port", "host")
+            extra = isinstance(trial, PrimaryTrial) or trial.slug in ("hci", "start", "combo", "twin", "port", "host", "wake")
             present.append((trial, 392 if extra else 391, expected))
     slugs = {trial.slug for trial, _, _ in present}
+    if "wake" in slugs and "host" not in slugs:
+        raise ValueError("Wake requires the Host fallback")
     if "host" in slugs and "port" not in slugs:
         raise ValueError("Host requires the Port fallback")
     if "twin" in slugs and "combo" not in slugs:
@@ -271,7 +274,9 @@ def check_usb(usb, *, recommend=True, live=None):
             print("Peer: macOS progress-bar stall reported. Do not retry that profile.")
         if direct[-1][0].slug in ("run", "visit", "steady"):
             print("Run, Visit and Steady: desktop stalls reported. Do not retry peer startup.")
-        if preferred and preferred.slug == "host":
+        if preferred and preferred.slug == "wake":
+            print("Wake retains Host as fallback. Verify with python3 -B tools/stage_wake.py check")
+        elif preferred and preferred.slug == "host":
             print("Host tests the HS06 host match. Verify with python3 -B tools/stage_combo.py check --host")
         elif preferred and preferred.slug == "port":
             print("Port tests legacy transport selection. Verify with python3 -B tools/stage_combo.py check --port")
@@ -304,6 +309,9 @@ def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
     import independent_infrared as ir
     import peer_start as peer
 
+    if profile == "wake.cfg":
+        import wake_startup
+        wake_startup.ready()
     if hci_staging:
         mounts, pair = peer.verified_media(usb, profile=profile, hci_staging=True)
     else:
@@ -313,14 +321,14 @@ def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
     peer.check_launcher()
     print(f"  OK: {profile} files, recovery pair, desktop peer helper and signed AirDrop launcher.")
     ir.helpers()
-    if profile in ("visit.cfg", "steady.cfg", "relay.cfg", "mesh.cfg", "start.cfg"):
+    if profile in ("visit.cfg", "steady.cfg", "relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg"):
         ir.local_tools()
         print("  OK: local indicator and consent dialogs. No Terminal answers needed for IR.")
     print("  OK: passive infrared helpers. No light or camera request.")
-    if profile in ("relay.cfg", "mesh.cfg", "start.cfg"):
-        if profile in ("mesh.cfg", "start.cfg"):
+    if profile in ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg"):
+        if profile in ("mesh.cfg", "start.cfg", "wake.cfg"):
             peer.paired_client(profile, "peer-consent")
-        board.reader(root, power=True)
+        board.reader(root, power=True, settle=profile == "wake.cfg")
         print("  OK: GTX status-only helper, no cache slot, ROM request or automatic GPU action.")
     else:
         capture.check_archive(usb)
@@ -336,13 +344,14 @@ def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
 
 
 def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=False, mesh=False,
-          start=False, hci_staging=False):
+          start=False, wake=False, hci_staging=False):
     if hci_staging and (not mesh or usb is None or esp is not None):
         raise ValueError("HCI staging checks only apply to the separate Mesh USB payload")
-    desktop = sum((run, visit, steady, relay, mesh, start))
+    desktop = sum((run, visit, steady, relay, mesh, start, wake))
     if desktop > 1 or (desktop and usb is None):
         raise ValueError("Verify one desktop profile with its Kingston mount")
-    name = next((label for label, active in (("Start", start), ("Mesh", mesh), ("Relay", relay),
+    name = next((label for label, active in (("Wake", wake), ("Start", start), ("Mesh", mesh),
+                                             ("Relay", relay),
                                              ("Steady", steady), ("Visit", visit)) if active), "Run")
     if not os.getuid() or not os.geteuid():
         raise ValueError("Check the login jobs as the desktop user, without sudo")
@@ -368,7 +377,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         ("Radio files for offline HCI preparation only" if hci_staging else
          "Normal radio dispatch, helper files and job"): hci_staging_dispatch if hci_staging else dispatch,
         "Native Wi-Fi menu for next login": lambda: menu(visit=visit, steady=steady, relay=relay,
-                                                         mesh=mesh, start=start),
+                                                         mesh=mesh, start=start, wake=wake),
         "Camera startup files and job": camera_job,
         "Matching camera viewer and active extension": lambda: bool(verify_stream_release(PASSIVE_RELEASES)),
         "Surface touch login agent and legacy startup exclusion": touch,
@@ -417,7 +426,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
                 passed = False
             if hci_staging:
                 run_inputs(usb, "mesh.cfg", hci_staging=True)
-            elif start or mesh or relay or steady or visit:
+            elif wake or start or mesh or relay or steady or visit:
                 run_inputs(usb, name.lower() + ".cfg")
             elif run:
                 run_inputs(usb)
@@ -434,13 +443,13 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         if usb is not None:
             if early_installed(usb=True) and not os.path.lexists(RADIO/EARLY_USB_PENDING):
                 print("USB Work: early Wi-Fi firmware startup enabled on AC with primary en1 and typing guard.")
-            elif early_files(usb=True).get("native-boot") == LOGIN_PINS["native-boot"]:
+            elif early_files(usb=True).get("native-boot") in (LOGIN_PINS["native-boot"], SNAPSHOT_PINS["native-boot"]):
                 print("USB Work: login required in the first hour without sleep, on AC with primary en1.")
             else:
                 print("USB Work: sign in within three minutes for login-timed Wi-Fi startup.")
         if early_installed() and not os.path.lexists(RADIO/EARLY_PENDING):
             print("Normal macOS: early Wi-Fi firmware startup enabled on AC. Pre-login connection not tested.")
-        elif early_files().get("normal-boot") == LOGIN_PINS["normal-boot"]:
+        elif early_files().get("normal-boot") in (LOGIN_PINS["normal-boot"], SNAPSHOT_PINS["normal-boot"]):
             print("Normal macOS: login required in the first hour on AC without sleep.")
         else:
             print("For normal macOS, power on directly on AC and sign in within three minutes.")
@@ -448,7 +457,9 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
             print("Plain boot: disconnect Kingston while powered off. No CFG command or separate adapter required.")
     if desktop:
         if passed:
-            if start:
+            if wake:
+                print("Wake tools and startup files verified. No live radio, video or GTX result.")
+            elif start:
                 print("Start inputs verified. This is not a live Wi-Fi or Bluetooth result.")
             elif mesh:
                 print("Mesh inputs verified. Previous blackout reported; not a boot recommendation.")

@@ -10,7 +10,7 @@ import tempfile
 from uuid import uuid4
 
 import bluetooth_health
-from boot_power import admin, verify
+from boot_power import admin, swap, verify
 from check_airdrop import powered_controller
 from check_bluetooth import sample
 from fusion_state import require
@@ -20,7 +20,8 @@ from surface_bluetooth import legacy_label, port_identity
 LABEL = "art.lazying.surface-orchard.boot-bluetooth"
 HELPER = Path("/Library/Application Support/SurfaceOrchard/boot-bluetooth")
 JOB = Path("/Library/LaunchDaemons") / (LABEL + ".plist")
-PIN = "f846da1194959d46d0036cc7369f71db2014270ae857204e5e2541dbedea66d7"
+FIRST = "f846da1194959d46d0036cc7369f71db2014270ae857204e5e2541dbedea66d7"
+PIN = "b2fd784791fad8663c300d26e2a39e3dd1c227b495ba450c529ec929f174c90b"
 
 
 def job():
@@ -67,13 +68,40 @@ def publish(source, row):
 
 
 def run(action, source=None):
-    require(os.getuid() == os.geteuid() != 0 and action in ("check", "enable", "rollback") and
-            (source is not None) == (action == "enable"), "Use the logged-in account; only enable takes a file")
+    require(os.getuid() == os.geteuid() != 0 and action in ("check", "enable", "upgrade", "restore", "rollback") and
+            (source is not None) == (action in ("enable", "upgrade")),
+            "Use the logged-in account; only enable and upgrade take a file")
     for path, _, _ in files():
         for folder in path.parents:
             st = folder.lstat()
             require(stat.S_ISDIR(st.st_mode) and not st.st_uid and not st.st_mode & 0o022,
                     "Untrusted startup folder")
+    if source is not None:
+        require(source.name == "boot-bluetooth" and source.is_file() and not source.is_symlink() and
+                sha256(source.read_bytes()).hexdigest() == PIN, "Need the reviewed Bluetooth helper")
+    if action in ("upgrade", "restore"):
+        backup = HELPER.with_name("boot-bluetooth-v1")
+        verify(*files()[1])
+        if action == "restore":
+            verify(backup, FIRST, 0o755)
+            swap(backup, PIN, FIRST, target=HELPER)
+            print("Restored the previous Bluetooth helper. No service restart.")
+            return
+        verify(HELPER, FIRST, 0o755)
+        before = confirmed()
+        if not os.path.lexists(backup):
+            publish(HELPER, (backup, FIRST, 0o755))
+        verify(backup, FIRST, 0o755)
+        swap(source.resolve(strict=True), FIRST, PIN, target=HELPER)
+        try:
+            installed()
+            subprocess.run([HELPER, "--inspect"], check=True, timeout=20)
+            require(confirmed() == before, "Controller or service changed during update")
+        except BaseException:
+            swap(backup, PIN, FIRST, target=HELPER)
+            raise
+        print("Updated the next-boot Bluetooth helper. No service restart.")
+        return
     if action != "enable":
         installed()
         if action == "rollback":
@@ -84,9 +112,7 @@ def run(action, source=None):
         else:
             print("Host Bluetooth next-boot files verified. No power or cold-boot result.")
         return
-    require(source.name == "boot-bluetooth" and source.is_file() and not source.is_symlink() and
-            sha256(source.read_bytes()).hexdigest() == PIN and
-            not any(os.path.lexists(p) for p, _, _ in files()), "Need the reviewed build and empty targets")
+    require(not any(os.path.lexists(p) for p, _, _ in files()), "Need empty targets")
     before = confirmed()
     with tempfile.TemporaryDirectory() as tmp:
         plist = Path(tmp) / JOB.name
@@ -112,7 +138,7 @@ def run(action, source=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("action", choices=("check", "enable", "rollback"))
+    parser.add_argument("action", choices=("check", "enable", "upgrade", "restore", "rollback"))
     parser.add_argument("helper", nargs="?", type=Path)
     args = parser.parse_args()
     try:

@@ -54,8 +54,10 @@ class BluetoothBootTests(unittest.TestCase):
                     target.write_bytes(args[-2].read_bytes())
                     target.chmod(int(args[-3], 8))
                 elif cmd == "/bin/mv":
-                    self.assertEqual(args[0], "-n")
-                    self.assertFalse(target.exists())
+                    if target.exists():
+                        self.assertEqual((target, args[0]), (dest, "-f"))
+                    else:
+                        self.assertEqual(args[0], "-n")
                     args[-2].rename(target)
                 else:
                     self.assertEqual(cmd, "/bin/rm")
@@ -73,6 +75,25 @@ class BluetoothBootTests(unittest.TestCase):
                 boot.run("enable", source)
                 boot.run("check")
                 self.assertRaises(ValueError, boot.run, "enable", source)
+                with (patch.object(boot, "FIRST", sha256(b"old").hexdigest()),
+                      patch("boot_power.admin", side_effect=admin)):
+                    dest.write_bytes(b"old")
+                    confirmed.side_effect = ["present", "changed"]
+                    self.assertRaisesRegex(ValueError, "changed", boot.run, "upgrade", source)
+                    self.assertEqual(dest.read_bytes(), b"old")
+                    confirmed.side_effect = None
+                    boot.run("upgrade", source)
+                    boot.run("check")
+                    backup = root/"boot-bluetooth-v1"
+                    self.assertEqual(backup.read_bytes(), b"old")
+                    backup.write_bytes(b"unknown")
+                    self.assertRaises(ValueError, boot.run, "restore")
+                    boot.run("check")
+                    backup.write_bytes(b"old")
+                    boot.run("restore")
+                    self.assertEqual(dest.read_bytes(), b"old")
+                    boot.run("upgrade", source)
+                    backup.unlink()
                 job.write_bytes(b"other")
                 self.assertRaises(ValueError, boot.run, "rollback")
                 self.assertTrue(dest.exists())

@@ -1,5 +1,78 @@
 # One boot for three attended tests
 
+## Wake
+
+**December 29, 24G720.** One optional Kingston entry. This is a
+machine-specific test, not an installer for another Surface. Power off
+normally. Leave the base, charger, independent network adapter and
+verified Kingston attached. Hold Volume Down when powering on. At
+GRUB press `c`, enter `configfile /wake.cfg`, press Return and select
+macOS. No second shortcut or test key. Sign in promptly, keep Camera
+closed and observe the physical screen. `configfile /host.cfg` is the
+previous profile. To use internal boot, power off and remove the stick.
+
+Wake keeps **390 of 392** [Host](#host) files byte-identical, including
+the camera, Type Cover, both HS06 USB views, OpenCore config and picker.
+The two replacements are Marvell and the GTX status driver. Startup
+does not wait for a GPU request, peer request or camera permission.
+Wi-Fi firmware still needs stable AC. Bluetooth uses the USB function
+of the same combo card, so no helper can power it before that function
+appears. Color cameras register for use on demand; neither indicator,
+sensor nor IR illumination should turn on just because the Mac booted.
+
+- The Wi-Fi change targets the observed gap after a desktop peer grant.
+  Previously a timestamp could be recorded without another station event
+  during its lifetime. A successful one-shot grant now enters or coalesces
+  the existing serialized station call. Retirement drops this reference
+  under the same lock **before** draining the call. No second work loop,
+  timer, live reattach or second grant. The client waits through the
+  intermediate history values instead of treating them as terminal errors.
+  `OrchardPeerHandoff` distinguishes work accepted by the worker from a
+  grant merely recorded by the caller. It is **not** proof of an AWDL
+  interface, peer discovery, AirDrop transfer or Universal Clipboard paste.
+- The [GP106 status window](NVIDIA-RESEARCH.md#controller-status)
+  distinguishes a transient scrub from one that persisted throughout
+  the short observation. It does not start an engine or load firmware.
+  It cannot run CUDA or supply NVML.
+- [Host Bluetooth](DAILY-USE.md#host-bluetooth) now recognizes Wake's
+  exact station build. The existing Wi-Fi power job and login menu
+  also recognize it. The same signed app, desktop peer request and
+  local IR dialogs were checked for availability. IR bars on Host do
+  not establish a usable infrared preview.
+- Host lost its display later in the session. The elapsed time alone
+  does not establish a GTX cause. Do not repeat a request after a
+  blackout or an ambiguous return. Verify physical display, current
+  service integrity and recovery before any attended hardware work.
+
+**Reproduce on the original private workspace only.** Use the 15.2 SDK.
+Build the Start Marvell variant twice with `--wake` added to the end
+of its `--child-id` options. Build `bash scripts/build_gp106.sh power-settle`
+twice. The four separate build directories supply the arguments below.
+The private preparation verifies two matching binaries per driver, all
+392 files, published UUIDs, 1,084 Wi-Fi and 326 GTX imports, plus the
+associated user clients. The earlier Host tree is required.
+
+```sh
+python3 -B tools/stage_wake.py prepare --radios "$R1" "$R2" --boards "$G1" "$G2"
+python3 -B tools/stage_wake.py private
+```
+
+The [next-startup repair](DAILY-USE.md#wake-files) and USB publication
+are separate. Only the recorded stopped plain boot can publish:
+`python3 -B tools/stage_wake.py publish` adds two paths, refuses an
+existing shortcut or directory and checks all other SB2 files and
+shortcuts against their pre-write inventory. Verify with
+`python3 -B tools/stage_wake.py check`. This is a **file check**.
+Seven virtual firmware cases retained the synthetic variable record.
+The original Kingston passed readback of all 392 Wake files, the entry,
+unchanged previous profiles and 1,042 recovery files. The full local
+suite passed 877 tests with the 24G720 kernel, paired Wi-Fi binary,
+private profiles and FAT fixture enabled. Neither that rehearsal nor
+readback counts as a physical boot, controller start or data transfer.
+After login use `./orchard check-defaults --wake --usb "$KINGSTON"`
+with the actual mount point. That check requires healthy running jobs
+and system Bluetooth verification, unlike the offline file check.
+
 ## Host
 
 **Physical Host result, December 29, 24G720.** The controller matched

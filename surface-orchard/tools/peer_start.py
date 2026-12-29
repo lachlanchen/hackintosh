@@ -23,11 +23,13 @@ VISIT_HELPER = "69d05f6545dfaa6d47a099089f0b60c3ed59e7278a51556b9312c3c463d3077e
 STEADY_HELPER = "d153281d625de8088d29e6f607fb48262c45f39837692a8488acbe1ff0cf221d"
 RELAY_HELPER = "a4a58ce855ecdf4f458d3d58abf2d9f14e6002c4d255a56ef333705396558fd9"
 FINDER = Path("/System/Library/CoreServices/Finder.app/Contents/Applications/AirDrop.app")
-BIND_PROFILES = ("relay.cfg", "mesh.cfg", "start.cfg")
+BIND_PROFILES = ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg")
 
 
 def paired_client(profile, name):
-    if profile == "start.cfg":
+    if profile == "wake.cfg":
+        from stage_wake import helper
+    elif profile == "start.cfg":
         from stage_start import helper
     else:
         require(profile == "mesh.cfg", "Unknown paired client")
@@ -37,7 +39,7 @@ def paired_client(profile, name):
 
 def reader(root, profile="run.cfg"):
     require(profile in auto.DESKTOP, "Unknown peer station")
-    if profile in ("mesh.cfg", "start.cfg"):
+    if profile in ("mesh.cfg", "start.cfg", "wake.cfg"):
         return paired_client(profile, "request-peer")
     prefix, pin = {"run.cfg": ("late", HELPER), "visit.cfg": ("visit", VISIT_HELPER),
                    "steady.cfg": ("steady", STEADY_HELPER), "relay.cfg": ("relay", RELAY_HELPER)}[profile]
@@ -59,7 +61,7 @@ def current():
     status = ir.snapshot()
     require(status and status[0] == live["boot_session"] and
             (status[2] in (state.IDLE, ir.DONE) or
-             (status[2] == ir.CANCELLED and profile in ("steady.cfg", "relay.cfg", "mesh.cfg", "start.cfg") and
+             (status[2] == ir.CANCELLED and profile in ("steady.cfg", *BIND_PROFILES) and
               type(live.get("auto_camera")) is int and live["auto_camera"] == status[1])),
             "Camera client, unresolved IR request or different boot")
     drivers = ir.camera.run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
@@ -69,7 +71,7 @@ def current():
     require(station and station[3:] == (2, True, True) and link and not air.peer_identity(nodes)
             and not any(key in nodes[0] for key in ("OrchardPeerCreateHistory", "OrchardPeerStartHistory",
                                                     "OrchardPeerSetupHistory", "OrchardPeerPolicyHistory",
-                                                    "OrchardPeerBindHistory")),
+                                                    "OrchardPeerBindHistory", "OrchardPeerHandoff")),
             "Need the same joined station, with no earlier peer request")
     return station, link, status, profile
 
@@ -266,6 +268,24 @@ def prompt_helper(helper, *, local, profile="relay.cfg"):
     return helper
 
 
+def handoff_result(original):
+    """Only inspect the original station; never call the request helper a second time."""
+    station, link = original[:2]
+    live = air.report()
+    samples = []
+    for _ in range(2):
+        nodes = ir.camera.registry("-c", "MarvellW8897Controller", 6)
+        if air.linked_port(nodes) != link or air.peer_boot(live or {}, nodes) != station:
+            print("Station changed. No handoff diagnosis.")
+            return
+        samples.append(nodes[0])
+    if air.explain_handoff(*samples) is None:
+        print("No handoff result recorded. Do not repeat the request.")
+    progress = air.start_progress(*samples)
+    if progress:
+        print(progress)
+
+
 def run(usb=None, *, start=False, finder=False, local=False):
     require(not local or start, "The desktop confirmation requires an attended peer startup")
     require(not finder or start, "The Finder option needs an attended peer startup")
@@ -298,6 +318,8 @@ def run(usb=None, *, start=False, finder=False, local=False):
                 reader(lease.base.ROOT, original[3]) == helper, "Station, helper or recovery drive changed")
         request = prompt_helper(helper, local=local, profile=original[3])
         result = recorded_start(lease.base.ROOT / "private", request)
+        if result and original[3] == "wake.cfg":
+            handoff_result(original)
         if result or not finder:
             return result or postflight(original)
         start = time.time()

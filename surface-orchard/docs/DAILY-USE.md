@@ -114,11 +114,11 @@ codesign --sign - --identifier art.lazying.surface-orchard.boot-power "$work/boo
 ```
 
 Use `python3 -B tools/boot_power.py enable "$work/boot-power"` only for a
-first install. For the reviewed v1 installation use
+first install. For the reviewed v1 or v2 installation use
 `python3 -B tools/boot_power.py upgrade "$work/boot-power"` instead. This
-keeps a verified root-owned v1 backup. Use
-`python3 -B tools/boot_power.py restore` to put v1 back; the check below
-requires v2. Installation never loads a job or requests power at install
+keeps a verified root-owned backup. Use
+`python3 -B tools/boot_power.py restore` to put the prior version back; the check below
+requires the current revision. Installation never loads a job or requests power at install
 time. A different build must be reviewed separately. Verify installation
 and actual startup independently:
 
@@ -137,13 +137,56 @@ and HTTPS. To remove the two reviewed files for the next boot, use
 
 ## Bluetooth at boot
 
+### Wake files
+
+After the Host session, the next plain boot claimed its attached
+station at 107 s. It reported an unstable registry before firmware at
+120 and 139 s and stopped at 153 s, **before** the firmware command.
+The native port and Bluetooth USB device were absent. The Apple service
+signature check failed with the old plugin loaded. No retry, security
+exception, Apple service restart or change to the internal EFI.
+
+The signed binding-12 startup helpers now collect up to 4,096 retained
+IOService entries before classifying them. A changed traversal is a
+discarded sample, not an empty device list. Relevant entries are checked
+for continued plane membership and every retained reference is released.
+See [XNU registry iteration](https://github.com/apple-oss-distributions/xnu/blob/main/iokit/Kernel/IORegistryEntry.cpp#L2348-L2384).
+Only instability of the registry can extend the settling window from
+30 to at most 60 seconds within the original total deadline. No
+reattachment or second firmware request. The existing interruption
+guards can still defer startup until sign-in. In a read-only comparison
+one sample was unavailable; twelve later complete rounds matched all
+six registry classes against ioreg. The attached-only check passed.
+These are not a cold-start measurement.
+
+Build with `sh scripts/build_native_boot.sh snapshot` twice and repeat
+with `snapshot-usb`. Then run `bash scripts/build_boot_power.sh` and
+`bash scripts/build_boot_bluetooth.sh`. On this Mac only, the
+[file-only update](../tools/wake_startup.py) takes the paths of the two
+normal executables, two USB executables, power helper and Bluetooth
+helper in that order. `review` performs all checks without installing.
+`enable` repeats them and installs the matched set and login menu.
+It requires a stopped plain job, a trusted uninterrupted log for this
+boot, no published controller, an active independent route, AC and
+verified separate recovery media. This is not a way to authorize a
+live request on a failed boot.
+
+Verify with `python3 -B tools/wake_startup.py verify`. Restore the
+previous helpers and menu with `python3 -B tools/wake_startup.py restore`.
+Backups are the two `-v5` station executables, `boot-power-v2`,
+`boot-bluetooth-v1` and the menu's previous-content file. No daemon is
+reloaded. The USB-only Bluetooth workaround applies to [Wake](FUSION.md#wake)
+and Host, never the legacy normal plugin. On plain boot the changes
+target timely station and USB publication; they do not certify Apple
+Bluetooth integrity or power.
+
 ### Host Bluetooth
 
 **December 29, 24G720.** On the [Host boot](FUSION.md#host), both USB
 views, not just the legacy view, need the matching HS06 compatibility
 properties. Port still failed the external selection test. The separate
 [helper](../radio/BootBluetooth.swift) is installed as a one-shot
-LaunchDaemon for the next Host startup. It is not a login requirement,
+LaunchDaemon for Host and Wake startup. It is not a login requirement,
 a pairing repair or a driver for arbitrary adapters. The live operation
 worked. The automatic launch still needs a cold-boot observation.
 

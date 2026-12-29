@@ -32,6 +32,8 @@ PORT = Trial("port", START.driver, "HS06 legacy generic USB HCI transport trial"
 PORT_TREE = "4f60ac6bac1123a730ffca60c9eb957a1f95cac6b7d9bd8f3fc7fb58fcb12334"
 HOST = Trial("host", START.driver, "HS06 USB host transport compatibility", "-1")
 HOST_TREE = "ff4f00c3515d66db1f6cfd259caae439404cc2dc892a571c050c32cc8a363459"
+WAKE = Trial("wake", HOST.driver, "Host with station handoff and GP106 scrub observation", "-1")
+WAKE_TREE = "d27078c5b0cf2670ee05fcbe040449649d99b0b04cdbf275cce6fddc586bca6c"
 COMBO_TREE = "2d9f1142c81b3e22e6d55fc27a8e79b5a3f781c93d8a44ab68d3de9781c7c6ee"
 START_TREE = "3c08add4d6afec208b1c5e9556c9c2148343b94fc7b8883de7b961687250853f"
 HCI_TREE = "a1c36e1bc2fcfcb3731ea6d8bcddd8ceb9398f471d66a3a2014b7f5f70ab4bd1"
@@ -163,6 +165,11 @@ def check_port(folder, files):
 def check_host(folder, files):
     require(folder.resolve(strict=True) == folder and len(files) == 392 and
             fingerprint(files) == HOST_TREE and inventory(folder) == files, "Unexpected Host payload")
+
+
+def check_wake(folder, files):
+    require(folder.resolve(strict=True) == folder and len(files) == 392 and
+            fingerprint(files) == WAKE_TREE and inventory(folder) == files, "Unexpected Wake payload")
 
 
 def hci_trial(action, original):

@@ -1,0 +1,93 @@
+--- a/Contents/MacOS/MarvellW8897Controller.hpp
++++ b/Contents/MacOS/MarvellW8897Controller.hpp
+@@ -133,1 +133,2 @@
+-    uint64_t takePeerPolicy();
++    uint64_t takePeerPolicy();
++    void peerStationWorker(thread_call_t,bool);
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -914,1 +914,5 @@
+-uint64_t MarvellW8897Controller::takePeerPolicy() {
++void MarvellW8897Controller::peerStationWorker(thread_call_t job,bool attach) {
++    if (peerPump) peerPump->stationWorker(job,attach);
++}
++
++uint64_t MarvellW8897Controller::takePeerPolicy() {
+@@ -918,4 +922,6 @@
+-        if (!fMlanContext || __atomic_load_n(&radioState,__ATOMIC_ACQUIRE)!=1 ||
+-            !MarvellW8897MlanHost::armDesktop(fMlanContext,grant) ||
+-            !peerPump->prime(this,fMlanContext))
+-            peerPump->abandonStart(grant);
++        unsigned status=!fMlanContext || __atomic_load_n(&radioState,__ATOMIC_ACQUIRE)!=1 ?
++            2u : MarvellW8897MlanHost::desktopGrant(fMlanContext,grant);
++        if (status==1 && !peerPump->prime(this,fMlanContext)) status=7;
++        if (status!=1) peerPump->abandonStart(grant);
++        // A result describes admission only, never a peer or frame.
++        if (!isInactive()) (void)setProperty("OrchardPeerHandoff",status,32);
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -60,1 +60,2 @@
+-    orchard_desktop_join desktopJoin;
++    orchard_desktop_join desktopJoin;
++    unsigned desktopNote;
+@@ -495,1 +496,2 @@
+-    beginShutdown(host);
++    beginShutdown(host);
++    if (host->controller) host->controller->peerStationWorker(host->mainCall,false);
+@@ -1825,1 +1827,2 @@
+-    IOLog("MarvellW8897: NXP MLAN PCIe 8897 core registered\n");
++    if (host->controller) host->controller->peerStationWorker(host->mainCall,true);
++    IOLog("MarvellW8897: NXP MLAN PCIe 8897 core registered\n");
+--- a/orchard/NativeHost.inc
++++ b/orchard/NativeHost.inc
+@@ -74,1 +74,2 @@
+-    host->desktopJoin={};
++    host->desktopJoin={};
++    host->desktopNote=0;
+@@ -80,3 +81,5 @@
+-        if (proof!=OrchardStationProof::reject && bootTimeCallback(nullptr,&stamp)==MLAN_STATUS_SUCCESS)
+-            (void)orchard_desktop_note(&host->desktopJoin,&host->peerProbe,host->adapter,token,stamp,
+-                                      proof==OrchardStationProof::confirmed ? address : nullptr);
++        if (proof==OrchardStationProof::reject) host->desktopNote=8;
++        else if (bootTimeCallback(nullptr,&stamp)!=MLAN_STATUS_SUCCESS) host->desktopNote=9;
++        else if (!orchard_desktop_note(&host->desktopJoin,&host->peerProbe,host->adapter,token,stamp,
++                                       proof==OrchardStationProof::confirmed ? address : nullptr))
++            host->desktopNote=10;
+@@ -89,15 +92,22 @@
+-bool armDesktop(Context *host,uint64_t grant)
+-{
+-    if (!host || !host->connectLock || isShuttingDown(host)) return false;
+-    IOLockLock(host->connectLock);
+-    t_u64 stamp=0;
+-    const auto token=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE);
+-    const bool ok=host->mainCall && host->adapter && !isShuttingDown(host) &&
+-        host->connectPhase==11 && !host->connectPending &&
+-        __atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) &&
+-        __atomic_load_n(&host->authorized,__ATOMIC_ACQUIRE) &&
+-        __atomic_load_n(&host->published,__ATOMIC_ACQUIRE) &&
+-        bootTimeCallback(nullptr,&stamp)==MLAN_STATUS_SUCCESS &&
+-        orchard_desktop_arm(&host->desktopJoin,&host->peerProbe,host->adapter,token,grant,stamp);
+-    IOLockUnlock(host->connectLock);
+-    return ok;
++unsigned desktopGrant(Context *host,uint64_t grant)
++{
++    if (!host || !host->connectLock || isShuttingDown(host)) return 2;
++    IOLockLock(host->connectLock);
++    const auto classify=[&]() -> unsigned {
++        const auto token=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE);
++        if (!host->mainCall || !host->adapter || isShuttingDown(host) ||
++            host->connectPhase!=11 || host->connectPending ||
++            !__atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) ||
++            !__atomic_load_n(&host->authorized,__ATOMIC_ACQUIRE) ||
++            !__atomic_load_n(&host->published,__ATOMIC_ACQUIRE)) return 3;
++        if (host->desktopNote) return host->desktopNote;
++        const auto &j=host->desktopJoin;
++        if (!j.published || token!=j.token) return 4;
++        t_u64 stamp=0;
++        if (bootTimeCallback(nullptr,&stamp)!=MLAN_STATUS_SUCCESS || stamp==UINT64_MAX ||
++            grant<j.published || stamp<grant || stamp-grant>=5000000000ULL) return 5;
++        return orchard_desktop_arm(&j,&host->peerProbe,host->adapter,token,grant,stamp) ? 1u : 6u;
++    };
++    const auto result=classify();
++    IOLockUnlock(host->connectLock);
++    return result;

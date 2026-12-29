@@ -60,12 +60,13 @@ def paired(inputs, name, original):
     return first / binary, files[binary]
 
 
-def compile_request(folder, identity, *, dialog=False, expected=None):
+def compile_request(folder, identity, *, dialog=False, expected=None, wake=False):
     # Compile a matching user client twice, never launch or install it.
-    args = peer_command(identity, dialog=dialog)
+    args = peer_command(identity, dialog=dialog, wake=wake)
     outputs = []
     for sub in ("one", "two"):
-        target = folder / (sub + ("-dialog" if dialog else "")) / "request-peer"
+        name = "peer-consent" if wake and dialog else "request-peer"
+        target = folder / (sub + ("-dialog" if dialog else "")) / name
         target.parent.mkdir()
         subprocess.run([*args, "-o", target], check=True, timeout=120)
         require(identity.encode() in target.read_bytes(), "Missing exact station UUID")

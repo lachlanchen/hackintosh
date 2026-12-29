@@ -91,6 +91,9 @@ static bool ready(io_service_t card,io_service_t pump) {
         number(card,CFSTR("IOLinkStatus"),3) && number(card,CFSTR("OrchardStationRoleResult"),1) &&
 #ifdef ORCHARD_PEER_LATE
         number(card,CFSTR("OrchardPeerFirmwareBit15"),2) &&
+#ifdef ORCHARD_PEER_WAKE
+        !property(card,CFSTR("OrchardPeerHandoff")) &&
+#endif
 #ifdef ORCHARD_PEER_RELAY
         !property(card,CFSTR("OrchardPeerBindHistory")) &&
 #endif
@@ -131,13 +134,31 @@ static int submitRecorded(io_service_t card,io_service_t pump,uid_t uid,off_t *c
     unsigned last=0;
     for (unsigned i=0;i<120 && start;++i) {
         if (clock_gettime_nsec_np(CLOCK_MONOTONIC)-start>=8000000000ULL) break;
+#ifdef ORCHARD_PEER_WAKE
+        if (!property(card,CFSTR("OrchardPeerHandoff")) && !last) {
+            usleep(i<36 ? 5000 : 100000);
+            continue;
+        }
+        if (!number(card,CFSTR("OrchardPeerHandoff"),1)) break;
+#endif
         id value=property(card,CFSTR("OrchardPeerStartHistory"));
         if (value) {
             if (![value isKindOfClass:NSNumber.class] ||
                 CFGetTypeID((__bridge CFTypeRef)value)!=CFNumberGetTypeID() ||
                 CFNumberIsFloatType((__bridge CFNumberRef)value)) break;
             const unsigned step=[value unsignedIntValue];
+#ifdef ORCHARD_PEER_WAKE
+            // Steps 1..7 are live startup, not errors or evidence of a
+            // published port. They can now be visible on the first poll.
+            if (![value isEqual:@(step)] || !step || step>11 || step<last) break;
+            if (step<8) {
+                last=step;
+                usleep(i<36 ? 5000 : 100000);
+                continue;
+            }
+#else
             if (![value isEqual:@(step)] || step<8 || step>11 || step<last) break;
+#endif
             // Do not interpolate intermediate events missed between polls.
 #ifdef ORCHARD_PEER_RELAY
             if (step>=10) {
@@ -243,6 +264,10 @@ static int run(io_service_t card,io_service_t pump,bool request) {
     for (unsigned i=0;i<80;++i) {
         usleep(100000);
         if (number(card,CFSTR("OrchardPeerStartHistory"),11)) {
+#ifdef ORCHARD_PEER_WAKE
+            if (!number(card,CFSTR("OrchardPeerHandoff"),1) ||
+                !number(card,CFSTR("OrchardPeerBindHistory"),3)) break;
+#endif
             puts("The driver observed a paired port. Check ./orchard airdrop for a current Apple claim.");
             return 0;
         }

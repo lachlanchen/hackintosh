@@ -4,7 +4,10 @@ set -eu
 mode=${1:-usb}
 registry=false
 login=false
+snapshot=false
 case "$mode" in
+    snapshot) mode=settled; registry=true; login=true; snapshot=true ;;
+    snapshot-usb) mode=settled-usb; registry=true; login=true; snapshot=true ;;
     login) mode=settled; registry=true; login=true ;;
     login-usb) mode=settled-usb; registry=true; login=true ;;
     registry) mode=settled; registry=true ;;
@@ -48,6 +51,11 @@ if [ "$mode" != usb ]; then
         fi
     fi
 fi
+snapshot_flag=
+if [ "$snapshot" = true ]; then
+    snapshot_flag=-DORCHARD_SNAPSHOT
+    set -- "$@" "$snapshot_flag"
+fi
 /usr/bin/xcrun swiftc "$@" -warnings-as-errors -parse-as-library \
     "$src/StationBoot.swift" tests/station_boot.swift -o "$tmp/test-boot"
 "$tmp/test-boot"
@@ -56,7 +64,7 @@ if [ "$mode" = settled ] || [ "$mode" = settled-usb ]; then
 fi
 if [ "$registry" = true ]; then
     set -- "$@" -DORCHARD_REGISTRY radio/StationRegistry.swift
-    /usr/bin/xcrun swiftc -O -warnings-as-errors -parse-as-library \
+    /usr/bin/xcrun swiftc -O -warnings-as-errors -parse-as-library ${snapshot_flag:+"$snapshot_flag"} \
         radio/StationRegistry.swift tests/station_registry.swift -o "$tmp/compare-registry"
 fi
 /usr/bin/xcrun swiftc "$@" -O -warnings-as-errors -parse-as-library \

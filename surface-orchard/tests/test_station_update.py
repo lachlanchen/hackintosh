@@ -283,6 +283,19 @@ class UpdateTests(unittest.TestCase):
                     files = check.early_files(usb=name == "native-boot")
                     self.assertEqual(files[name], pins[name])
                     self.assertEqual(files[name+"-v4"], registry[name])
+                for name, path in self.sources.items():
+                    path.write_bytes(name.encode()+b"snapshot")
+                snapshots = {name: update.digest(path) for name, path in self.sources.items()}
+                with patch.dict(check.SNAPSHOT_PINS, snapshots):
+                    update.install(self.sources, lambda: None, update.SNAPSHOT)
+                    update.installed(update.SNAPSHOT)
+                    for name in snapshots:
+                        files = check.early_files(usb=name == "native-boot")
+                        self.assertEqual(files[name], snapshots[name])
+                        self.assertEqual(files[name+"-v5"], pins[name])
+                        self.assertEqual(files[name+"-v4"], registry[name])
+                    update.restore(update.SNAPSHOT)
+                    update.installed(update.LOGIN)
                 update.restore(update.LOGIN)
                 update.installed(update.REGISTRY)
             self.assertEqual([m.stat().st_ino for m in markers], before)

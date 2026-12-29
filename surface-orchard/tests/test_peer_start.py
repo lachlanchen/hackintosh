@@ -107,7 +107,7 @@ class Desktop(unittest.TestCase):
             drivers.return_value = self.radio
             for key in ("IOLinkStatus", "OrchardPeerStartHistory", "OrchardPeerCreateHistory",
                         "OrchardPeerSetupHistory", "OrchardPeerPolicyHistory", "OrchardPeerBindHistory",
-                        "OrchardPeerFirmwareBit15", "IORegistryEntryID"):
+                        "OrchardPeerHandoff", "OrchardPeerFirmwareBit15", "IORegistryEntryID"):
                 with self.subTest(key=key):
                     registry.return_value = [self.card | {key: 0}]
                     self.assertRaises(ValueError, request.current)

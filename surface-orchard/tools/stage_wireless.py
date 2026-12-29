@@ -150,6 +150,9 @@ def check_relay(folder, files):
 
 
 def desktop(profile):
+    if profile == "wake.cfg":
+        from stage_mesh import WAKE, check_wake
+        return WAKE, check_wake
     if profile == "host.cfg":
         from stage_mesh import HOST, check_host
         return HOST, check_host

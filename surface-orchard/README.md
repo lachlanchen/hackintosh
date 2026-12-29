@@ -32,13 +32,22 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
+**December 29: [Wake is staged on the original Kingston](docs/FUSION.md#wake).**
+Use `configfile /wake.cfg` at GRUB, with no second key. The 392-file
+profile and 1,042 recovery files passed readback. It keeps Host's AC
+Wi-Fi startup, USB Bluetooth mapping, on-demand color cameras and typing
+guard. The [next-startup update](docs/DAILY-USE.md#wake-files) also
+targets the pre-firmware timeout seen on plain boot. No internal EFI
+change. Wake has **not** been cold-booted. The new peer handoff and
+GTX observation are not evidence of file transfer or GPU computation.
+
 **December 29: [Host Bluetooth powered on](docs/FUSION.md#host).**
 On the real Surface, both USB views matched. After recovery from the
 first BlueTool timeout, macOS selected the USB controller and reported
 power on. The Apple service still verified. Native Marvell Wi-Fi passed
 HTTPS on channel 36 and both enhanced camera formats were registered.
 The [one-shot startup helper](docs/DAILY-USE.md#host-bluetooth)
-is installed for the next Host boot, not yet proven at cold start.
+is installed for Host and Wake, not yet proven at cold start.
 The normal EFI has not been changed. Local Handoff checks passed,
 but no clipboard or AirDrop transfer follows from these results.
 

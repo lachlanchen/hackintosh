@@ -464,6 +464,11 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         require(hotspot and "-DORCHARD_PEER_LATE" in flags, "Need guarded desktop station")
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/peer-late-notice.patch"],
                        cwd=overlay, stdin=subprocess.DEVNULL, check=True, timeout=10)
+    if "-DORCHARD_PEER_WAKE" in flags:
+        require(device and independent and policy and "-DORCHARD_PEER_CHILD_ID" in flags,
+                "Station wake requires the guarded desktop driver")
+        subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/peer-wake.patch"],
+                       cwd=overlay, stdin=subprocess.DEVNULL, check=True, timeout=10)
     outputs = []
     for path in changed:
         output = "owner-"+path.stem+".o"
@@ -517,7 +522,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False, defer_home=False,
           peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False,
           peer_start=False, late=False, home_receipts=False, single_visit=False, steady=False, relay=False,
-          bind_guard=False, hotspot=False, late_notice=False, tx_yield=False, child_id=False):
+          bind_guard=False, hotspot=False, late_notice=False, tx_yield=False, child_id=False, wake=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -547,6 +552,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not late_notice or hotspot, "Late station notice requires guarded hotspot overlay")
     require(not tx_yield or late_notice, "Peer TX yield requires the late-notice candidate")
     require(not child_id or tx_yield, "Peer child identity requires the TX yield candidate")
+    require(not wake or child_id, "Station wake requires peer child identity")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -627,6 +633,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         standby_flags.append("-DORCHARD_PEER_TX_YIELD")
     if child_id:
         standby_flags.append("-DORCHARD_PEER_CHILD_ID")
+    if wake:
+        standby_flags.append("-DORCHARD_PEER_WAKE")
     for name, obj in (("PeerVirtual", peer_object), ("PeerPort", port_object)):
         clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
                "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",

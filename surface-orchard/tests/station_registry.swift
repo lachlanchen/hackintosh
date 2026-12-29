@@ -53,6 +53,12 @@ import Foundation
                 print("Six classes matched. ms: direct / ioreg / direct:",
                       Int((middle-begin)*1000), Int((last-middle)*1000), Int((end-last)*1000))
             }
+        } catch StationRegistry.Failure.changed {
+            print("Registry topology changed. Discarding the sample.")
+            exit(77)
+        } catch StationRegistry.Failure.registry {
+            print("Registry iterator or properties unavailable.")
+            exit(77)
         } catch {
             print("Registry comparison unavailable; no approval or startup changes.")
             exit(77)

@@ -274,6 +274,11 @@ import Foundation
         var cases = 0
         let gaps: [Block] = [.power, .console, .configuration, .registryChanged]
         for block in gaps {
+#if ORCHARD_SNAPSHOT
+            let cutoff = block == .registryChanged ? 30 : 29
+#else
+            let cutoff = 29
+#endif
             for at in 1...3 {
                 for missing in 0...31 {
                     var stage = 0, claims = 0, attaches = 0, starts = 0, reads = 0
@@ -292,12 +297,12 @@ import Foundation
                             precondition(waited == (stage == at && missing > 0))
                         }, waitForLogin: {}, claim: { claims += 1 }, attach: { attaches += 1 },
                            status: { reads += 1; return pristine }, startCore: { starts += 1 })
-                        precondition(missing < 29 && starts == 1 && reads == 1)
+                        precondition(missing < cutoff && starts == 1 && reads == 1)
                         precondition(clock == Double(missing > 0 ? missing + 1 : 0))
                     } catch Block.deadline {
-                        precondition(missing >= 29 && starts == 0 && stage == at)
+                        precondition(missing >= cutoff && starts == 0 && stage == at)
                     }
-                    precondition(claims == attaches && claims == (at == 1 && missing >= 29 ? 0 : 1))
+                    precondition(claims == attaches && claims == (at == 1 && missing >= cutoff ? 0 : 1))
                     cases += 1
                 }
             }
@@ -328,6 +333,26 @@ import Foundation
         let stuck = try? StationWindow.settle(idle, deadline: 20, now: { 1 }, pause: {},
             ready: { polls += 1; return .power }, owner: { idle }, note: { _ in })
         precondition(stuck == nil && polls == 31)
+#if ORCHARD_SNAPSHOT
+        // Plain 24G720: a claim at 107s, invalid traversals at 120/139s,
+        // deadline reached at 153s. The extra time cannot mask other faults.
+        for (limit, gap, allowed) in [(254.0, Block.registryChanged, true),
+                                      (160.0, .registryChanged, false),
+                                      (254.0, .power, false), (254.0, .console, false),
+                                      (254.0, .configuration, false), (254.0, .cameraClient, false)] {
+            var times = [120.0, 129, 139, 153, 161].makeIterator()
+            clock = 112
+            var i = 0
+            let passed = try? StationWindow.settle(idle, deadline: limit, now: { clock }, pause: {},
+                ready: {
+                    clock = times.next() ?? 300
+                    i += 1
+                    return i == 1 ? .registryChanged : i == 3 ? gap : nil
+                }, owner: { idle }, note: { _ in })
+            precondition((passed == true) == allowed)
+            if allowed { precondition(i == 5) }
+        }
+#endif
         print("Readiness: \(cases) sample windows, 48 owner changes, hard stops and deadlines passed.")
     }
 #if ORCHARD_LOGIN_WAIT

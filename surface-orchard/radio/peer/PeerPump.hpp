@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerTarget.h"
+#if defined(ORCHARD_PEER_WAKE) && !defined(ORCHARD_PEER_CHILD_ID)
+#error "Station wake needs the guarded desktop build with child identity"
+#endif
 #if defined(ORCHARD_PEER_LATE) && (!defined(ORCHARD_PEER_START) || !defined(ORCHARD_CHANNEL_MAP) || !defined(ORCHARD_PEER_POLICY))
 #error "Deferred discovery requires the mapped, policy-aware peer owner"
 #endif
@@ -27,6 +30,9 @@ public:
 #ifdef ORCHARD_PEER_LATE
     uint64_t pendingStart() const;
     void abandonStart(uint64_t);
+#ifdef ORCHARD_PEER_WAKE
+    void stationWorker(thread_call_t,bool);
+#endif
 #endif
 #endif
     bool measured(MarvellW8897Controller *,Host *,uint64_t);
@@ -84,6 +90,10 @@ private:
     uint64_t policyStamp=0;
 #ifdef ORCHARD_PEER_LATE
     uint64_t startStamp=0;
+#ifdef ORCHARD_PEER_WAKE
+    thread_call_t stationCall=nullptr;
+    bool retired=false;
+#endif
     bool claimStartLocked();
 #endif
 #endif

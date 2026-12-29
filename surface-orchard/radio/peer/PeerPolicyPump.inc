@@ -1,6 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Only hand a timestamp to the already scheduled station worker. The
-// registry caller never owns an adapter pointer or wakes the radio.
+// Give the station worker a timestamp, never an adapter pointer to the
+// registry caller. The optional wake queues that same serialized worker.
+#ifdef ORCHARD_PEER_WAKE
+void OrchardPeerPump::stationWorker(thread_call_t job,bool attach) {
+    if (!lock || !job) return;
+    IOLockLock(lock);
+    if (!attach || (stationCall && stationCall!=job)) {
+        retired=true;
+        stationCall=nullptr;
+    } else if (!retired && !closing && !providerEnding && !deferred && !isInactive() &&
+               phase==Phase::fresh && !__atomic_load_n(&startStamp,__ATOMIC_ACQUIRE)) {
+        stationCall=job;
+    }
+    IOLockUnlock(lock);
+}
+#endif
+
 IOReturn OrchardPeerPump::setProperties(OSObject *value) {
     if (kauth_getuid()!=0 ||
         IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)!=kIOReturnSuccess)
@@ -23,10 +38,18 @@ IOReturn OrchardPeerPump::setProperties(OSObject *value) {
 #ifdef ORCHARD_PEER_LATE
     if (start) {
         const bool ready=!providerEnding && !deferred && !isInactive() && !closing &&
+#ifdef ORCHARD_PEER_WAKE
+            stationCall && !retired &&
+#endif
             phase==Phase::fresh && now && now!=UINT64_MAX &&
             !__atomic_load_n(&policyStamp,__ATOMIC_ACQUIRE);
         const bool accepted=ready && __atomic_compare_exchange_n(&startStamp,&empty,now,false,
                                                                   __ATOMIC_RELEASE,__ATOMIC_RELAXED);
+#ifdef ORCHARD_PEER_WAKE
+        // Enter (or coalesce with) the existing ONCE call. Shutdown closes
+        // this edge under the same lock before waiting on or freeing it.
+        if (accepted) thread_call_enter(stationCall);
+#endif
         IOLockUnlock(lock);
         return accepted ? kIOReturnSuccess : ready ? kIOReturnExclusiveAccess : kIOReturnNotReady;
     }

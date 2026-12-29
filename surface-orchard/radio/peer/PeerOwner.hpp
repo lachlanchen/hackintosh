@@ -23,7 +23,11 @@ bool readStandby(Context *,orchard_peer_standby &);
 #ifdef ORCHARD_PEER_DEMAND
 bool offerPeer(Context *);
 #ifdef ORCHARD_PEER_LATE
+#ifdef ORCHARD_PEER_WAKE
+unsigned desktopGrant(Context *,uint64_t);
+#else
 bool armDesktop(Context *,uint64_t);
+#endif
 #endif
 bool canRequestPeer(Context *,bool joined);
 bool requestPeer(Context *,bool joined);

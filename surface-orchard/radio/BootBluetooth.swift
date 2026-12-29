@@ -35,7 +35,8 @@ enum BootBluetooth {
                 ["OSBundleUUID"] as CFArray)?.takeRetainedValue() as? [String: Row],
               info[fixup] == nil, info[lilu]?["OSBundleUUID"] is Data,
               let id = info[radio]?["OSBundleUUID"] as? Data else { return false }
-        return id.map { String(format: "%02x", $0) }.joined() == "22196e31dbc73180971326d09cc366e6"
+        let station = id.map { String(format: "%02x", $0) }.joined()
+        return station == "22196e31dbc73180971326d09cc366e6" || station == "37be3e25816b3808af92a9ea56bd05a1"
     }
 
     static func duringBoot() -> Bool {

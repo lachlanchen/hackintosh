@@ -413,6 +413,24 @@ class StationCheck(unittest.TestCase):
             self.assertIn("changed", out.getvalue())
             self.assertNotIn("timed Apple candidate", out.getvalue())
 
+    def test_handoff_cannot_substitute_for_creation_or_conflict_with_it(self):
+        def outcome(code):
+            return dict(OrchardPeerHandoff=code, OrchardPeerCreateHistory=259)
+
+        with patch("sys.stdout", new=io.StringIO()) as out:
+            self.assertIsNone(check.explain_handoff({}, {}))
+            self.assertTrue(check.explain_creation(outcome(1), outcome(1)))
+            self.assertFalse(check.explain_creation(outcome(1), {}))
+            self.assertFalse(check.explain_creation(outcome(1), outcome(2)))
+            queued = {"OrchardPeerHandoff": 1}
+            self.assertFalse(check.explain_creation(queued, queued))
+            for value in (True, 1.0, "1", 0, *range(2, 12), None):
+                node = outcome(value)
+                self.assertFalse(check.explain_creation(node, node))
+                self.assertFalse(check.binding_complete({}, node))
+            self.assertIn("no verified first home", out.getvalue())
+            self.assertIn("No stable station handoff", out.getvalue())
+
     def test_startup_history_explains_an_absent_offer_without_qualifying_a_link(self):
         def record(step):
             return dict(OrchardPeerStartHistory=step, OrchardPeerCreateHistory=0)

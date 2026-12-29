@@ -45,7 +45,7 @@ class BootPowerTest(unittest.TestCase):
 
             def fake_admin(command, *args):
                 target = args[-1]
-                self.assertTrue(target in (dest, job, root/"boot-power-v1") or
+                self.assertTrue(target in (dest, job, root/"boot-power-v1", root/"boot-power-v2") or
                                 (target.parent == root and target.name.startswith(".boot-power-")))
                 if command == "/bin/mv":
                     args[-2].replace(target)
@@ -81,6 +81,19 @@ class BootPowerTest(unittest.TestCase):
                     power.run("check")
                     power.run("restore")
                     self.assertEqual(dest.read_bytes(), b"prior")
+                    power.run("upgrade", source)
+                    self.assertEqual((root/"boot-power-v1").read_bytes(), b"prior")
+                with patch.object(power, "SECOND", sha256(b"second").hexdigest()):
+                    dest.write_bytes(b"second")
+                    power.run("upgrade", source)
+                    backup = root/"boot-power-v2"
+                    self.assertEqual(backup.read_bytes(), b"second")
+                    backup.write_bytes(b"bad backup")
+                    self.assertRaises(ValueError, power.run, "restore")
+                    power.run("check")
+                    backup.write_bytes(b"second")
+                    power.run("restore")
+                    self.assertEqual(dest.read_bytes(), b"second")
                     power.run("upgrade", source)
                     self.assertEqual((root/"boot-power-v1").read_bytes(), b"prior")
                 job.write_bytes(b"changed")

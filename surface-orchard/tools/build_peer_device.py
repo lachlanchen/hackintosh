@@ -63,7 +63,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
           home36=False,wireless_medium=False,rx_evidence=False,rx_erp=False,claim_turns=False,defer_home=False,
           peer_subtype=False,controller_peer=False,standby=False,demand=False,idle_query=False,setup=False,
           peer_start=False,late=False,home_receipts=False,single_visit=False,steady=False,relay=False,
-          bind_guard=False,hotspot=False,late_notice=False,tx_yield=False,child_id=False):
+          bind_guard=False,hotspot=False,late_notice=False,tx_yield=False,child_id=False,wake=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -95,6 +95,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not late_notice or hotspot,"Use --hotspot for --late-notice")
     require(not tx_yield or late_notice,"Use --late-notice for --tx-yield")
     require(not child_id or tx_yield,"Use --tx-yield for --child-id")
+    require(not wake or child_id,"Use --child-id for --wake")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
@@ -105,7 +106,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
               controller_peer=controller_peer,standby=standby,demand=demand,idle_query=idle_query,setup=setup,
               peer_start=peer_start,late=late,home_receipts=home_receipts,single_visit=single_visit,steady=steady,
               relay=relay,bind_guard=bind_guard,hotspot=hotspot,late_notice=late_notice,tx_yield=tx_yield,
-              child_id=child_id)
+              child_id=child_id,wake=wake)
         binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map,
                       controller_peer=controller_peer)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
@@ -174,6 +175,9 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             prefix="station-tx-yield."
         if child_id:
             prefix="station-child-id."
+        if wake:
+            prefix="station-wake."
+        require((b"OrchardPeerHandoff\0" in binary)==wake, "Mismatched desktop handoff")
         require((b"OrchardPeerBindHistory\0" in binary)==relay, "Unexpected BSD binding overlay")
         require((b"OrchardPeerHomeReceipts\0" in binary)==home_receipts, "Unexpected home receipt overlay")
         out=Path(tempfile.mkdtemp(dir=parent,prefix=prefix))
@@ -221,6 +225,7 @@ if __name__=="__main__":
                         help="Test one deferred availability notice for an idle, already-powered station")
     parser.add_argument("--tx-yield",action="store_true",
                         help="Let one peer frame wait one turn for a single occupied transmit descriptor")
+    parser.add_argument("--wake", action="store_true", help="Wake the retained station worker on an attended peer request")
     parser.add_argument("--child-id", action="store_true",
                         help="Check the original registered peer child across both Wi-Fi queue waits")
     opts=parser.parse_args()
@@ -232,4 +237,4 @@ if __name__=="__main__":
           demand=opts.on_demand,idle_query=opts.idle_query,setup=opts.peer_setup,peer_start=opts.peer_start,
           late=opts.late,home_receipts=opts.home_receipts,single_visit=opts.single_visit,steady=opts.steady,
           relay=opts.relay,bind_guard=opts.bind_guard,hotspot=opts.hotspot,late_notice=opts.late_notice,
-          tx_yield=opts.tx_yield,child_id=opts.child_id)
+          tx_yield=opts.tx_yield,child_id=opts.child_id,wake=opts.wake)

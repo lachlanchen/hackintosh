@@ -51,7 +51,14 @@ enum StationWindow {
     static func settle(_ expected: Owner, deadline: TimeInterval, now: () -> TimeInterval,
                        pause: () -> Void, ready: () throws -> Block?, owner: () throws -> Owner,
                        note: (Block) -> Void) throws -> Bool {
+#if ORCHARD_SNAPSHOT
+        let began = now()
+        let normal = min(deadline, began + 30)
+        var end = normal
+        var registryOnly = true
+#else
         let end = min(deadline, now() + 30)
+#endif
         var waited = false, consecutive = false
         var last: Block?
         for i in 0...30 {
@@ -59,6 +66,15 @@ enum StationWindow {
             guard now() < end else { break }
             let block = try ready()
             if let block = block, !block.transient { throw block }
+#if ORCHARD_SNAPSHOT
+            // Allow a slow, changing I/O registry one extra window. Never
+            // renew it, extend the boot deadline or relax other prerequisites.
+            if let block = block {
+                registryOnly = registryOnly && block == .registryChanged
+                end = registryOnly ? min(deadline, began + 60) : normal
+                guard now() < end else { break }
+            }
+#endif
             guard try owner() == expected else { throw StationBoot.Rejected.changed }
             guard now() < end else { break }
             if let block = block {

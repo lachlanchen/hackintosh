@@ -44,15 +44,66 @@ static void allowPeer(OrchardPeerPump *p) {
     policyAC=policyAdmin=true;
     policyUid=0;
     validDictionary=&d;
+#ifdef ORCHARD_PEER_WAKE
+    assert(p->setProperties(&d)==kIOReturnNotReady && !p->pendingStart());
+    stationJob={};
+    p->stationWorker(&stationJob,true);
+#endif
     assert(!p->pendingStart() && p->setProperties(&d)==kIOReturnSuccess);
     assert(p->pendingStart() && !p->takePolicy());
     assert(p->setProperties(&d)==kIOReturnExclusiveAccess);
+#ifdef ORCHARD_PEER_WAKE
+    assert(stationJob.turns==1 && stationJob.pending && !scheduled->pending);
+    stationJob.pending=false;
+#endif
     d.late=false;
     assert(p->setProperties(&d)==kIOReturnNotReady);
     validDictionary=nullptr;
 }
 
 static void lateGate() {
+#ifdef ORCHARD_PEER_WAKE
+    for (unsigned i=0;i<64;++i) {
+        Scenario s;
+        auto *p=OrchardPeerPump::install(&s.c);
+        OSDictionary d;
+        d.late=true;
+        validDictionary=&d;
+        policyAC=policyAdmin=true;
+        policyUid=0;
+        now=1000000;
+        stationJob={};
+        stationJob.pending=bool(i&1);
+        p->stationWorker(&stationJob,true);
+        assert(!stationJob.turns);
+        if (i<2) {
+            assert(p->setProperties(&d)==kIOReturnSuccess);
+            assert(stationJob.pending && stationJob.turns==1 && !scheduled->pending);
+            p->abandonStart(p->pendingStart());
+            assert(p->setProperties(&d)==kIOReturnExclusiveAccess && stationJob.turns==1);
+        } else if (i==2) {
+            TestCall wrong{};
+            p->stationWorker(&wrong,true);
+            assert(p->setProperties(&d)==kIOReturnNotReady);
+        } else {
+            // Either teardown wins before admission or exactly one wake
+            // lands before cancellation. No call allowed after retirement.
+            std::thread closing([&]{ p->stationWorker(&stationJob,false); });
+            const auto rc=p->setProperties(&d);
+            closing.join();
+            assert((rc==kIOReturnSuccess && stationJob.turns==1) ||
+                   (rc==kIOReturnNotReady && !stationJob.turns));
+        }
+        p->stationWorker(&stationJob,false);
+        stationJob.pending=false;
+        p->stationWorker(&stationJob,true);
+        assert(p->setProperties(&d)==kIOReturnNotReady && !stationJob.pending && !scheduled->pending);
+        validDictionary=nullptr;
+        p->detach(&s.c);
+        p->release();
+    }
+    puts("Peer handoff: existing station call queued once, duplicates and retired workers refused.");
+#endif
     for (unsigned i=0;i<64;++i) {
         Scenario s;
         auto *p=OrchardPeerPump::install(&s.c);

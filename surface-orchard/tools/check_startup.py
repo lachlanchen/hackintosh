@@ -54,6 +54,10 @@ LOGIN_PINS = {
     "normal-boot": "72f6531aa4e79c3f307804e14bcbe9ca2b0821b4486f6486976dfd5723068140",
     "native-boot": "8301ae10392e479e8975dac5ac91ae4fa608df2f78eac5ef66a1d90709f791a8",
 }
+SNAPSHOT_PINS = {
+    "normal-boot": "00c9e649c63f182e5c2c53c98ba2221db177f50eaec0cfd2ee88e7b5b4d26231",
+    "native-boot": "482f4bf8407d6226e0112216103e3e7871310a5d8e709bc091c129518db1482c",
+}
 RADIO_PINS = {
     "marvell_fwupload": "3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
     "orchard_scan_reader": "3b0fb204be75bc69b02dc22509659f127a565d4dcd69c5440703f664cfaa8f0d",
@@ -113,10 +117,13 @@ def early_files(*, usb=False):
     if path.is_symlink() or not path.is_file():
         return {}
     current = digest(path)
-    if current in (REGISTRY_PINS[path.name], RESAMPLE_PINS[path.name], LOGIN_PINS[path.name]):
+    if current in (REGISTRY_PINS[path.name], RESAMPLE_PINS[path.name], LOGIN_PINS[path.name],
+                   SNAPSHOT_PINS[path.name]):
         backups = {path.name+"-v2": SECOND_EARLY[path.name], path.name+"-v3": SETTLED_PINS[path.name]}
         if current != REGISTRY_PINS[path.name]:
             backups[path.name+"-v4"] = REGISTRY_PINS[path.name]
+        if current == SNAPSHOT_PINS[path.name]:
+            backups[path.name+"-v5"] = LOGIN_PINS[path.name]
         return pins | {path.name: current} | backups
     if current == FIRST_EARLY[path.name]:
         return pins | {path.name: current}
@@ -151,7 +158,8 @@ def radio_files():
             return False
         if (not path.is_file() or digest(path) != sha or
                 (path.name in (*NATIVE_PINS, *EARLY_PINS, *EARLY_USB_PINS, "native-boot-v2", "normal-boot-v2",
-                               "native-boot-v3", "normal-boot-v3", "native-boot-v4", "normal-boot-v4") and
+                               "native-boot-v3", "normal-boot-v3", "native-boot-v4", "normal-boot-v4",
+                               "native-boot-v5", "normal-boot-v5") and
                  (not os.access(path, os.X_OK) or path.stat().st_nlink != 1))):
             return False
     return True
