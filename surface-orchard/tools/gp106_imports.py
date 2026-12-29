@@ -102,6 +102,7 @@ NESTED_DECODE_OBJECT = "0c0376fe744eaecbf0a60a44d02ec5e51f0814f0c630e9a3867a0623
 NESTED_POST_OBJECT = "3225588f10c07ba83e0ab7acfd699c7a13009c6f432611335aaa3211e7d8dd33"
 NESTED_LOAD_OBJECT = "556450b39f3e2e97683e3efb1e2932b7eb4e100e854debd65de84c7be40d7c28"
 NESTED_ROUTES_OBJECT = "b8c3c5f985ef875b6b4acb606acc5eb4a722ca5ab07cec602ac6e283d6c94b7e"
+NESTED_COPY_OBJECT = "33f7493004a41b6013b2d77c16b043eaf33269deef346b792c607f2af630e560"
 COLD_SERVICE_ADDITIONS = "92e91b03df9b1e8e5c4fc6b32bff2cb3175c89bfb54da8b105a86be210b0a326"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
@@ -268,6 +269,10 @@ def verify_cold_service(path, *, build=False):
 
 def verify_cold_surface(path, *, build=False):
     _service(path, "Surface callback service", "ColdSurfaceDriver.o", COLD_SURFACE_OBJECT, build)
+
+
+def verify_nested_copy(path, *, build=False):
+    _service(path, "nested Surface copy", "NestedCopy.o", NESTED_COPY_OBJECT, build)
 
 
 def verify_nested(path, *, build=False, power=False, port=False, poll=False,
@@ -560,6 +565,8 @@ if __name__ == "__main__":
         verify_nested(args.bundle, post=True, build=args.mode=="nested-post-build")
     elif args.mode in ("nested-load", "nested-load-build"):
         verify_nested(args.bundle, load=True, build=args.mode=="nested-load-build")
+    elif args.mode in ("nested-copy", "nested-copy-build"):
+        verify_nested_copy(args.bundle, build=args.mode=="nested-copy-build")
     elif args.mode in ("nested-routes", "nested-routes-build"):
         verify_nested(args.bundle, routes=True, build=args.mode=="nested-routes-build")
     elif args.mode == "queue-window":

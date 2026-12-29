@@ -13,6 +13,9 @@ namespace orchard::pascal::copy {
 namespace {
 constexpr uint32_t barBytes=16u<<20;
 Config barState(const frame::Device &d,uint64_t generation,uint32_t base,IODeviceMemory *&bar) {
+#ifdef ORCHARD_NESTED_COPY
+    auto pollingState=[&] { return copyConfig(d,generation); };
+#endif
 #include "BarState.inc"
 }
 uint32_t load(const volatile uint32_t *p) {

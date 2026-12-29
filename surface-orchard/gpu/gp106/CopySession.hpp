@@ -44,6 +44,9 @@ private:
 #ifdef ORCHARD_COLD_COPY
     // A copy grant cannot vouch for completion of the power controller.
     uint32_t expectedMarker() const override { return 0; }
+#ifdef ORCHARD_NESTED_COPY
+    Config sample(IOPCIDevice &) const override;
+#endif
 #endif
     enum class Phase : unsigned { fresh, reading, verified, failed };
     bool admissible() const;

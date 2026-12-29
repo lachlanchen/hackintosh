@@ -5094,6 +5094,39 @@ No interrupted attempt published a candidate. Both objects matched;
 frame. The real window remained a separate, untrusted input. No GPU
 hardware request, DMA or CUDA execution.
 
+#### Nested DEVINIT to a copy
+
+The offline `nested-copy` build uses the Surface power callback service
+and the [single-use ticket](#one-build-for-initialization-and-copy) with
+the stopped nested loader. This is a **different** build from the
+read-only route survey. No PFIFO authority passes to initialization.
+The generated fixture programs DEVINIT once, never PRE_OS, under PCI
+Command `0x402`. After the inventory, return to command zero and verify
+restoration before transferring ownership in the same open.
+
+The [copy reservation](../gpu/gp106/CopySession.cpp) checks command 2,
+PCI identity, power and the original interrupt isolation on both sides
+of the sample. Only the separate copy path can advance to command 6.
+The [catalog](../gpu/gp106/BankCatalog.cpp) is still empty. Neither
+this build nor a successful parse of a shadow supplies an approved
+board image, an assignment or permission to run the GPU.
+
+```sh
+bash scripts/build_gp106.sh nested-copy-tsan
+bash scripts/build_gp106.sh nested-copy
+python3 -B tools/gp106_imports.py nested-copy "$BUILD/NestedCopy.o"
+```
+
+**December 30, 24G720.** Both sanitizer variants ran the synthetic
+controller and IOKit fixtures. The combined worker completed four
+jobs, tested 132 interruptions and used one open per job. Separate
+copy tests exercised four spent tickets and 204 interruptions. Fifteen
+incompatible feature combinations were refused at compile time. Both
+relocatable objects matched; 322 imports resolved in the installed
+BootKC. The largest of 370 static frames was 840 bytes. The earlier
+`cold-surface` and `nested-routes` builds still passed. No kext was
+packaged, and no physical GPU initialization, DMA or CUDA ran.
+
 #### Controller status
 
 ##### Wake and Join

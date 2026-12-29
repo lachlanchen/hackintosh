@@ -23,6 +23,9 @@ namespace {
 constexpr Report refused{Outcome::refused,kIOReturnNotReady,kIOReturnSuccess};
 
 Config inspect(const frame::Device &d,uint64_t generation,uint32_t base,IODeviceMemory *bar) {
+#ifdef ORCHARD_NESTED_COPY
+    auto pollingState=[&] { return copyConfig(d,generation); };
+#endif
 #include "BarState.inc"
 }
 }

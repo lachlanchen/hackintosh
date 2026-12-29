@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "CopyProvider.hpp"
+#ifdef ORCHARD_NESTED_COPY
+#include "PCIState.hpp"
+#endif
 #include <IOKit/IOMapper.h>
 #if !defined(ORCHARD_COPY_CARD) || defined(ORCHARD_CAPACITY_ONLY)
 #error "The copy owner is isolated from the qualification driver"
@@ -31,6 +34,19 @@ bool same(const Placement &x,const Placement &y) {
         x.lane.engine==y.lane.engine && x.lane.list==y.lane.list && x.lane.pbdma==y.lane.pbdma;
 }
 }
+
+#ifdef ORCHARD_NESTED_COPY
+Config Reservation::sample(IOPCIDevice &pci) const {
+    // FrameProbe may examine capacity and routes only before copy DMA.
+    // Require the same parked MSI/PM snapshot, not a new capability walk.
+    constexpr Config no{false,0xffff,-1};
+    if (&pci!=&allocation_.device.pci || !intact() ||
+        !dispatch_->cold_.isolation.copyState(pci,2) || !intact()) return no;
+    auto state=checkedConfig(pci,[&] { return intact(); },[](uint16_t word) { return word==2; });
+    return state.card && intact() && dispatch_->cold_.isolation.copyState(pci,2) &&
+        intact() ? state : no;
+}
+#endif
 
 bool Reservation::intact() const {
     const auto phase=__atomic_load_n(&phase_,__ATOMIC_ACQUIRE);

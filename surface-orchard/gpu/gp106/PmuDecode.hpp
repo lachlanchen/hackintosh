@@ -33,7 +33,7 @@ class Decode final {
         return true;
     }
 #endif
-#if defined(ORCHARD_COLD_JOB) && !defined(ORCHARD_NESTED_DECODE)
+#if defined(ORCHARD_COLD_JOB) && (!defined(ORCHARD_NESTED_DECODE) || defined(ORCHARD_NESTED_COPY))
     template<class> friend class orchard::pascal::copy::ColdJob;
     // The worker has returned. An initial refusal is not evidence
     // that this open can be returned to the bus owner.

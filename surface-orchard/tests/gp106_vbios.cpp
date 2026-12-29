@@ -455,11 +455,13 @@ int savedImage(bool board) {
 #endif
 
 #ifdef ORCHARD_COLD_COPY
-#ifdef ORCHARD_COLD_SURFACE
+#if defined(ORCHARD_COLD_SURFACE) && !defined(ORCHARD_NESTED_COPY)
 #include "gp106_wide.inc"
 #endif
 static Buffer coldFirmware() {
-#ifdef ORCHARD_COLD_SURFACE
+#ifdef ORCHARD_NESTED_COPY
+    return syntheticNested();
+#elif defined(ORCHARD_COLD_SURFACE)
     constexpr unsigned gap=8192, bank=primary+gap, bytes=40960, bios=400;
     auto image=directoryFixture(gap,false,0,true);
     image.insert(image.end()-1024,bytes-primary,0);
@@ -506,7 +508,9 @@ static Buffer coldFirmware() {
 #endif
 }
 #ifdef ORCHARD_COLD_BANK
-#ifdef ORCHARD_COLD_SURFACE
+#ifdef ORCHARD_NESTED_COPY
+// The generated nested catalog is in gp106_nested_driver.inc.
+#elif defined(ORCHARD_COLD_SURFACE)
 const orchard::vbios::BankReference orchard::vbios::surfaceCatalog=fixturePin(coldFirmware(),0x90000,true);
 #include "gp106_surface.inc"
 #else
@@ -514,7 +518,7 @@ const orchard::vbios::BankReference orchard::vbios::catalog=fixturePin(coldFirmw
 #endif
 static void checkColdCatalog() {
     auto image=coldFirmware();
-#ifdef ORCHARD_COLD_SURFACE
+#if defined(ORCHARD_COLD_SURFACE) && !defined(ORCHARD_NESTED_COPY)
     const orchard::firmware::Bytes rom{image.data(),image.size()};
     checkSurfaceStructure(image);
     Trace t;
@@ -968,8 +972,27 @@ static void secondInterface() {
 }
 #endif
 
+#ifdef ORCHARD_COLD_COPY
+static int checkColdCopy() {
+    IOMapper system;
+    IOMapper::gSystem=&system;
+#ifdef ORCHARD_COLD_BANK
+    checkColdCatalog();
+#endif
+    checkColdAliases();
+    checkColdCancellation();
+    coldDispatchTests();
+    assert(!system.refs);
+    IOMapper::gSystem=nullptr;
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv) {
 #ifdef ORCHARD_GP106_NESTED
+#ifdef ORCHARD_NESTED_COPY
+    if (argc==2 && !std::strcmp(argv[1],"--nested-copy")) return checkColdCopy();
+#endif
     if (argc!=2 || std::strcmp(argv[1],"--nested")) return 77;
     checkNestedDriver();
 #ifdef ORCHARD_NESTED_POLL
@@ -982,7 +1005,7 @@ int main(int argc, char **argv) {
 #endif
     return 0;
 #endif
-#if defined(ORCHARD_COLD_SURFACE) && defined(ORCHARD_COLD_COPY)
+#if defined(ORCHARD_COLD_SURFACE) && defined(ORCHARD_COLD_COPY) && !defined(ORCHARD_NESTED_COPY)
     // Generated input for end-to-end testing of the isolated capture reader.
     if (argc==2 && !std::strcmp(argv[1],"--surface-fixture")) {
         const auto b=coldFirmware();
@@ -1035,19 +1058,7 @@ int main(int argc, char **argv) {
     }
 #endif
 #ifdef ORCHARD_COLD_COPY
-    if (argc==2 && !std::strcmp(argv[1],"--cold-copy")) {
-        IOMapper system;
-        IOMapper::gSystem=&system;
-#ifdef ORCHARD_COLD_BANK
-        checkColdCatalog();
-#endif
-        checkColdAliases();
-        checkColdCancellation();
-        coldDispatchTests();
-        assert(!system.refs);
-        IOMapper::gSystem=nullptr;
-        return 0;
-    }
+    if (argc==2 && !std::strcmp(argv[1],"--cold-copy")) return checkColdCopy();
 #endif
 #if defined(ORCHARD_PMU_HOST) || defined(ORCHARD_PMU_POLL)
     if (argc==2 && !std::strcmp(argv[1],"--interrupt-only")) {

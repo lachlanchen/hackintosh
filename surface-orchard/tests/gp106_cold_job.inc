@@ -93,7 +93,8 @@ void run(Input &x) {
     __builtin_memset(replacement,0xac,sizeof(replacement));
     const auto pad=(reinterpret_cast<uintptr_t>(image.data()+0x80000)+4095)&~uintptr_t(4095);
     auto *inside=reinterpret_cast<uint8_t *>(pad);
-    assert(inside+sizeof(Data)<image.data()+image.size() && *inside==0xff);
+    assert(inside+sizeof(Data)<image.data()+image.size());
+    const Buffer prior(inside,inside+sizeof(Data));
     const auto page=reinterpret_cast<uintptr_t>(&x.read)&~uintptr_t(4095);
     switch (x.which) {
         case Case::normal: break;
@@ -251,7 +252,7 @@ void run(Input &x) {
         assert(dma.controls.views || dma.views>dma.after);
         assert(result.copy.job.transfer==Outcome::refused && result.copy.job.setup==kIOReturnIOError);
         for (size_t i=0;i<sizeof(replacement);++i)
-            assert(inside[i]==0xff && replacement[i]==0xac);
+            assert(inside[i]==prior[i] && replacement[i]==0xac);
     }
     if (notice) {
         using End=orchard::PowerDrain::Exit;

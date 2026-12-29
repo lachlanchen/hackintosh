@@ -14,7 +14,14 @@
 #if defined(ORCHARD_BANK_REPLAY) && defined(KERNEL)
 #error "Caller-provided reference pins are for host replay only"
 #endif
-#if defined(ORCHARD_GP106_NESTED) && (!defined(ORCHARD_COLD_BANK) || !defined(ORCHARD_COLD_SURFACE) || !defined(ORCHARD_DMEM_WORDS) || defined(ORCHARD_COLD_COPY))
+#if defined(ORCHARD_NESTED_COPY)
+#if !defined(ORCHARD_GP106_NESTED) || !defined(ORCHARD_COLD_COPY) || !defined(ORCHARD_COLD_WATCH) || \
+    !defined(ORCHARD_COLD_OPEN) || !defined(ORCHARD_NESTED_LOAD)
+#error "The nested handoff requires the power-subscribed owner and stopped load receipt"
+#endif
+#endif
+#if defined(ORCHARD_GP106_NESTED) && (!defined(ORCHARD_COLD_BANK) || !defined(ORCHARD_COLD_SURFACE) || \
+    !defined(ORCHARD_DMEM_WORDS) || (defined(ORCHARD_COLD_COPY) != defined(ORCHARD_NESTED_COPY)))
 #error "Separate nested ROM consumer, never a staged-copy profile"
 #endif
 

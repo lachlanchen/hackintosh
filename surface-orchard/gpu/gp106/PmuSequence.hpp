@@ -13,7 +13,8 @@
 #error "Nested PCI decode requires the isolated nested poller"
 #endif
 #if defined(ORCHARD_NESTED_POST) && (!defined(ORCHARD_NESTED_DECODE) || !defined(ORCHARD_PMU_POST) || \
-    !defined(ORCHARD_CAPACITY_ONLY) || !defined(ORCHARD_INVENTORY_ONLY) || !defined(ORCHARD_ENGINE_PATHS) || \
+    (!defined(ORCHARD_NESTED_COPY) && (!defined(ORCHARD_CAPACITY_ONLY) || !defined(ORCHARD_INVENTORY_ONLY))) || \
+    !defined(ORCHARD_ENGINE_PATHS) || \
     defined(ORCHARD_PMU_FENCED) || defined(ORCHARD_POWER_VISIT))
 #error "Only the nested decoder can own the isolated post inventory"
 #endif
@@ -24,7 +25,17 @@
 #if defined(ORCHARD_NESTED_ROUTES) && (!defined(ORCHARD_NESTED_PORT) || !defined(ORCHARD_NESTED_LOAD))
 #error "The nested route survey requires the stopped load receipt"
 #endif
-#if defined(ORCHARD_NESTED_PORT)
+#if defined(ORCHARD_NESTED_COPY)
+// No PFIFO window during initialization. Only the later copy owner
+// may survey FIFO under its own grant, after restoring PCI Command.
+#if !defined(ORCHARD_GP106_NESTED) || !defined(ORCHARD_NESTED_PORT) || !defined(ORCHARD_NESTED_LOAD) || \
+    !defined(ORCHARD_COLD_COPY) || !defined(ORCHARD_COLD_WATCH) || !defined(ORCHARD_COLD_OPEN) || \
+    !defined(ORCHARD_COLD_SERVICE) || !defined(ORCHARD_COLD_JOB) || !defined(ORCHARD_COPY_CARD) || \
+    !defined(ORCHARD_ROUTE_PROBE) || !defined(ORCHARD_PMU_PORT) || defined(ORCHARD_PMU_HOST) || \
+    defined(ORCHARD_INVENTORY_ONLY) || defined(ORCHARD_PMU_ROUTES) || defined(ORCHARD_NESTED_ROUTES)
+#error "The nested handoff requires a separate copy grant after stopped DEVINIT"
+#endif
+#elif defined(ORCHARD_NESTED_PORT)
 #if !defined(ORCHARD_GP106_NESTED) || !defined(ORCHARD_PMU_PORT) || defined(ORCHARD_COLD_COPY) || \
     defined(ORCHARD_PMU_HOST) || (defined(ORCHARD_PMU_POLL) != defined(ORCHARD_NESTED_POLL)) || \
     (defined(ORCHARD_PMU_DECODE) != defined(ORCHARD_NESTED_DECODE)) || \
