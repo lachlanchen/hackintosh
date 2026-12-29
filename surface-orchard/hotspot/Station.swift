@@ -140,7 +140,7 @@ struct Station: Equatable {
         let (choice, site) = try match(name, for: .join)
         let target = try AccessPoint(name, site.bssid)
         if let plan {
-            try plan.checkSelection(target, mode: choice.mode)
+            try plan.checkSelection(target, choice: choice)
             guard backupReady() else { throw Issue.backup }
         }
         let wifi = try interface(for: .join)
@@ -225,8 +225,12 @@ struct HotspotSwitch {
         self.mode = mode
     }
 
-    func checkSelection(_ current: AccessPoint, mode: PersonalMode) throws {
-        guard current == target, self.mode == mode else { throw Issue.changed }
+    func checkSelection(_ current: AccessPoint, choice: Choice) throws {
+        // After disassociation CoreWLAN can supply the previously omitted
+        // beacon. Only upgrade a pending match; never lose a verified IE.
+        guard current == target, choice.name == target.name, choice.eligible,
+              mode == choice.mode || (mode == .mixedPending && choice.mode == .mixed)
+              else { throw Issue.changed }
     }
 
     func release(to name: Data, now: () -> TimeInterval, current: () throws -> AccessPoint?,
@@ -300,7 +304,8 @@ struct Choice {
     let mode: PersonalMode
 
     init?(name: Data?, wpa2: Bool, other: Bool, supportedBand: Bool, transition: Bool = false,
-          mixedDriver: Bool = false, elements: Data? = nil, bssid: String? = nil) {
+          mixedDriver: Bool = false, elements: Data? = nil, bssid: String? = nil,
+          wpa3Personal: Bool = false) {
         guard let name, Self.validName(name) else { return nil }
         self.name = name
         title = String(decoding: name, as: UTF8.self)
@@ -309,8 +314,12 @@ struct Choice {
         // validate its own fresh beacon. Never rewrite the CWNetwork.
         let identified = (try? AccessPoint(name, bssid)) != nil
         mode = !transition ? .wpa2 : (elements == nil ? .mixedPending : .mixed)
+        let confirmed = transition && mixedDriver && identified && Self.compatible(elements)
+        // Security queries are per-mode, not a single enumeration. A
+        // second Personal flag needs a complete, driver-compatible RSN.
         eligible = wpa2 && !other && supportedBand &&
-            (!transition || (mixedDriver && identified && (elements == nil || Self.compatible(elements))))
+            (confirmed || (!wpa3Personal &&
+                (!transition || (mixedDriver && identified && elements == nil))))
     }
     static func compatible(_ elements: Data?) -> Bool {
         guard let elements else { return false }
@@ -322,12 +331,11 @@ struct Choice {
         let band = site.wlanChannel?.channelBand
         let mixed = site.supportsSecurity(.wpa3Transition)
         self.init(name: site.ssidData, wpa2: site.supportsSecurity(.wpa2Personal),
-                  other: site.supportsSecurity(.wpa3Personal)
-                    || site.supportsSecurity(.none) || site.supportsSecurity(.wpa2Enterprise)
+                  other: site.supportsSecurity(.none) || site.supportsSecurity(.wpa2Enterprise)
                     || site.supportsSecurity(.wpa3Enterprise),
                   supportedBand: band == .band2GHz || band == .band5GHz,
                   transition: mixed, mixedDriver: mixedDriver, elements: mixed ? site.informationElementData : nil,
-                  bssid: mixed ? site.bssid : nil)
+                  bssid: mixed ? site.bssid : nil, wpa3Personal: site.supportsSecurity(.wpa3Personal))
     }
     static func titles(_ choices: [Choice]) -> [String] {
         Dictionary(grouping: choices, by: { $0.title }).values.compactMap {

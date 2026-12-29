@@ -33,6 +33,10 @@ THIRTEEN = TWELVE | {
     BINARY: "e778ddd32451083283ba31359fffc25614a45525fa88d428d28c8bbe78de9014",
     "Contents/Info.plist": "641d825ad25b24e138a3470d6f7a1e82bc0d51c05e4b06f550bb9baa14cad813",
 }
+FOURTEEN = THIRTEEN | {
+    BINARY: "47de9390ad872f5be75eba0b3b3277fce9c5395efe891ced5b18f5983e68888c",
+    "Contents/Info.plist": "56b45c3c2bf82000de5f57e84380b8c6cf834dfa137ced75f00322abd3912b92",
+}
 
 
 def check(path, pins):
@@ -47,11 +51,13 @@ def idle():
                            capture_output=True, timeout=5).returncode == 1, "Quit Orchard Hotspot first")
 
 
-def update(pair, *, restore=False, apply=False, previous=False, burst=False, send=False):
-    require(sum((previous, burst, send)) <= 1, "Choose one Hotspot release pair")
-    version = 12 if send else 11 if burst else 9 if previous else 10
+def update(pair, *, restore=False, apply=False, previous=False, burst=False, send=False, from_version=None):
+    versions = {9: NINE, 10: TEN, 11: ELEVEN, 12: TWELVE, 13: THIRTEEN, 14: FOURTEEN}
+    require(sum((previous, burst, send, from_version is not None)) <= 1, "Choose one Hotspot release pair")
+    version = from_version if from_version is not None else (12 if send else 11 if burst else 9 if previous else 10)
+    require(type(version) is int and version in versions and version+1 in versions, "Unknown Hotspot release")
     pending = private_folder() / f"hotspot-{version}-rollback"
-    before, after = {9: (NINE, TEN), 10: (TEN, ELEVEN), 11: (ELEVEN, TWELVE), 12: (TWELVE, THIRTEEN)}[version]
+    before, after = versions[version], versions[version+1]
     if restore:
         before, after = after, before
     check(TARGET, before)
@@ -96,7 +102,8 @@ if __name__ == "__main__":
     release.add_argument("--previous", action="store_true", help="select the 9 to 10 pair instead")
     release.add_argument("--burst", action="store_true", help="select the 11 to 12 pair instead")
     release.add_argument("--send", action="store_true", help="select the 12 to 13 pair instead")
+    release.add_argument("--from-version", type=int, help="select a reviewed pair by its lower build number")
     args = parser.parse_args()
     update([p.absolute() for p in args.builds], restore=args.restore, apply=args.apply,
-           previous=args.previous, burst=args.burst, send=args.send)
+           previous=args.previous, burst=args.burst, send=args.send, from_version=args.from_version)
     print("Hotspot files verified." if not args.apply else "Hotspot app swapped and read back. No join.")

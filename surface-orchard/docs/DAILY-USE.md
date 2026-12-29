@@ -509,8 +509,20 @@ does not try an empty password. After granting Location access, review
 the result and press **Join** again. Edits, stale scan results and a
 cancelled switch cannot silently resume a pending connection.
 
+Build 14 can keep a confirmed switch when a missing advertisement
+becomes verifiable on the fresh scan of the **same** hotspot. Going
+from a verified mixed advertisement to a missing one still stops the
+switch. If [CoreWLAN](https://developer.apple.com/documentation/corewlan/cwnetwork/supportssecurity(_:))
+reports both Personal modes, require explicit WPA2 and
+[transition mode](https://developer.apple.com/documentation/corewlan/cwsecurity/wpa3transition),
+a valid address, a supported mixed-mode driver and the complete
+driver-compatible advertisement. WPA3-only, malformed, enterprise,
+open and ambiguous matches do not qualify. This does not change
+Instant Hotspot activation over Bluetooth or add WPA3 support.
+
 The [local updater](../tools/update_hotspot.py) checks two separate
-matching builds and the exact prior installation. Use `--send` for
+matching builds and the exact prior installation. Use `--from-version 13`
+for 13 to 14 (same option on restore), `--send` for
 the 12 to 13 pair, `--burst` for 11 to 12, no release switch for 10
 to 11 or `--previous` for
 9 to 10. Its default is a dry run. With both builds supplied and
@@ -523,6 +535,9 @@ and forward to 11. The installed app and its version 10 rollback were
 then verified. The 11 to 12 pair also passed the two-build check and
 the installed version 12 and its version 11 rollback were read back.
 The same checks passed for version 13 and its version 12 rollback.
+On December 30, two separate signed builds of 14 matched. A private
+copy passed 13 to 14, restore, then 13 to 14 again. The installed
+build 14 and its build 13 rollback passed readback on the original Mac.
 This did not disconnect Wi-Fi or test an iPhone join.
 These hashes are for this Mac, not a public installer.
 Neither updating nor the app's compatibility check proves a tethered

@@ -14,19 +14,36 @@ private func testSwitch() throws {
     let alias = try AccessPoint(phone.name, old.address)
     precondition((try? HotspotSwitch(old, alias, now: 1)) == nil)
     let plan = try HotspotSwitch(old, phone, now: 10)
-    try plan.checkSelection(AccessPoint(phone.name, phone.address.uppercased()), mode: .wpa2)
+    let ie = Data([48,24, 1,0, 0,15,172,4, 1,0, 0,15,172,4, 2,0,
+                   0,15,172,2, 0,15,172,8, 0x80,0])
+    func pick(_ mode: PersonalMode, _ ap: AccessPoint, corrupt: Bool = false) -> Choice {
+        Choice(name: ap.name, wpa2: true, other: false, supportedBand: true,
+               transition: mode != .wpa2, mixedDriver: true,
+               elements: mode == .mixed ? (corrupt ? Data() : ie) : nil, bssid: ap.address)!
+    }
+    try plan.checkSelection(AccessPoint(phone.name, phone.address.uppercased()), choice: pick(.wpa2, phone))
     let modes: [PersonalMode] = [.wpa2, .mixed, .mixedPending]
     for mode in modes {
         let switchPlan = try HotspotSwitch(old, phone, now: 10, mode: mode)
-        try switchPlan.checkSelection(phone, mode: mode)
+        try switchPlan.checkSelection(phone, choice: pick(mode, phone))
+        for invalid in [pick(mode, old), pick(.mixed, phone, corrupt: true)] {
+            do { try switchPlan.checkSelection(phone, choice: invalid); fatalError() }
+            catch { precondition(error as? Issue == .changed) }
+        }
         for changed in modes where changed != mode {
-            do { try switchPlan.checkSelection(phone, mode: changed); fatalError() }
+            if mode == .mixedPending && changed == .mixed {
+                try switchPlan.checkSelection(phone, choice: pick(changed, phone))
+                do { try switchPlan.checkSelection(alias, choice: pick(changed, alias)); fatalError() }
+                catch { precondition(error as? Issue == .changed) }
+                continue
+            }
+            do { try switchPlan.checkSelection(phone, choice: pick(changed, phone)); fatalError() }
             catch { precondition(error as? Issue == .changed) }
         }
     }
     for (name, id, issue) in [(phone.name, old.address as String?, Issue.changed),
                               (old.name, phone.address, .changed), (phone.name, nil, .redacted)] {
-        do { try plan.checkSelection(AccessPoint(name, id), mode: .wpa2); fatalError() }
+        do { try plan.checkSelection(AccessPoint(name, id), choice: pick(.wpa2, phone)); fatalError() }
         catch { precondition(error as? Issue == issue) }
     }
     func run(_ links: [AccessPoint?], _ expected: Issue?, leaves: Int,
@@ -97,6 +114,15 @@ private func testMixed() {
             let body = prefix + pair + [0x80, 0] + end
             let rsn = Data([48, UInt8(body.count)] + body)
             precondition(Choice.compatible(rsn))
+            for flags in 0..<64 {
+                for data in [nil, rsn, Data(), rsn + rsn] {
+                    let choice = Choice(name: ssid, wpa2: flags & 1 != 0, other: flags & 2 != 0,
+                                        supportedBand: flags & 4 != 0, transition: flags & 8 != 0,
+                                        mixedDriver: flags & 16 != 0, elements: data,
+                                        bssid: flags & 32 != 0 ? id : nil, wpa3Personal: true)!
+                    precondition(choice.eligible == (flags == 61 && data == rsn))
+                }
+            }
             precondition(Choice.compatible(Data([3, 1, 44]) + rsn + Data([0, 0])))
             for i in 0..<rsn.count { precondition(!Choice.compatible(rsn.prefix(i))) }
             for invalid in [rsn + rsn, rsn + Data([3]), rsn + Data([3, 1]),
