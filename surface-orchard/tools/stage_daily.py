@@ -107,6 +107,7 @@ def direct_profiles():
         (mesh.REPLY, mesh.REPLY_TREE, mesh.check_reply),
         (mesh.BURST, mesh.BURST_TREE, mesh.check_burst),
         (mesh.SEND, mesh.SEND_TREE, mesh.check_send),
+        (mesh.NEAR, mesh.NEAR_TREE, mesh.check_near),
     )}
 
 

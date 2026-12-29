@@ -1,5 +1,48 @@
 # One boot for three attended tests
 
+## Near
+
+**December 30, 2026. Original Surface and 24G720 only.** Near is a
+single station executable change from [Send](#send). It adds
+[bounded first peer admission](NATIVE-WIFI.md#first-peer-entry) and
+checks [wrapped peer frames](NATIVE-WIFI.md#wrapped-peer-frames)
+before the original Marvell receiver strips their outer header.
+The [shared startup path](DAILY-USE.md) accepts this station whether
+or not the passive GTX and camera services have published. There is no
+peer request, camera capture or GPU test at startup. This is not a
+confirmed fix for a freeze, a transfer or an iPhone paste.
+
+**Original Kingston:** `configfile /near.cfg`, no letter. Keep the base,
+AC and the independent network adapter attached, sign in promptly and
+leave the cameras closed for startup checks. The previous USB choice
+remains `configfile /send.cfg`. For the normal internal path, power
+down and remove the USB. No change to boot order. These are private
+entries, not universal installers. Do not start a peer or GTX test
+based only on a successful disk check. In particular, do not repeat the
+[Join request](references/STALLS.md#join-desktop).
+
+Use `--rx-envelope --try-entry` after the Send switches. Build the
+radio twice and use the same checks as [Send](#send), replacing
+`--send` with `--near`. For rollback retain the Send
+station, signed power and Bluetooth helpers, menu and original recovery
+files. The separate [Hotspot 15](DAILY-USE.md#iphone-hotspot) updater
+accepts `--from-version 14`. No change to internal EFI is required.
+Never copy this station into an earlier configuration or copy one
+startup helper without its matched partner.
+
+Two independent station builds matched. Rebuilding without the new
+admission switch reproduced the preceding RX envelope binary. All 930
+regressions passed, and seven virtual firmware boots left the synthetic
+boot arguments unchanged. On the original Mac the matched power helper,
+USB Bluetooth helper and menu were updated without restarting services.
+Use `tools/flow_startup.py --near restore` to restore the Send set before
+reverting its files; do not pair that older set with the Near station.
+Hotspot 15 was independently verified with its version 14 backup.
+Publication and independent readback verified both USB entries, the
+1,042 recovery files and the rollback helpers. Six Apple HTTPS samples in two minutes returned 200 on
+the same Marvell join on plain boot. This was not a hotspot or peer
+test. The plain-boot Bluetooth signature failure still blocks live tests.
+
 ## Send
 
 **December 29, 2026. Original Surface and 24G720 only.** This is

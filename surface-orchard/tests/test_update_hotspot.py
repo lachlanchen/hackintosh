@@ -23,12 +23,24 @@ class HotspotSwap(unittest.TestCase):
         self.idle = self.enterContext(patch.object(app, "idle"))
         self.verify = self.enterContext(patch.object(app.subprocess, "run"))
 
+    def test_near_uses_its_own_numbered_rollback(self):
+        prior = self.target.parent / "hotspot-13-rollback"
+        prior.mkdir()
+        with patch.multiple(app, FOURTEEN=app.TEN, FIFTEEN=app.ELEVEN):
+            for _ in range(2):
+                app.update(self.pair, from_version=14, apply=True)
+                self.assertEqual(app.inventory(self.target), app.FIFTEEN)
+                app.update([], from_version=14, restore=True, apply=True)
+                self.assertEqual(app.inventory(self.target), app.FOURTEEN)
+                self.assertEqual(app.inventory(self.target.parent / "hotspot-14-rollback"), app.FIFTEEN)
+        self.assertEqual(list(prior.iterdir()), [])
+
     def test_numbered_release_keeps_older_backups(self):
         pending = self.target.parent / "hotspot-13-rollback"
         retained = self.target.parent / "hotspot-12-rollback"
         retained.mkdir()
         with patch.multiple(app, THIRTEEN=app.TEN, FOURTEEN=app.ELEVEN):
-            for version in (8, 14, 15, 13.0, "13"):
+            for version in (8, 15, 16, 13.0, "13"):
                 with self.assertRaises(ValueError):
                     app.update(self.pair, from_version=version)
             with self.assertRaises(ValueError):

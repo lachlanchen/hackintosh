@@ -43,6 +43,8 @@ BURST = Trial("burst", REPLY.driver, "Reply with bounded two-frame peer traffic"
 BURST_TREE = "25af3ed73118c40a3b8880e58279dad09ce97f115308586b1d1faefd203b5af2"
 SEND = Trial("send", BURST.driver, "Burst with matched peer TX completion", "-1")
 SEND_TREE = "5b961417979b3902f58472345a8ecb3b4326c0f895ee07be8caec4af2aaec647"
+NEAR = Trial("near", SEND.driver, "Send with bounded first peer admission and verified RX envelope", "-1")
+NEAR_TREE = "c6823795be3f9f10bd031b1e713bc099d1f0afa3402743a83c9d6738263df1a5"
 WAKE_TREE = "d27078c5b0cf2670ee05fcbe040449649d99b0b04cdbf275cce6fddc586bca6c"
 COMBO_TREE = "2d9f1142c81b3e22e6d55fc27a8e79b5a3f781c93d8a44ab68d3de9781c7c6ee"
 START_TREE = "3c08add4d6afec208b1c5e9556c9c2148343b94fc7b8883de7b961687250853f"
@@ -175,6 +177,11 @@ def check_port(folder, files):
 def check_host(folder, files):
     require(folder.resolve(strict=True) == folder and len(files) == 392 and
             fingerprint(files) == HOST_TREE and inventory(folder) == files, "Unexpected Host payload")
+
+
+def check_near(folder, files):
+    require(folder.resolve(strict=True) == folder and len(files) == 392 and
+            fingerprint(files) == NEAR_TREE and inventory(folder) == files, "Unexpected Near payload")
 
 
 def check_send(folder, files):

@@ -150,6 +150,9 @@ def check_relay(folder, files):
 
 
 def desktop(profile):
+    if profile == "near.cfg":
+        from stage_mesh import NEAR, check_near
+        return NEAR, check_near
     if profile == "send.cfg":
         from stage_mesh import SEND, check_send
         return SEND, check_send

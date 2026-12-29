@@ -79,7 +79,8 @@ class Automatic(unittest.TestCase):
     def test_reply_burst_and_send_stations_even_if_gtx_and_camera_are_absent(self):
         original = self.loaded
         for name, uuid, prior in (("reply", auto.REPLY_UUID, "flow"), ("burst", auto.BURST_UUID, "reply"),
-                                  ("send", auto.SEND_UUID, "burst")):
+                                  ("send", auto.SEND_UUID, "burst"),
+                                  ("near", auto.NEAR_UUID, "send")):
             self.loaded = original.replace(auto.WIFI_UUID, uuid)
             for gpu in ("", auto.LIMITS_UUID, auto.LINES_UUID):
                 extra = f"{auto.GPU} (0.1.0) {gpu}\n" if gpu else ""
