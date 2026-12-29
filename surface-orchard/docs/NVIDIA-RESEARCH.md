@@ -4793,6 +4793,43 @@ remain unresolved. The review still returns 77. No device layout or
 upload policy was changed. The GTX was absent from PCI on the next
 ordinary macOS boot.
 
+#### Replaying the current Pascal reader
+
+**December 29, 24G720, same private Run capture.** With a local
+nvdriver Git repository containing commit
+`be3dcf1c6bfbb255380645ac77970b9ecee02262`:
+
+```sh
+python3 -B tools/compare_gp106_pascal.py --nvdriver "$NVDRIVER" "$PRIVATE_WINDOW"
+```
+
+The [host comparison](../tools/compare_gp106_pascal.py) authenticates
+four source files and compiles only the selected readers and packer.
+No network fetch, driver build, controller access or extracted image.
+The [Pascal reader](https://github.com/nvdriver/nvdriver/blob/be3dcf1c6bfbb255380645ac77970b9ecee02262/src/nvidia/src/gpu/vbios_devinit.rs#L345-L364)
+parses both applications. The [P100 reader](https://github.com/nvdriver/nvdriver/blob/be3dcf1c6bfbb255380645ac77970b9ecee02262/src/nvidia/src/gpu/gp100_vbios_devinit.rs#L120-L160)
+refuses this device, as required. The PCI walk only reached a terminal
+extent with NPDE enabled. Both maps produced the same DEVINIT description
+on the 512 KiB bank and the full 576 KiB read. This is not a second ACPI
+or firmware source.
+
+The [Rust check](../tools/gp106_pascal_review.rs) compared both staged
+programs, initial data and padding against the source. It also located
+the two original BIT I lengths separately. All twelve counts matched
+the [C++ direct-word survey](../tools/gp106_saved_window.cpp): DEVINIT
+63 blocks, 192 padding bytes, 324 initial words, 22,784 staged data
+bytes; PRE_OS 24 blocks, 160 padding bytes, 73 initial words, 512
+staged data bytes. Relative to the last **rounded direct** words, the
+staged table contains 60 additional bytes (23 nonzero), the last
+script word differs in three bytes, and 40 trailing bytes are zeroed.
+Both readers refused all six incomplete, extended, altered or repeated
+inputs. The original capture was not changed.
+
+Parsing PRE_OS without a v1 interface does not establish that it should
+run. Return 77 is intentional even when the **counts** agree. These
+are two implementations reading one file, not proof of provenance or
+of correct transfer policy. No new GPU command or CUDA result.
+
 #### Controller status
 
 ##### Wake and Join

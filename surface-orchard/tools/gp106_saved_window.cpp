@@ -37,16 +37,35 @@ static void compare(const orchard::vbios::CacheGeometry &geometry,const uint8_t 
     std::puts("No programming grant, firmware transfer or compute result. No new hardware request.");
 }
 
+// Host reference protocol. Return counts, never pointers, firmware, an
+// executable layout or a positive device status.
+static void counts(const orchard::vbios::CacheGeometry &g) {
+    using namespace orchard::vbios;
+    const auto &i=g.words;
+    const auto &p=g.preosProgram;
+    if (!g.nested || !g.opaquePreos || !g.banks || !g.biosData || !g.init || g.combined!=g.init ||
+        !i.available || !i.firstDevinit || !i.directCount || !i.tags || !p.tags ||
+        g.check!=CacheGeometry::Check::measured || g.conflicts!=(tableTail|scriptTail|tableSpan) ||
+        i.stagedOnly.claimed || i.stagedOnly.overlapsToken) return;
+    std::printf("[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u]\n",
+                i.tags,i.zeroWords*4,i.dataWords,(g.init&65535u)*256u,
+                p.tags,p.zeroWords*4,p.dataWords,(p.dataWords*4+255u)&~255u,
+                i.stagedOnly.bytes,i.stagedOnly.nonzero,i.script.nonzero,i.trailingZeros);
+}
+
 int main(int argc,char **argv) {
     const bool cached=argc==2 && !std::strcmp(argv[1],"--cached-power");
-    if (argc!=1 && !cached) return 2;
+    const bool cross=argc==2 && !std::strcmp(argv[1],"--counts");
+    if (argc!=1 && !cached && !cross) return 2;
     static uint8_t aperture[0x90000];
     uint8_t sample[8]{};
     const bool complete=std::fread(aperture,1,sizeof(aperture),stdin)==sizeof(aperture) &&
                         (!cached || std::fread(sample,1,sizeof(sample),stdin)==sizeof(sample)) &&
                         std::fgetc(stdin)==EOF && !std::ferror(stdin);
     orchard::vbios::CacheGeometry geometry{};
-    const int rc=complete ? orchard::vbios::saved::report({aperture,sizeof(aperture)},true,true,&geometry) : 77;
+    const orchard::firmware::Bytes bytes{aperture,sizeof(aperture)};
+    const int rc=complete && !cross ? orchard::vbios::saved::report(bytes,true,true,&geometry) : 77;
+    if (complete && cross && orchard::vbios::saved::record(bytes,geometry,true)) counts(geometry);
     std::fill_n(static_cast<volatile uint8_t *>(aperture),sizeof(aperture),uint8_t(0));
     if (cached && complete) compare(geometry,sample);
     return cached ? 77 : rc;
