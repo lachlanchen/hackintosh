@@ -89,6 +89,70 @@ static void boundedPublication() {
 #endif
 
 #ifdef ORCHARD_PEER_TRY_SESSION
+// Hold the real owner guard inside the family capability getter while
+// the off-gate worker tries to promote an already parked interface.
+static void promotionDrain() {
+    for (unsigned tries=1;tries<=8;++tries) {
+        Scenario s;
+        auto &c=s.c;
+        auto &h=s.host;
+        const auto retained=objects;
+        c.work.gate=false;
+        auto *p=installedPump(&c);
+        assert(p && p->prime(&c,&h));
+        for (unsigned n=1;n<=7;++n) {
+            fire();
+            if (n==3) s.client()->open=s.client()->base=true;
+        }
+        auto *port=s.client();
+        assert(c.cache.loads==1 && c.bindReport==3 && c.startReport==11 && !h.second.probe);
+        h.first.sampled_ns=now;
+        h.first.requested_ns=now-1000;
+        assert(p->arm(&c,&h,21));
+        struct Held { Scenario &s; OrchardPeerPump *pump; unsigned tries; } held{s,p,tries};
+        h.held=&held;
+        h.inStandby=[](void *raw) {
+            auto &t=*static_cast<Held *>(raw);
+            auto &c=t.s.c;
+            auto *p=t.pump;
+            const auto before=c.work.attempts;
+            const auto pins=objects;
+            c.work.gate=false;
+            for (unsigned n=0;n<t.tries;++n) {
+                fire();
+                assert(scheduled->pending && scheduled->due-now==(n==7 ? 1u : 1u<<n)*1000000ULL);
+                assert(t.s.owner.stopping()==(n==7) && !c.terminations && !t.s.host.second.probe);
+            }
+            bool defer=false;
+            assert(p->requestTerminate(&c,41) && p->willTerminate(&c,41) && p->didTerminate(&c,41,&defer) && defer);
+            for (const auto delay:{4u,8u,16u,32u,64u,128u,250u,250u}) {
+                fire();
+                assert(scheduled->pending && scheduled->due-now==delay*1000000ULL);
+                assert(!c.terminations && !p->notifications && objects==pins && c.work.attempts==before);
+                assert(!t.s.host.second.probe && !t.s.host.accepted);
+            }
+            c.work.gate=true;
+        };
+        c.work.gate=true;
+        bool available=true;
+        assert(!s.owner.advertisedChannel(&s.station,&available) && !available && !h.inStandby);
+        c.work.gate=false;
+        for (unsigned n=0;n<6 && scheduled->pending;++n) {
+            fire();
+            if (c.terminations && scheduled->pending) {
+                port->inactive=true;
+                port->open=port->base=port->parent=false;
+            }
+        }
+        assert(!scheduled->pending && c.terminations==1 && p->notifications==1);
+        assert(c.refs==1 && s.station.refs==1 && !blocks && !h.second.probe && !h.accepted);
+        p->detach(&c);
+        p->release();
+        assert(!pumpLocks && !scheduled && !c.work.source && c.work.refs==1 && objects==retained);
+    }
+    puts("Peer drain: 8 interrupted promotions, 64 busy cleanup turns; all pins restored.");
+}
+
 static void boundedSession() {
     enum { idle, promote, notify, refresh, deliver };
     for (unsigned phase=idle;phase<=deliver;++phase) for (unsigned mode=0;mode<5;++mode) {
@@ -194,6 +258,7 @@ static void boundedSession() {
 
 static void boundedAdmission() {
 #ifdef ORCHARD_PEER_TRY_SESSION
+    promotionDrain();
     boundedSession();
 #endif
 #ifdef ORCHARD_PEER_TRY_PUBLISH

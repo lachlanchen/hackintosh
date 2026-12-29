@@ -140,6 +140,15 @@ class PeerLayoutTests(unittest.TestCase):
                 check_bind_symbols(linked | session, try_session=True, **step)
                 quality = linked | session | {"_orchard_aw_time_failure"}
                 check_bind_symbols(quality, try_session=True, rx_quality=True, **step)
+                info = quality | {"_orchard_peer_radio_info"}
+                baseline = dict(step, try_session=True, rx_quality=True)
+                check_bind_symbols(info, rx_info=True, **baseline)
+                with self.assertRaisesRegex(ValueError, "Mismatched data radio header"):
+                    check_bind_symbols(info, **baseline)
+                with self.assertRaisesRegex(ValueError, "Mismatched data radio header"):
+                    check_bind_symbols(quality, rx_info=True, **baseline)
+                with self.assertRaisesRegex(ValueError, "requires timing diagnostics"):
+                    check_bind_symbols(linked | session, try_session=True, rx_info=True, **step)
                 with self.assertRaisesRegex(ValueError, "RX quality diagnostics"):
                     check_bind_symbols(quality, try_session=True, **step)
                 with self.assertRaisesRegex(ValueError, "RX quality diagnostics"):

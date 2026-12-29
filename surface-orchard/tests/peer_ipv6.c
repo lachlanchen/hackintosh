@@ -218,6 +218,9 @@ static void wrapped_lengths(void)
 #endif
 
 #ifndef ORCHARD_LEGACY_RX
+#ifdef ORCHARD_PEER_RX_INFO
+#include "peer_radio_info.inc"
+#endif
 static void exercise(void)
 {
     const t_u8 radio[] = {6, 44, 149};
@@ -252,6 +255,9 @@ static void exercise(void)
     link.channel = 6;
 #ifdef ORCHARD_TX_RECEIPT
     wrapped_lengths();
+#ifdef ORCHARD_PEER_RX_INFO
+    radio_info();
+#endif
 #endif
 #ifdef ORCHARD_PEER_FULL_RX
     // The former cap lost long peer responses. Exercise exact IP sizes

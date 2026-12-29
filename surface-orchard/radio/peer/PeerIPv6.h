@@ -70,6 +70,32 @@ static __attribute__((noinline)) int orchard_peer_envelope(const RxPD *rx)
 }
 #endif
 
+#ifdef ORCHARD_PEER_RX_INFO
+#if !defined(ORCHARD_RX_QUALITY) || !defined(ORCHARD_PEER_RFC1042)
+#error "Only the isolated peer build understands the radio header and both envelopes"
+#endif
+// Both MLAN entry points run this check after validating the complete
+// PCIe span. No timestamp from a data packet may set the peer clock.
+static __attribute__((noinline)) int orchard_peer_radio_info(const mlan_adapter *a,const RxPD *rx)
+{
+    const unsigned base=Rx_PD_SIZEOF(a),offset=rx->rx_pkt_offset;
+    const unsigned flags=rx->flags&~RXPD_FLAG_UCAST_PKT;
+    if (!flags) return offset==base || offset==sizeof(RxPD);
+    if (a->card_type!=CARD_TYPE_PCIE8897 ||
+        flags!=(RXPD_FLAG_EXTRA_HEADER|RXPD_FLAG_RADIOTAP_HEADER_EXTRA) ||
+        offset!=base+sizeof(rxpd_extra_info)) return 0;
+    const t_u8 *info=(const t_u8 *)rx+base;
+    // NXP bit 6 means FCS passed. Never trim a supposed MPDU trailer
+    // from an already translated 802.3 frame or accept a PLCP error.
+    if (info[__builtin_offsetof(rxpd_extra_info,flags)]!=0x40 ||
+        info[__builtin_offsetof(rxpd_extra_info,plcp_crc_failed)]) return 0;
+    const t_u8 *mac=(const t_u8 *)rx+offset;
+    if (rx->flags&RXPD_FLAG_UCAST_PKT)
+        return !(mac[0]&1) && !__builtin_memcmp(mac,a->priv[1]->curr_addr,6);
+    return mac[0]==0x33 && mac[1]==0x33;
+}
+#endif
+
 /* The RxPD has a 9-bit channel, pkt_rxinfo only 8. Check it before
  * conversion, without accepting another band, monitor traffic or A-MSDUs. */
 static inline int orchard_peer_descriptor(const mlan_adapter *a, const mlan_buffer *p)
@@ -85,10 +111,17 @@ static inline int orchard_peer_descriptor(const mlan_adapter *a, const mlan_buff
         a->priv[1]->bss_index != 1 || !a->priv[1]->rx_pkt_info) return 0;
     const unsigned channel = (rx->rx_info & RXPD_CHAN_MASK) >> 5;
     return rx->bss_type == MLAN_BSS_TYPE_WIFIDIRECT && !rx->bss_num &&
-           !rx->rx_pkt_type && !(rx->flags & ~RXPD_FLAG_UCAST_PKT) &&
+           !rx->rx_pkt_type &&
+#ifndef ORCHARD_PEER_RX_INFO
+           !(rx->flags & ~RXPD_FLAG_UCAST_PKT) &&
+#endif
            rx->rx_pkt_offset >= Rx_PD_SIZEOF(a) && rx->rx_pkt_length >= 70 &&
 #ifdef ORCHARD_PEER_RFC1042
-           (t_u32)rx->rx_pkt_offset+rx->rx_pkt_length==p->data_len && orchard_peer_envelope(rx) &&
+           (t_u32)rx->rx_pkt_offset+rx->rx_pkt_length==p->data_len &&
+#ifdef ORCHARD_PEER_RX_INFO
+           orchard_peer_radio_info(a,rx) &&
+#endif
+           orchard_peer_envelope(rx) &&
 #else
            rx->rx_pkt_length <= OrchardInWireMax && rx->rx_pkt_offset + rx->rx_pkt_length == (int)p->data_len &&
 #endif

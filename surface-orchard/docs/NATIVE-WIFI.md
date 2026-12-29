@@ -2555,6 +2555,30 @@ completion and blocked the second frame. With usable reads all four
 completion timings retained 64/64 second frames each. No physical
 readback, negotiated peer clock, AirDrop file or clipboard transfer.
 
+### Translated data with radio metadata
+
+The private `--rx-info` build requires `--rx-quality`. The old
+[peer receiver](../radio/peer/PeerIPv6.h) dropped every translated
+frame bearing the two extra header flags. NXP handles the additional
+[header before the frame](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_rx.c#L694-L717)
+and identifies the [FCS success bit](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_shim.c#L2008-L2019).
+The 8897 path now checks the complete PCIe span and exact extra header
+offset for the selected descriptor width before inspecting the flags.
+It accepts only FCS success alone, no PLCP error, and local unicast
+with the unicast bit or IPv6 multicast without it. Untagged data must
+start at one of the two known boundaries. No guessed FCS trailer is
+removed from Ethernet. The receiver still checks both length fields
+where present, association, authorization, channel and IPv6 addresses.
+No station change, new filter, timestamp authority or raw frame path.
+
+On generated [MLAN inputs](../tests/peer_radio_info.inc) with the
+extra header, 0/46,752 passed before and 46,752/46,752 after. This
+covers 40 through 1,500 bytes of IPv6, two descriptor widths, four
+channels, both address classes and plain and RFC1042 envelopes.
+Another 132,146 cases failed before address relocation. These are
+packet tests, not evidence that the firmware supplies this header,
+a peer clock was obtained or either device received a file.
+
 ### Peer session gate
 
 The private `--try-session` build extends `--try-publish`. A parked
@@ -2581,6 +2605,19 @@ twenty and tested two busy cleanup turns per case. No duplicate claim,
 delivery or termination was observed. The Thread and Address/Undefined
 sanitizer builds produced identical private bundles. This does not
 diagnose the earlier freeze or demonstrate a peer transfer.
+
+**December 30: cancellation during promotion.** An outstanding
+capability getter can own the short state guard after the pump has
+taken a pending connection but before the task has recorded its
+token. With cancellation latched the [service](../radio/peer/PeerService.inc)
+still reported active contention. The [fixture](../tests/peer_admission.inc)
+held that exact getter over eight cleanup turns, interrupting after
+each of one through eight promotion attempts. All 64 old turns asked
+to run again in 1 ms. They now report draining with the original
+4, 8, 16, 32, 64, 128, 250, 250 ms cleanup schedule. All eight cases
+kept the references until the getter returned, skipped activation
+and completed one deferred termination. This does not impose a bound
+on the getter itself or prove that this race occurred on Join.
 
 ### Peer publication without waiting for a busy gate
 

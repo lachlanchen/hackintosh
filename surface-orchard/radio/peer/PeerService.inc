@@ -112,6 +112,15 @@ OrchardPeerOwner::Advance OrchardPeerOwner::servicePort(MarvellW8897Controller *
         if (task.token || !token || task.last!=Advance::parked) return Advance::rejected;
         // A card capability getter holds busy, but not task.worker.
         Guard guard(busy);
+#ifdef ORCHARD_PEER_TRY_SESSION
+        // Cancellation can race the standby getter before promotion.
+        // Keep every pin, but use teardown backoff, not the 1 ms
+        // retry for an interrupted active turn.
+        if (!guard && (shutdown || stopping())) {
+            endAdmission();
+            return Advance::draining;
+        }
+#endif
         if (!guard) return Advance::occupied;
         task.token=token;
 #endif

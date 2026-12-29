@@ -78,6 +78,21 @@ static void check_duplex(orchard_probe *p,const orchard_aw_grant *g)
         peer_tx.sequence=p->out_sequence;
         mlan_buffer *buf=fill_arrival(n-54);
         RxPD *pd=(RxPD *)(rx_device_bytes(buf)+PCIE_INTF_HEADER_LEN);
+#ifdef ORCHARD_PEER_RX_INFO
+        // Alternate length and metadata independently through both
+        // descriptor wraps, not just the single-buffer receive test.
+        if (i&2) {
+            t_u8 *extra=(t_u8 *)pd+pd->rx_pkt_offset;
+            assert(pd->rx_pkt_offset==Rx_PD_SIZEOF((&adapter)) &&
+                   pd->rx_pkt_offset+sizeof(rxpd_extra_info)+pd->rx_pkt_length<=RxBytes-PCIE_INTF_HEADER_LEN);
+            __builtin_memmove(extra+sizeof(rxpd_extra_info),extra,pd->rx_pkt_length);
+            __builtin_memset(extra,0,sizeof(rxpd_extra_info));
+            extra[__builtin_offsetof(rxpd_extra_info,flags)]=0x40;
+            pd->flags=RXPD_FLAG_UCAST_PKT|RXPD_FLAG_EXTRA_HEADER|RXPD_FLAG_RADIOTAP_HEADER_EXTRA;
+            pd->rx_pkt_offset+=sizeof(rxpd_extra_info);
+            store16(rx_device_bytes(buf),PCIE_INTF_HEADER_LEN+pd->rx_pkt_offset+pd->rx_pkt_length);
+        }
+#endif
         t_u8 *ip=(t_u8 *)pd+pd->rx_pkt_offset+30;
         ip[6]=58;
         ip[40]=128;

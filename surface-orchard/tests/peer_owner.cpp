@@ -35,6 +35,10 @@ struct Context {
     orchard_peer_registration first{},second{};
 #ifdef ORCHARD_PEER_STANDBY
     orchard_peer_standby start{};
+#ifdef ORCHARD_PEER_TRY_SESSION
+    void *held=nullptr;
+    void (*inStandby)(void *)=nullptr;
+#endif
 #ifdef ORCHARD_PEER_DEMAND
     bool offered=false,joined=false,requested=false;
     bool timingBusy=false;
@@ -123,6 +127,12 @@ bool requestPeer(Context *ctx,bool joined) {
 #endif
 bool readStandby(Context *ctx,orchard_peer_standby &out) {
     if (!ctx || !orchard_standby_valid(&ctx->start)) return false;
+#ifdef ORCHARD_PEER_TRY_SESSION
+    if (auto hold=ctx->inStandby) {
+        ctx->inStandby=nullptr;
+        hold(ctx->held);
+    }
+#endif
     out=ctx->start;
     return true;
 }
