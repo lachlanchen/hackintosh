@@ -19,7 +19,8 @@ join, the Marvell source address and the separate primary route intact.
 That confirms sampled Wi-Fi traffic, not an iPhone hotspot.
 HCI connected but Apple's Bluetooth service still failed verification.
 Keep using the working connection. Do not replay a radio request or
-authorize a hardware trial from that result. [Near](FUSION.md#near),
+authorize a hardware trial from that result. [Wave](FUSION.md#wave),
+[Near](FUSION.md#near),
 [Send](FUSION.md#send),
 [Burst](FUSION.md#burst),
 [Reply](FUSION.md#reply) and [Flow](FUSION.md#flow) are independently
@@ -32,13 +33,13 @@ another attempt.
 The [station catalog](../menu/StationCatalog.swift) is shared by the
 Wi-Fi menu, pre-login power helper, USB Bluetooth helper and Hotspot
 app. It identifies the loaded driver, not a filename on the stick.
-Wi-Fi power accepts 21 reviewed independent desktop stations in
-addition to the original bindings. Eight match the USB Host startup path;
-seven of those support the mixed-mode hotspot check. The internal
+Wi-Fi power accepts 22 reviewed independent desktop stations in
+addition to the original bindings. Nine match the USB Host startup path;
+eight of those support the mixed-mode hotspot check. The internal
 binding keeps its own firmware and Bluetooth paths. Renaming an old
 manual trial does not equip it with automatic startup.
 
-On [Near](FUSION.md#near) the USB Bluetooth helper checks the loaded
+On [Wave](FUSION.md#wave) the USB Bluetooth helper checks the loaded
 station **identity**, not a successful network join. It checks for a
 specific failed first Apple service launch and the exact HS06 USB pair.
 It leaves a healthy controller alone. A Wi-Fi login fallback is not a
@@ -492,7 +493,7 @@ Xcode. It does not install a driver. **Find Networks** lists visible,
 uniquely named WPA2 Personal candidates, even while you are connected.
 It will not disconnect the current network. Build 13 recognizes
 some WPA2/WPA3 Personal advertisements on **Wake, Join, Flow, Reply,
-Burst and Send, 24G720**. Build 15 adds Near to this list.
+Burst and Send, 24G720**. Build 15 adds Near and build 17 adds Wave.
 It still uses WPA2, not WPA3. Other driver builds, including the
 original internal station, retain the WPA2-only check.
 
@@ -539,8 +540,17 @@ for association. Both the confirmation and subsequent handoff have
 30-second limits that include time asleep. Losing the phone after
 release can still leave the station disconnected.
 
+Build 17 gives a recently enabled hotspot one more chance to appear
+in **Find Networks**. If the exact typed name is missing, the app can
+wait 1.5 seconds and repeat one wildcard scan. Edits or a changed
+connection stop the retry. Results at 12 seconds or later cannot
+replace the first scan. A name conflict, ambiguous match or unsupported
+offer is never overwritten by a second scan. No directed probe, password
+retry, automatic switch or change to Apple Instant Hotspot.
+
 The [local updater](../tools/update_hotspot.py) checks two separate
-matching builds and the exact prior installation. Use `--from-version 15`
+matching builds and the exact prior installation. Use `--from-version 16`
+for 16 to 17, `--from-version 15`
 for 15 to 16, `--from-version 14` for 14 to 15, `--from-version 13`
 for 13 to 14 (same option on restore), `--send` for
 the 12 to 13 pair, `--burst` for 11 to 12, no release switch for 10

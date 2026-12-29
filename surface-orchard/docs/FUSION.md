@@ -1,5 +1,46 @@
 # One boot for three attended tests
 
+## Wave
+
+**December 30, 2026. Original Surface, Kingston and 24G720 only.**
+Use `configfile /wave.cfg` at GRUB, no second key. This is an optional
+USB test, not a required restart. Keep AC, the keyboard base and the
+independent adapter attached. Sign in promptly without sleep. The
+previous entry is `configfile /near.cfg`. For internal startup, power
+down and remove the stick. Do not select an older manual GTX test
+expecting automatic radio startup.
+
+Wave retains 391 of 392 [Near](#near) files. Only the station
+executable differs. The [shared desktop](DAILY-USE.md) keeps automatic
+native Wi-Fi and the Host Bluetooth check independent of GPU,
+camera or peer tests. Front and rear cameras are available on demand.
+The typing guard is still USB-only. No IR capture, AWDL interface
+request or GTX test runs automatically. GTX remains a power status
+build, not the [separate upload worker](NVIDIA-RESEARCH.md#gp106-upload-barriers).
+
+Wave [checks translated radio headers](NATIVE-WIFI.md#translated-data-with-radio-metadata),
+bounds [standby and cancellation](NATIVE-WIFI.md#peer-session-gate)
+and records time rejection classes, not frame contents. These are
+host results. Do not repeat the [Join request](references/STALLS.md#join-desktop).
+A physical Wave start, peer timing, AirDrop delivery and iPhone paste
+are unconfirmed.
+
+For a private rebuild, keep the Near switches and add
+`--tx-drain --try-publish --try-session --rx-quality --rx-info`. Use two independent
+builds and follow the [Send sequence](#send) with `--wave` instead of
+`--send`. Retain the original recovery files, previous station, both
+signed helpers and menu rollback. `tools/flow_startup.py --wave restore`
+returns to the matching Near set. The separate [Hotspot 17](DAILY-USE.md#iphone-hotspot)
+update uses `--from-version 16`. Do not mix binaries from different pairs.
+
+Two station builds matched byte for byte. All 934 regression tests
+passed. Seven synthetic firmware starts preserved the test variable
+record. Both desktop checks passed after the file-only update.
+The original Kingston passed publication and a separate readback,
+including the Wave and Near payloads and 1,042 recovery files.
+The running legacy plain desktop still failed the Apple Bluetooth
+signature check. No live hardware request was authorized by these results.
+
 ## Near
 
 **December 30, 2026. Original Surface and 24G720 only.** Near is a

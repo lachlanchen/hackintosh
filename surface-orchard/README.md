@@ -32,6 +32,14 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
+**December 30: [Wave](docs/FUSION.md#wave).** This optional USB
+station handles [radio metadata on peer frames](docs/NATIVE-WIFI.md#translated-data-with-radio-metadata)
+and slows cancelled retries. Automatic Wi-Fi and Bluetooth startup
+do not require a GTX or peer test. [Hotspot 17](docs/DAILY-USE.md#iphone-hotspot)
+rechecks an absent iPhone name once. The [GP106 upload worker](docs/NVIDIA-RESEARCH.md#gp106-upload-barriers)
+matched 196 reference traces offline. It is not active on either boot.
+No confirmed Wave boot, hotspot join, AirDrop file or CUDA operation.
+
 **December 30: [Near](docs/FUSION.md#near).** This optional USB build
 keeps the shared native Wi-Fi, USB Bluetooth, RGB camera and input
 configuration. It adds [bounded first peer admission](docs/NATIVE-WIFI.md#first-peer-entry)
@@ -713,7 +721,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | [Battery](docs/BATTERY.md) | One pack published on macOS; optional read-only historical Windows two-pack comparison | Live base-pack telemetry and accurate whole-device percentage |
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
 | [Touchpad while typing](docs/DAILY-USE.md#type-cover-typing-guard) | Combined USB boot reports the 400 ms guard enabled. The automatic `work.cfg` also includes the plugin. | Physical typing, click, drag and wake tests; internal daily driver unchanged |
-| AirDrop and Universal Clipboard | Bidirectional discovery on earlier trials. No AWDL interface on plain boot. [Near](docs/FUSION.md#near) has host-tested peer admission, TX ordering and wrapped RX. | Native peer transfer, cross-device paste and a physical Near test |
+| AirDrop and Universal Clipboard | Bidirectional discovery on earlier trials. No AWDL interface on plain boot. [Wave](docs/FUSION.md#wave) has host-tested peer admission, TX ordering and radio metadata support. | Native peer transfer, cross-device paste and a physical Wave test |
 | Internal display | Intel drives the panel. A mode switch recovered a black panel after wake. [Graphics preflight](docs/references/STALLS.md#intel-display-watchdog) caught the recorded restart loop in replay. | Preventing another WindowServer hang, reliable wake |
 | [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Build 14 active with both formats on plain boot. OV7251 test bars passed separately. | Build 14 video calls, front full-window rate and a passive IR scene |
 | NVIDIA/CUDA | [GP106 identified](docs/NVIDIA-RESEARCH.md#cached-pci-queries) at PCIe Gen 3 x4. [Join](docs/NVIDIA-RESEARCH.md#wake-and-join) measured controller storage, not VRAM. The [nested PPWR port](docs/NVIDIA-RESEARCH.md#nested-port) is offline only. Normal boot keeps the GTX off. | Trusted board firmware, physical VRAM measurement, GPU command completion, NVML and CUDA training on macOS 15 |

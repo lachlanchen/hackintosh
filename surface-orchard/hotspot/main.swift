@@ -135,12 +135,18 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         guard !busy, permitted(intent) else { return }
         request = UUID()
         let id = request
+        let name = Data(networks.stringValue.utf8)
         replaceNetworks([])
         update("Looking for Wi-Fi networks…", busy: true, finding: true)
         worker.async {
             do {
                 guard let start = Station.read() else { throw Issue.station }
-                let choices = try start.station.scan(for: .browse).map { $0.0 }
+                let choices = try HotspotSearch.find(name, current: {
+                    DispatchQueue.main.sync {
+                        self.request == id && self.window.isVisible && self.authorized &&
+                            Data(self.networks.stringValue.utf8) == name
+                    }
+                }, scan: { try start.station.scan(for: .browse) }).map { $0.0 }
                 let current = Station.read()
                 try start.station.check(current, for: .browse)
                 DispatchQueue.main.async {
@@ -220,7 +226,9 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         update("Checking the hotspot and backup connection…", busy: true)
         worker.async {
             do {
-                let plan = try start.prepareSwitch(to: name)
+                let plan = try start.prepareSwitch(to: name) {
+                    DispatchQueue.main.sync { self.request == id && self.window.isVisible && self.authorized }
+                }
                 DispatchQueue.main.async {
                     guard self.request == id else { return }
                     guard self.window.isVisible, self.authorized else {

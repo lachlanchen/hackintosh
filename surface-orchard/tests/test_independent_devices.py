@@ -80,7 +80,8 @@ class Automatic(unittest.TestCase):
         original = self.loaded
         for name, uuid, prior in (("reply", auto.REPLY_UUID, "flow"), ("burst", auto.BURST_UUID, "reply"),
                                   ("send", auto.SEND_UUID, "burst"),
-                                  ("near", auto.NEAR_UUID, "send")):
+                                  ("near", auto.NEAR_UUID, "send"),
+                                  ("wave", auto.WAVE_UUID, "near")):
             self.loaded = original.replace(auto.WIFI_UUID, uuid)
             for gpu in ("", auto.LIMITS_UUID, auto.LINES_UUID):
                 extra = f"{auto.GPU} (0.1.0) {gpu}\n" if gpu else ""

@@ -1,4 +1,4 @@
-"""Build Reply through Near without replacing the preceding entry or changing daily devices."""
+"""Build Reply through Wave without replacing the preceding entry or changing daily devices."""
 import argparse
 import os
 from pathlib import Path
@@ -34,6 +34,12 @@ NEAR_CLIENTS = {"request-peer": "8584def28080798fc1ca67e2153808a8500062944d3c6ab
                 "OrchardWiFi": mesh.defaults.NEAR_MENU}
 NEAR_DESKTOP = mesh.NEAR.profile.parent / "near-clients-1"
 
+WAVE_RADIO = "f931e63fb2ceb9b5e1c4ad8901f9eb810a00f017f6d7c15c5b778c2e17541e79"
+WAVE_CLIENTS = {"request-peer": "b7d28cc3726119097b48fd385619f739fc0b93fbf8da3bc535a1895585cec7b5",
+                "peer-consent": "6af0ca4dce6dc878d9380321be27d69fa56a3c3f99c28f170e1e811d0ffd7bdc",
+                "OrchardWiFi": mesh.defaults.WAVE_MENU}
+WAVE_DESKTOP = mesh.WAVE.profile.parent / "wave-clients-1"
+
 
 @dataclass(frozen=True)
 class Update:
@@ -49,8 +55,10 @@ class Update:
         return mesh.devices.DESKTOP[self.name + ".cfg"]
 
 
-def selection(burst=False, send=False, near=False):
-    require(sum((burst, send, near)) <= 1, "Select one station pair")
+def selection(burst=False, send=False, near=False, wave=False):
+    require(sum((burst, send, near, wave)) <= 1, "Select one station pair")
+    if wave:
+        return Update("near", "wave", NEAR_RADIO, WAVE_RADIO, WAVE_CLIENTS, WAVE_DESKTOP)
     if near:
         return Update("send", "near", SEND_RADIO, NEAR_RADIO, NEAR_CLIENTS, NEAR_DESKTOP)
     if send:
@@ -60,8 +68,8 @@ def selection(burst=False, send=False, near=False):
     return Update("flow", "reply", flow.RADIO, RADIO, CLIENTS, DESKTOP)
 
 
-def project(original, station, *, burst=False, send=False, near=False):
-    spec = selection(burst, send, near)
+def project(original, station, *, burst=False, send=False, near=False, wave=False):
+    spec = selection(burst, send, near, wave)
     profiles = direct_profiles()
     require(len(original) == 392 and fingerprint(original) == profiles[spec.prior][1] and
             original.get(review.WIFI_BIN) == spec.previous and station == spec.radio and
@@ -72,21 +80,21 @@ def project(original, station, *, burst=False, send=False, near=False):
     return files
 
 
-def helper(name, *, burst=False, send=False, near=False):
-    spec = selection(burst, send, near)
+def helper(name, *, burst=False, send=False, near=False, wave=False):
+    spec = selection(burst, send, near, wave)
     return wake.helper(name, root=spec.desktop, pins=spec.clients)
 
 
-def verify(folder, files, *, burst=False, send=False, near=False):
-    spec = selection(burst, send, near)
+def verify(folder, files, *, burst=False, send=False, near=False, wave=False):
+    spec = selection(burst, send, near, wave)
     wake.verify(folder, files, check=direct_profiles()[spec.name][2], radio=spec.radio,
                 station_uuid=spec.identity, gpu_uuid=mesh.devices.LINES_UUID,
-                lines=True, reply=True, burst=burst or send or near, tx_receipt=send or near,
-                try_entry=near)
+                lines=True, reply=True, burst=burst or send or near or wave, tx_receipt=send or near or wave,
+                try_entry=near or wave, wave=wave)
 
 
-def main(action, radios=None, *, burst=False, send=False, near=False):
-    spec = selection(burst, send, near)
+def main(action, radios=None, *, burst=False, send=False, near=False, wave=False):
+    spec = selection(burst, send, near, wave)
     profiles = direct_profiles()
     fallback, _, check = profiles[spec.prior]
     trial, _, _ = profiles[spec.name]
@@ -100,20 +108,20 @@ def main(action, radios=None, *, burst=False, send=False, near=False):
     check(source, original)
     if action == "prepare":
         station, pin = review.paired(radios, review.RADIO, original)
-        files = project(original, pin, burst=burst, send=send, near=near)
+        files = project(original, pin, burst=burst, send=send, near=near, wave=wave)
         wake.stage(source, target, files, station, source / review.GPU_BIN,
-                   lambda path, data: verify(path, data, burst=burst, send=send, near=near))
+                   lambda path, data: verify(path, data, burst=burst, send=send, near=near, wave=wave))
         check(source, original)
         wake.clients(folder=spec.desktop, pins=spec.clients, identity=spec.identity, durable=True)
     else:
-        files = project(original, spec.radio, burst=burst, send=send, near=near)
-        verify(target, files, burst=burst, send=send, near=near)
+        files = project(original, spec.radio, burst=burst, send=send, near=near, wave=wave)
+        verify(target, files, burst=burst, send=send, near=near, wave=wave)
     wake.desktop_files(profile=spec.name + ".cfg", lines=True)
     if action in ("check", "publish"):
         import flow_startup
         flow.join.publish_pair(original, files, write=action == "publish", startup=flow_startup,
                                fallback=fallback, target=trial,
-                               ready=lambda: flow_startup.ready(reply=not (burst or send or near), burst=burst, send=send, near=near))
+                               ready=lambda: flow_startup.ready(reply=not (burst or send or near or wave), burst=burst, send=send, near=near, wave=wave))
     else:
         print(f"{spec.name.title()}: 391 files unchanged from {spec.prior.title()}. "
               "Radio and desktop clients verified. No USB change.")
@@ -124,8 +132,9 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=("prepare", "private", "publish", "check"))
     parser.add_argument("--radios", nargs=2, type=Path)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--wave", action="store_true", help="select the Near to Wave pair")
     group.add_argument("--near", action="store_true", help="select the Send to Near pair")
     group.add_argument("--send", action="store_true", help="select the Burst to Send pair")
     group.add_argument("--burst", action="store_true", help="select the Reply to Burst pair")
     options = parser.parse_args()
-    main(options.action, options.radios, burst=options.burst, send=options.send, near=options.near)
+    main(options.action, options.radios, burst=options.burst, send=options.send, near=options.near, wave=options.wave)

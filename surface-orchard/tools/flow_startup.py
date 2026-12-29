@@ -1,4 +1,4 @@
-"""File-only updates from Flow through Near. No launch, controller action, or authorization for live tests."""
+"""File-only updates from Flow through Wave. No launch, controller action, or authorization for live tests."""
 import argparse
 import fcntl
 from hashlib import sha256
@@ -29,6 +29,8 @@ SEND_JOBS = ((power, power.HELPER.with_name("boot-power-v7")),
              (bt, bt.HELPER.with_name("boot-bluetooth-v6")))
 NEAR_JOBS = ((power, power.HELPER.with_name("boot-power-v8")),
              (bt, bt.HELPER.with_name("boot-bluetooth-v7")))
+WAVE_JOBS = ((power, power.HELPER.with_name("boot-power-v9")),
+             (bt, bt.HELPER.with_name("boot-bluetooth-v8")))
 
 
 def tools_intact():
@@ -115,25 +117,27 @@ def transitions():
          defaults.BURST_MENU, defaults.SEND_MENU),
         ([(job, file, job.SEND_PIN, job.NEAR_PIN) for job, file in NEAR_JOBS],
          defaults.SEND_MENU, defaults.NEAR_MENU),
+        ([(job, file, job.NEAR_PIN, job.WAVE_PIN) for job, file in WAVE_JOBS],
+         defaults.NEAR_MENU, defaults.WAVE_MENU),
     )
 
 
-def transition(reply=False, burst=False, send=False, near=False):
-    require(sum((reply, burst, send, near)) <= 1, "Select one upgrade pair")
-    return transitions()[4 if near else 3 if send else 2 if burst else 1 if reply else 0]
+def transition(reply=False, burst=False, send=False, near=False, wave=False):
+    require(sum((reply, burst, send, near, wave)) <= 1, "Select one upgrade pair")
+    return transitions()[5 if wave else 4 if near else 3 if send else 2 if burst else 1 if reply else 0]
 
 
 def backup_menu(path, pin):
     return path.with_name("OrchardWiFi.previous-" + pin[:16])
 
 
-def ready(*, reply=False, burst=False, send=False, near=False):
+def ready(*, reply=False, burst=False, send=False, near=False, wave=False):
     wake.ready()
     archives()
     active, old = menu_state()
     chain = transitions()
     menus = [target for _, _, target in chain]
-    required = transition(reply, burst, send, near)[2]
+    required = transition(reply, burst, send, near, wave)[2]
     require(active in menus[menus.index(required):], "Unexpected menu revision")
     # Verify each earlier menu and both signed job backups, not only the
     # most recent pair. Never mix a power helper with a different BT pair.
@@ -154,10 +158,10 @@ def reply_ready():
     ready(reply=True)
 
 
-def restore(*, reply=False, burst=False, send=False, near=False):
-    rows, before, after = transition(reply, burst, send, near)
+def restore(*, reply=False, burst=False, send=False, near=False, wave=False):
+    rows, before, after = transition(reply, burst, send, near, wave)
     active, old = menu_state()
-    if reply or burst or send or near:
+    if reply or burst or send or near or wave:
         old = backup_menu(old, before)
     require(active == before or
             (active == after and sha256(menu.verify(old)).hexdigest() == before),
@@ -179,8 +183,8 @@ def restore(*, reply=False, burst=False, send=False, near=False):
     prior.ready()
 
 
-def replace(sources, candidate, guard, *, reply=False, burst=False, send=False, near=False):
-    rows, before, _ = transition(reply, burst, send, near)
+def replace(sources, candidate, guard, *, reply=False, burst=False, send=False, near=False, wave=False):
+    rows, before, _ = transition(reply, burst, send, near, wave)
     guard()
     for job, backup, previous, _ in rows:
         wake.installed(job, previous)
@@ -194,15 +198,17 @@ def replace(sources, candidate, guard, *, reply=False, burst=False, send=False, 
             wake.installed(job, current)
         require(menu_state()[0] == before, "Concurrent menu change")
         menu.install(candidate, restart=False)
-        ready(reply=reply, burst=burst, send=send, near=near)
+        ready(reply=reply, burst=burst, send=send, near=near, wave=wave)
         guard()
     except BaseException:
-        restore(reply=reply, burst=burst, send=send, near=near)
+        restore(reply=reply, burst=burst, send=send, near=near, wave=wave)
         raise
 
 
-def update(builds, *, write, reply=False, burst=False, send=False, near=False):
-    if near:
+def update(builds, *, write, reply=False, burst=False, send=False, near=False, wave=False):
+    if wave:
+        stage, base, check = reply_stage, mesh.NEAR, mesh.check_near
+    elif near:
         stage, base, check = reply_stage, mesh.SEND, mesh.check_send
     elif send:
         stage, base, check = reply_stage, mesh.BURST, mesh.check_burst
@@ -212,8 +218,8 @@ def update(builds, *, write, reply=False, burst=False, send=False, near=False):
         stage, base, check = reply_stage, mesh.FLOW, mesh.check_flow
     else:
         stage, base, check = flow, mesh.JOIN, mesh.check_join
-    options = {"near": True} if near else {"send": True} if send else {"burst": True} if burst else {}
-    rows, previous_menu, current_menu = transition(reply, burst, send, near)
+    options = {"wave": True} if wave else {"near": True} if near else {"send": True} if send else {"burst": True} if burst else {}
+    rows, previous_menu, current_menu = transition(reply, burst, send, near, wave)
     stage.main("private", **options)
     prior.ready()
     require(len(builds) == len(rows) and menu_state()[0] == previous_menu,
@@ -236,7 +242,7 @@ def update(builds, *, write, reply=False, burst=False, send=False, near=False):
                 mesh.stage_clean.paired() == pair, "Devices, desktop or recovery changed")
 
     if write:
-        replace(sources, candidate, guard, reply=reply, burst=burst, send=send, near=near)
+        replace(sources, candidate, guard, reply=reply, burst=burst, send=send, near=near, wave=wave)
     else:
         guard()
 
@@ -277,9 +283,9 @@ def undo_direct():
 ACTIONS = ("review", "upgrade", "verify", "restore", "review-direct", "install-direct", "undo-direct")
 
 
-def run(action, builds, *, reply=False, burst=False, send=False, near=False):
-    transition(reply, burst, send, near)
-    require(not (reply or burst or send or near) or action in ("review", "upgrade", "verify", "restore"), "Not a profile action")
+def run(action, builds, *, reply=False, burst=False, send=False, near=False, wave=False):
+    transition(reply, burst, send, near, wave)
+    require(not (reply or burst or send or near or wave) or action in ("review", "upgrade", "verify", "restore"), "Not a profile action")
     require(os.getuid() == os.geteuid() != 0 and os.stat("/dev/console").st_uid == os.getuid() and
             action in ACTIONS and bool(builds) == (action in ("review", "upgrade", "review-direct", "install-direct")),
             "Use the signed-in desktop account")
@@ -291,16 +297,16 @@ def run(action, builds, *, reply=False, burst=False, send=False, near=False):
         elif action in ("review-direct", "install-direct"):
             direct(builds, write=action == "install-direct")
         elif action == "restore":
-            require(reply or burst or send or near or not any(digest(station.RADIO/name) == pin for name, pin in station.DIRECT.new.items()),
+            require(reply or burst or send or near or wave or not any(digest(station.RADIO/name) == pin for name, pin in station.DIRECT.new.items()),
                     "Undo direct station helpers before rolling back Flow")
             tools_intact()
             quiet_jobs()
-            restore(reply=reply, burst=burst, send=send, near=near)
+            restore(reply=reply, burst=burst, send=send, near=near, wave=wave)
         elif action == "verify":
-            ready(reply=reply, burst=burst, send=send, near=near)
+            ready(reply=reply, burst=burst, send=send, near=near, wave=wave)
         else:
-            update(builds, write=action == "upgrade", reply=reply, burst=burst, send=send, near=near)
-    print(f"{'Near' if near else 'Send' if send else 'Burst' if burst else 'Reply' if reply else 'Flow'} {action} complete. No service restart, firmware action or boot selection.")
+            update(builds, write=action == "upgrade", reply=reply, burst=burst, send=send, near=near, wave=wave)
+    print(f"{'Wave' if wave else 'Near' if near else 'Send' if send else 'Burst' if burst else 'Reply' if reply else 'Flow'} {action} complete. No service restart, firmware action or boot selection.")
 
 
 if __name__ == "__main__":
@@ -308,9 +314,10 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=ACTIONS)
     parser.add_argument("builds", nargs="*", type=Path)
     release = parser.add_mutually_exclusive_group()
+    release.add_argument("--wave", action="store_true", help="select Near to Wave as the update pair")
     release.add_argument("--near", action="store_true", help="select Send to Near as the update pair")
     release.add_argument("--send", action="store_true", help="select Burst to Send as the update pair")
     release.add_argument("--burst", action="store_true", help="select Reply to Burst as the update pair")
     release.add_argument("--reply", action="store_true", help="select Flow to Reply as the update pair")
     args = parser.parse_args()
-    run(args.action, args.builds, reply=args.reply, burst=args.burst, send=args.send, near=args.near)
+    run(args.action, args.builds, reply=args.reply, burst=args.burst, send=args.send, near=args.near, wave=args.wave)

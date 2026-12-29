@@ -42,6 +42,7 @@ REPLY_MENU = "f497842cc603aca45182b95a9bcf165c3a48c757bb937a82c7a1a72ef0d9fca5"
 BURST_MENU = "e088b826f0bc1387c669f2280f1cd789fde7e47015e4f305d31fdebc27ae32d2"
 SEND_MENU = "24f77f214f3d177b7967f6b02beb28029a6bbaea74a5dbd454b930f8718f5062"
 NEAR_MENU = "218c512147f036b72f333dc0eae46aa95553b80cabe07caeab7a811d049f298d"
+WAVE_MENU = "2052f7ace516dd50807f31f87e7a5f8a3baceae2407624acdb74a09ca196226b"
 JOIN_MENU = "fbab53ac6e9a3e18728fbe4abb6e16833c15acf4ff349a9fe752a3fadbeb4036"
 WAKE_MENU = "91c386a89ddbc7191bd375389b4eb63aebc41652c33ffc243483cfc4a7a9fbc7"
 
@@ -113,9 +114,9 @@ def hci_staging_dispatch():
     return repaired_inputs()
 
 
-def menu(*, visit=False, steady=False, relay=False, mesh=False, start=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, near=False):
-    revisions = (MENU, VISIT_MENU, STEADY_MENU, RELAY_MENU, MESH_MENU, START_MENU, WAKE_MENU, JOIN_MENU, FLOW_MENU, REPLY_MENU, BURST_MENU, SEND_MENU, NEAR_MENU)
-    enabled = (True, visit, steady, relay, mesh, start, wake, join, flow, reply, burst, send, near)
+def menu(*, visit=False, steady=False, relay=False, mesh=False, start=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, near=False, wave=False):
+    revisions = (MENU, VISIT_MENU, STEADY_MENU, RELAY_MENU, MESH_MENU, START_MENU, WAKE_MENU, JOIN_MENU, FLOW_MENU, REPLY_MENU, BURST_MENU, SEND_MENU, NEAR_MENU, WAVE_MENU)
+    enabled = (True, visit, steady, relay, mesh, start, wake, join, flow, reply, burst, send, near, wave)
     pins = revisions[max(i for i, selected in enumerate(enabled) if selected):]
     return agent("wifi-menu", "Menu", "OrchardWiFi") and sha256(existing()[1]).hexdigest() in pins
 
@@ -316,7 +317,7 @@ def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
     if profile in LINES_PROFILES:
         import flow_startup
         flow_startup.ready(reply=profile == "reply.cfg", burst=profile == "burst.cfg", send=profile == "send.cfg",
-                           near=profile == "near.cfg")
+                           near=profile == "near.cfg", wave=profile == "wave.cfg")
     elif profile == "join.cfg":
         import join_startup
         join_startup.ready()
@@ -360,13 +361,13 @@ def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
 
 
 def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=False, mesh=False,
-          start=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, near=False, hci_staging=False):
+          start=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, near=False, wave=False, hci_staging=False):
     if hci_staging and (not mesh or usb is None or esp is not None):
         raise ValueError("HCI staging checks only apply to the separate Mesh USB payload")
-    desktop = sum((run, visit, steady, relay, mesh, start, wake, join, flow, reply, burst, send, near))
+    desktop = sum((run, visit, steady, relay, mesh, start, wake, join, flow, reply, burst, send, near, wave))
     if desktop > 1 or (desktop and usb is None):
         raise ValueError("Verify one desktop profile with its Kingston mount")
-    name = next((label for label, active in (("Near", near), ("Send", send), ("Burst", burst), ("Reply", reply), ("Flow", flow), ("Join", join), ("Wake", wake), ("Start", start), ("Mesh", mesh),
+    name = next((label for label, active in (("Wave", wave), ("Near", near), ("Send", send), ("Burst", burst), ("Reply", reply), ("Flow", flow), ("Join", join), ("Wake", wake), ("Start", start), ("Mesh", mesh),
                                              ("Relay", relay),
                                              ("Steady", steady), ("Visit", visit)) if active), "Run")
     if not os.getuid() or not os.geteuid():
@@ -393,7 +394,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         ("Radio files for offline HCI preparation only" if hci_staging else
          "Normal radio dispatch, helper files and job"): hci_staging_dispatch if hci_staging else dispatch,
         "Native Wi-Fi menu for next login": lambda: menu(visit=visit, steady=steady, relay=relay,
-                                                         mesh=mesh, start=start, wake=wake, join=join, flow=flow, reply=reply, burst=burst, send=send, near=near),
+                                                         mesh=mesh, start=start, wake=wake, join=join, flow=flow, reply=reply, burst=burst, send=send, near=near, wave=wave),
         "Camera startup files and job": camera_job,
         "Matching camera viewer and active extension": lambda: bool(verify_stream_release(PASSIVE_RELEASES)),
         "Surface touch login agent and legacy startup exclusion": touch,
@@ -477,7 +478,9 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
             print("Plain boot: disconnect Kingston while powered off. No CFG command or separate adapter required.")
     if desktop:
         if passed:
-            if near:
+            if wave:
+                print("Wave tools and startup files verified. No live radio, video or GTX result.")
+            elif near:
                 print("Near tools and startup files verified. No live radio, video or GTX result.")
             elif send:
                 print("Send tools and startup files verified. No live radio, video or GTX result.")

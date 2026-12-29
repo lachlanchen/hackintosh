@@ -91,8 +91,9 @@ struct Station: Equatable {
         return results.compactMap { site in Choice(site, mixedDriver: mixed).map { ($0, site) } }
     }
 
-    private func match(_ name: Data, for action: Action) throws -> (Choice, CWNetwork) {
-        let sites = try scan(for: action)
+    private func match(_ name: Data, for action: Action,
+                       retryWhile current: () throws -> Bool = { false }) throws -> (Choice, CWNetwork) {
+        let sites = try HotspotSearch.find(name, current: current, scan: { try scan(for: action) })
         return sites[try Choice.uniqueMatch(name, in: sites.map { $0.0 })]
     }
 
@@ -115,11 +116,15 @@ struct Station: Equatable {
         return try AccessPoint(name, address)
     }
 
-    func prepareSwitch(to name: Data) throws -> HotspotSwitch {
+    func prepareSwitch(to name: Data, stillRequested: () -> Bool) throws -> HotspotSwitch {
         let wifi = try interface(for: .browse)
         guard let origin = try connected(wifi) else { throw Issue.changed }
         guard origin.name != name else { throw Issue.already }
-        let (choice, site) = try match(name, for: .browse)
+        let (choice, site) = try match(name, for: .browse) {
+            guard stillRequested() else { return false }
+            guard try connected(wifi) == origin else { throw Issue.changed }
+            return true
+        }
         guard try connected(wifi) == origin else { throw Issue.changed }
         return try HotspotSwitch(origin, AccessPoint(name, site.bssid), now: HotspotSwitch.now(),
                                  mode: choice.mode)
@@ -143,7 +148,8 @@ struct Station: Equatable {
         }
         guard stillRequested() else { throw Issue.cancelled }
         // Never submit a network from a browse scan, even if the old link just dropped.
-        let (choice, site) = try match(name, for: .join)
+        // Never extend the disconnection interval for a confirmed switch.
+        let (choice, site) = try match(name, for: .join) { confirmed == nil && stillRequested() }
         let target = try AccessPoint(name, site.bssid)
         let wifi = try interface(for: .join)
         if let confirmed {
@@ -284,6 +290,32 @@ struct HotspotSwitch {
             }
         }
         throw Issue.changed
+    }
+}
+
+enum HotspotSearch {
+    // A recently enabled phone may miss the first wildcard scan. Repeat
+    // once only for an absent user-entered name. A conflicting, ambiguous
+    // or ineligible result must never be erased by a subsequent scan.
+    static func find<T>(_ name: Data, now: () -> TimeInterval = HotspotSwitch.now,
+                        pause: () -> Void = { Thread.sleep(forTimeInterval: 1.5) },
+                        current: () throws -> Bool, scan: () throws -> [(Choice, T)]) throws -> [(Choice, T)] {
+        let start = now()
+        let first = try scan()
+        guard Choice.validName(name) else { return first }
+        let title = String(decoding: name, as: UTF8.self)
+        guard !first.contains(where: { $0.0.title == title }), try current() else { return first }
+        let before = now()
+        guard before >= start, before - start < 10 else { return first }
+        pause()
+        guard try current() else { return first }
+        let retry = now()
+        guard retry >= before, retry - start < 12 else { return first }
+        let second = try scan()
+        guard try current() else { return first }
+        let end = now()
+        guard end >= retry, end - start < 12 else { throw Issue.cancelled }
+        return second
     }
 }
 

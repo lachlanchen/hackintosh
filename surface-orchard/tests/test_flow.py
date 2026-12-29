@@ -16,32 +16,37 @@ from stage_daily import fingerprint
 
 
 class Flow(unittest.TestCase):
-    def test_near_requires_only_a_verified_station_delta_and_matching_desktop(self):
+    def test_late_pairs_require_only_verified_station_delta_and_matching_desktop(self):
         wifi, gpu = flow.review.WIFI_BIN, flow.review.GPU_BIN
         stable = {str(i): "1"*64 for i in range(390)}
-        base = stable | {wifi: reply.SEND_RADIO, gpu: flow.POWER_LINES[1]}
-        target = base | {wifi: reply.NEAR_RADIO}
-        with (patch.object(flow.mesh, "SEND_TREE", fingerprint(base)),
-              patch.object(flow.mesh, "NEAR_TREE", fingerprint(target)),
-              patch("stage_daily.DAILY_DEVICES", fingerprint(stable))):
-            self.assertEqual(reply.project(base, target[wifi], near=True), target)
-            self.assertRaises(ValueError, reply.project, base, base[wifi], near=True)
-            for key in ("5", wifi, gpu):
-                self.assertRaises(ValueError, reply.project, base | {key: "0"*64}, target[wifi], near=True)
-        for other in ("burst", "send"):
-            self.assertRaises(ValueError, reply.selection, near=True, **{other: True})
-            self.assertRaises(ValueError, current.transition, near=True, **{other: True})
-        self.assertRaises(ValueError, current.transition, reply=True, near=True)
-        self.assertEqual(auto.POWER_PROFILES["near.cfg"], auto.LINES_UUID)
-        peer_start.require_start("near.cfg")
-        with patch.object(reply, "helper", return_value="new") as read:
-            self.assertEqual(peer_start.reader(Path("/invalid"), "near.cfg"), "new")
-            read.assert_called_once_with("request-peer", near=True)
-        with (patch.object(current.defaults, "agent", return_value=True),
-              patch.object(current.defaults, "existing", return_value=(None, b"menu")),
-              patch.object(current.defaults, "SEND_MENU", sha256(b"menu").hexdigest())):
-            self.assertTrue(current.defaults.menu(send=True))
-            self.assertFalse(current.defaults.menu(near=True))
+        for prior, latest in (("send", "near"), ("near", "wave")):
+            options = {latest: True}
+            base = stable | {wifi: getattr(reply, prior.upper() + "_RADIO"), gpu: flow.POWER_LINES[1]}
+            target = base | {wifi: getattr(reply, latest.upper() + "_RADIO")}
+            with (self.subTest(profile=latest),
+                  patch.object(flow.mesh, prior.upper() + "_TREE", fingerprint(base)),
+                  patch.object(flow.mesh, latest.upper() + "_TREE", fingerprint(target)),
+                  patch("stage_daily.DAILY_DEVICES", fingerprint(stable))):
+                self.assertEqual(reply.project(base, target[wifi], **options), target)
+                self.assertRaises(ValueError, reply.project, base, base[wifi], **options)
+                for key in ("5", wifi, gpu):
+                    self.assertRaises(ValueError, reply.project, base | {key: "0"*64}, target[wifi], **options)
+            for other in ("burst", "send", "near", "wave"):
+                if other != latest:
+                    self.assertRaises(ValueError, reply.selection, **options, **{other: True})
+                    self.assertRaises(ValueError, current.transition, **options, **{other: True})
+            self.assertRaises(ValueError, current.transition, reply=True, **options)
+            profile = latest + ".cfg"
+            self.assertEqual(auto.POWER_PROFILES[profile], auto.LINES_UUID)
+            peer_start.require_start(profile)
+            with patch.object(reply, "helper", return_value="new") as read:
+                self.assertEqual(peer_start.reader(Path("/invalid"), profile), "new")
+                read.assert_called_once_with("request-peer", **options)
+            with (patch.object(current.defaults, "agent", return_value=True),
+                  patch.object(current.defaults, "existing", return_value=(None, b"menu")),
+                  patch.object(current.defaults, prior.upper() + "_MENU", sha256(b"menu").hexdigest())):
+                self.assertTrue(current.defaults.menu(**{prior: True}))
+                self.assertFalse(current.defaults.menu(**options))
 
     def test_send_requires_burst_and_matched_clients(self):
         wifi, gpu = flow.review.WIFI_BIN, flow.review.GPU_BIN
@@ -196,6 +201,9 @@ class Flow(unittest.TestCase):
     def test_burst_rollback_preserves_reply(self):
         self.install_failures(reply=False, burst=True)
 
+    def test_wave_rollback_preserves_near(self):
+        self.install_failures(reply=False, wave=True)
+
     def test_near_rollback_preserves_send(self):
         self.install_failures(reply=False, near=True)
 
@@ -204,7 +212,7 @@ class Flow(unittest.TestCase):
 
     def test_startup_rejects_split_releases(self):
         wake = current.wake
-        releases = [wake.FLOW_PINS, wake.REPLY_PINS, wake.BURST_PINS, wake.SEND_PINS, wake.NEAR_PINS]
+        releases = [wake.FLOW_PINS, wake.REPLY_PINS, wake.BURST_PINS, wake.SEND_PINS, wake.NEAR_PINS, wake.WAVE_PINS]
         for a in releases:
             for b in releases:
                 if a is b:
@@ -216,8 +224,9 @@ class Flow(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "Mixed startup helpers", wake.ready)
                     verify.assert_not_called()
 
-    def install_failures(self, *, reply, burst=False, send=False, near=False):
+    def install_failures(self, *, reply, burst=False, send=False, near=False, wave=False):
         jobs_name, old_menu, new_menu, before, after = (
+            ("WAVE_JOBS", "NEAR_MENU", "WAVE_MENU", "NEAR_PIN", "WAVE_PIN") if wave else
             ("NEAR_JOBS", "SEND_MENU", "NEAR_MENU", "SEND_PIN", "NEAR_PIN") if near else
             ("SEND_JOBS", "BURST_MENU", "SEND_MENU", "BURST_PIN", "SEND_PIN") if send else
             ("BURST_JOBS", "REPLY_MENU", "BURST_MENU", "REPLY_PIN", "BURST_PIN") if burst else
@@ -274,9 +283,9 @@ class Flow(unittest.TestCase):
                       patch.object(bt, "publish", side_effect=AssertionError("no live install"))):
                     args = ({power: first, bt: second}, updated, guard)
                     if failure:
-                        self.assertRaisesRegex(ValueError, failure, current.replace, *args, reply=reply, burst=burst, send=send, near=near)
+                        self.assertRaisesRegex(ValueError, failure, current.replace, *args, reply=reply, burst=burst, send=send, near=near, wave=wave)
                     else:
-                        current.replace(*args, reply=reply, burst=burst, send=send, near=near)
+                        current.replace(*args, reply=reply, burst=burst, send=send, near=near, wave=wave)
                     self.assertEqual(active.read_bytes(), old if failure else new)
                     for job, _ in jobs:
                         self.assertEqual(job.HELPER.read_text(), previous(job) if failure else target_pin(job))

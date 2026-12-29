@@ -1,6 +1,65 @@
 import CoreWLAN
 import Foundation
 
+private func testSearch() throws {
+    let name = Data("Caf\u{e9}".utf8)
+    let alias = Data("Cafe\u{301}".utf8)
+    func ap(_ bytes: Data, _ allowed: Bool = true) -> Choice {
+        Choice(name: bytes, wpa2: allowed, other: false, supportedBand: true)!
+    }
+    let phone = ap(name), other = ap(Data("Other".utf8))
+    for first in [[phone], [ap(name, false)], [ap(alias)], [phone, phone], [other, phone]] {
+        let answer = try HotspotSearch.find(name, pause: { fatalError() }, current: { fatalError() },
+                                            scan: { first.map { ($0, 1) } })
+        precondition(answer.count == first.count && answer.first?.0.name == first.first?.name)
+    }
+    let blank = try HotspotSearch.find(Data(), pause: { fatalError() },
+                                       current: { fatalError() }, scan: { [(other, 1)] })
+    precondition(blank.first?.1 == 1)
+    for fault in 0...15 {
+        var time = 10.0, attempts = 0, checks = 0, pauses = 0
+        do {
+            let answer: [(Choice, Int)] = try HotspotSearch.find(name, now: { time }, pause: {
+                pauses += 1
+                time += fault == 4 ? 12 : fault == 5 ? -1 : 1.5
+            }, current: {
+                checks += 1
+                if fault == 14 && checks == 2 { throw Issue.changed }
+                return checks != fault
+            }, scan: {
+                attempts += 1
+                if attempts == 1 {
+                    if fault == 6 { time += 10 }
+                    if fault == 7 { time -= 1 }
+                    if fault == 8 { throw Issue.redacted }
+                    if fault == 9 { return [] }
+                    return [(other, 1)]
+                }
+                if fault == 10 { time += 12 }
+                if fault == 11 { time -= 1 }
+                if fault == 12 { throw Issue.station }
+                if fault == 13 { return [(phone, 2), (phone, 3)] }
+                if fault == 15 { return [(other, 2)] }
+                return [(phone, 2)]
+            })
+            precondition(![8,10,11,12,14].contains(fault))
+            if [0,9,13,15].contains(fault) {
+                precondition(answer.first?.1 == 2 && answer.count == (fault == 13 ? 2 : 1))
+                do {
+                    let index = try Choice.uniqueMatch(name, in: answer.map { $0.0 })
+                    precondition((fault == 0 || fault == 9) && index == 0)
+                } catch { precondition(error as? Issue == (fault == 13 ? .ambiguous : .missing)) }
+            } else { precondition(answer.count == 1 && answer.first?.1 == 1) }
+        } catch {
+            let expected: [Int: Issue] = [8: .redacted, 10: .cancelled, 11: .cancelled, 12: .station, 14: .changed]
+            precondition(expected[fault] != nil && expected[fault] == error as? Issue)
+        }
+        precondition(attempts == ([1,2,4,5,6,7,8,14].contains(fault) ? 1 : 2))
+        precondition(pauses == ([1,6,7,8].contains(fault) ? 0 : 1))
+    }
+    print("Hotspot search: six single results, 16 late or interrupted searches. No radio request.")
+}
+
 private func testSwitch() throws {
     let old = try AccessPoint(Data("Original".utf8), "02:01:02:03:04:05")
     let phone = try AccessPoint(Data("Phone".utf8), "02:01:02:03:04:0A")
@@ -198,6 +257,7 @@ private func testMixed() {
 
 func testChoices() {
     testMixed()
+    try! testSearch()
     try! testSwitch()
     let station = Station(port: "en9", entry: 123, index: 10)
     let replacements = [Station(port: "en8", entry: 123, index: 10),
