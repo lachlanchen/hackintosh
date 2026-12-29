@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#if defined(ORCHARD_PEER_RFC1042) && !defined(ORCHARD_TX_RECEIPT)
+#error "The separate receive envelope requires the reviewed TX receipt build"
+#endif
 #if defined(ORCHARD_TX_RECEIPT) && !defined(ORCHARD_PEER_BURST)
 #error "TX receipts require the bounded second frame"
 #endif

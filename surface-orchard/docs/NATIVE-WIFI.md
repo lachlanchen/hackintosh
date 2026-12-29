@@ -2528,6 +2528,38 @@ exact digest for deployment and recovery; do not normalize either file on disk.
 
 ## iPhone sharing
 
+### Wrapped peer frames
+
+The optional `--rx-envelope` build extends `--tx-receipt`. It is not
+in Send or the normal station. The
+[comparison parser](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/include/AWDLCoex/AWDLDataPayload.hpp#L31-L48)
+handles an additional eight-byte prefix before the Apple payload.
+The [NXP STA receiver](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_rx.c#L512-L550)
+already removes that RFC1042 prefix by moving the addresses. But the
+peer descriptor check runs **before** that move. With the original
+1,530-byte wire limit, wrapped IPv6 lengths 1,493 through 1,500 were
+discarded. The move also overwrites the original length field.
+
+The [receiver](../radio/peer/PeerIPv6.h) checks the PCIe allocation,
+outer length, exact SNAP prefix and inner length before the move.
+Only a single matching envelope gets the extra space. The unwrapped
+limit, IPv6 input checks, station path and 1,484-byte peer transmit
+limit are unchanged.
+
+With generated descriptors through MLAN, the
+[receive test](../tests/peer_ipv6.c) accepted 1,453/1,461 valid wrapped
+lengths without the option and 1,461/1,461 with it. Both rejected
+1,501. The new path rejected 332 corrupt envelopes or bounds before
+relocation, rejected an inconsistent IPv6 length afterwards, and
+delivered multicast. This demonstrates a specific host-side loss,
+not that an iPad sent these frames, that the radio synchronized, or
+that an AirDrop or Universal Clipboard transfer completed.
+
+On 24G720, address/undefined and thread sanitizer host runs produced
+identical private station bundles. The link matched 1,084 system imports.
+Rebuilding with the option disabled reproduced the Send bundle byte for
+byte. No live port or radio was started by these tests.
+
 ### Matched TX completion
 
 The [Send build](FUSION.md#send) adds `--tx-receipt` to `--burst`.

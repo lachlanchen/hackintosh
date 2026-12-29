@@ -49,10 +49,36 @@ static inline const RxPD *orchard_ring_descriptor(const mlan_adapter *a,const ml
     return (const RxPD *)(p->pbuf + p->data_offset);
 }
 
+static const t_u8 orchard_peer_snap[10] = {0xaa, 0xaa, 3, 0, 0x17, 0xf2, 8, 0, 3, 4};
+
+#ifdef ORCHARD_PEER_RFC1042
+/* The Marvell STA path removes one RFC1042 header and relocates the
+ * addresses in place. Check both lengths before it destroys the outer
+ * one. Only the normal Apple payload may use the extra eight bytes. */
+static __attribute__((noinline)) int orchard_peer_envelope(const RxPD *rx)
+{
+    const t_u8 *mac=(const t_u8 *)rx+rx->rx_pkt_offset;
+    const unsigned len=rx->rx_pkt_length;
+    if (len<70 || len>OrchardInWireMax+8 || ((mac[12]<<8)|mac[13])!=(int)len-14) return 0;
+    const t_u8 *snap=mac+14;
+    if (!__builtin_memcmp(snap,orchard_peer_snap,sizeof(orchard_peer_snap)))
+        return len<=OrchardInWireMax;
+    static const t_u8 rfc[6]={0xaa,0xaa,3,0,0,0};
+    return len>=78 && !__builtin_memcmp(snap,rfc,sizeof(rfc)) &&
+           ((snap[6]<<8)|snap[7])==(int)len-22 &&
+           !__builtin_memcmp(snap+8,orchard_peer_snap,sizeof(orchard_peer_snap));
+}
+#endif
+
 /* The RxPD has a 9-bit channel, pkt_rxinfo only 8. Check it before
  * conversion, without accepting another band, monitor traffic or A-MSDUs. */
 static inline int orchard_peer_descriptor(const mlan_adapter *a, const mlan_buffer *p)
 {
+#ifdef ORCHARD_PEER_RFC1042
+    if (!a || !p || p->total_pcie_buf_len!=(t_u64)a->rx_buf_size+DMA_ALIGNMENT+MLAN_RX_HEADER_LEN ||
+        p->data_offset>p->total_pcie_buf_len || p->data_len>p->total_pcie_buf_len-p->data_offset)
+        return 0;
+#endif
     const RxPD *rx=orchard_ring_descriptor(a,p);
     if (!rx || p->bss_index != 1 || !orchard_data_current(a, a->priv[1], p->orchard_rx) ||
         !orchard_same_association(a, p->orchard_association) ||
@@ -61,7 +87,11 @@ static inline int orchard_peer_descriptor(const mlan_adapter *a, const mlan_buff
     return rx->bss_type == MLAN_BSS_TYPE_WIFIDIRECT && !rx->bss_num &&
            !rx->rx_pkt_type && !(rx->flags & ~RXPD_FLAG_UCAST_PKT) &&
            rx->rx_pkt_offset >= Rx_PD_SIZEOF(a) && rx->rx_pkt_length >= 70 &&
+#ifdef ORCHARD_PEER_RFC1042
+           (t_u32)rx->rx_pkt_offset+rx->rx_pkt_length==p->data_len && orchard_peer_envelope(rx) &&
+#else
            rx->rx_pkt_length <= OrchardInWireMax && rx->rx_pkt_offset + rx->rx_pkt_length == (int)p->data_len &&
+#endif
 #ifdef ORCHARD_HOME_36
            orchard_home_primary(channel) &&
            (channel!=36 || (a->priv[0] && a->priv[0]->curr_bss_params.bss_descriptor.channel==36)) &&
@@ -78,8 +108,6 @@ static inline int orchard_link_local(const t_u8 *ip)
     static const t_u8 zero[8] = {0};
     return !__builtin_memcmp(ip, prefix, 8) && __builtin_memcmp(ip + 8, zero, 8);
 }
-
-static const t_u8 orchard_peer_snap[10] = {0xaa, 0xaa, 3, 0, 0x17, 0xf2, 8, 0, 3, 4};
 
 static inline int orchard_peer_datagram(const t_u8 *mac, const t_u8 *ip, unsigned bytes,
                                          const t_u8 *src, const t_u8 *dst)

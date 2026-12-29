@@ -86,6 +86,7 @@ static RxPD *prepare(unsigned channel, unsigned bytes)
     const t_u32 pad = (-(t_ptr)(storage + MLAN_RX_HEADER_LEN)) % DMA_ALIGNMENT;
     packet = (mlan_buffer){.pbuf = storage, .data_offset = MLAN_RX_HEADER_LEN + pad + PCIE_INTF_HEADER_LEN,
                            .data_len = sizeof(RxPD) + 70 + bytes, .bss_index = 1};
+    packet.total_pcie_buf_len=sizeof(storage);
     orchard_stamp(&adapter, packet.orchard_rx);
     packet.orchard_association=orchard_association(&adapter);
     __builtin_memset(storage, 0, sizeof(storage));
@@ -124,6 +125,98 @@ static void deliver(int expected)
     assert(released == count + 1 && passed == successes + expected);
 }
 
+#if defined(ORCHARD_TX_RECEIPT) && !defined(ORCHARD_LEGACY_RX)
+static unsigned header_regions;
+static void *copy_header(void *ctx,void *dst,const void *src,t_u32 length,t_u32 capacity)
+{
+    assert(!ctx && length==6 && capacity==6);
+    ++header_regions;
+    return __builtin_memcpy(dst,src,length);
+}
+
+// An outer RFC1042 header adds eight bytes that MLAN strips before
+// handing the resulting Apple frame to the peer decoder.
+static RxPD *wrapped(unsigned ip)
+{
+    RxPD *desc=prepare(link.channel,ip-40);
+    const unsigned old=desc->rx_pkt_length;
+    t_u8 *mac=storage+start;
+    const t_u8 llc[]={0xaa,0xaa,3,0,0,0};
+    assert(start+old+8<=sizeof(storage));
+    __builtin_memmove(mac+20,mac+12,old-12);
+    __builtin_memcpy(mac+14,llc,6);
+    desc->rx_pkt_length+=8;
+    mac[12]=(old-6)>>8;
+    mac[13]=(t_u8)(old-6);
+    packet.data_len+=8;
+    start+=8;
+    return desc;
+}
+
+static void wrapped_lengths(void)
+{
+    adapter.callbacks.moal_memcpy_ext=copy_header;
+    unsigned accepted=0;
+    for (unsigned ip=40;ip<=1501;++ip) {
+        sequence=(t_u16)(ip*719);
+        wrapped(ip);
+#ifdef ORCHARD_PEER_RFC1042
+        const int expected=ip<=1500;
+#else
+        const int expected=ip<=1492;
+#endif
+        const unsigned previous=header_regions;
+        deliver(expected);
+        assert(header_regions==previous+2*expected);
+        accepted+=expected;
+    }
+    printf("RFC1042 RX: %u/1461 valid lengths through MLAN; 1501 rejected.\n",accepted);
+#ifdef ORCHARD_PEER_RFC1042
+    unsigned invalid=0;
+    const unsigned clean=header_regions;
+    for (unsigned ip=40;ip<=1500;ip+=1460) {
+        // Ethernet length, outer SNAP/length and inner Apple prefix.
+        for (unsigned pos=12;pos<32;++pos) {
+            for (unsigned bit=0;bit<8;++bit) {
+                wrapped(ip);
+                storage[start-8+pos]^=1u<<bit;
+                deliver(0);
+                ++invalid;
+            }
+        }
+        for (unsigned fault=0;fault<6;++fault) {
+            RxPD *d=wrapped(ip);
+            switch (fault) {
+            case 0: --packet.total_pcie_buf_len; break;
+            case 1: ++packet.total_pcie_buf_len; break;
+            case 2: packet.total_pcie_buf_len=packet.data_offset+packet.data_len-1; break;
+            case 3: ++d->rx_pkt_offset; break;
+            case 4: --d->rx_pkt_length; break;
+            case 5: d->rx_pkt_type=PKT_TYPE_AMSDU; break;
+            }
+            deliver(0);
+            ++invalid;
+        }
+    }
+    assert(header_regions==clean);
+    wrapped(1500);
+    storage[start+35]^=1;
+    deliver(0);
+    assert(header_regions==clean+2);
+    wrapped(1500);
+    const t_u8 group[6]={0x33,0x33,0,0,0,0xfb};
+    __builtin_memcpy(storage+start-8,group,6);
+    storage[start+54]=0xff;
+    storage[start+55]=2;
+    storage[start+69]=0xfb;
+    deliver(1);
+    assert(header_regions==clean+4);
+    printf("RFC1042 RX: %u rejected before conversion, bad IPv6 length rejected after, multicast passed.\n",
+           invalid);
+#endif
+}
+#endif
+
 #ifndef ORCHARD_LEGACY_RX
 static void exercise(void)
 {
@@ -157,6 +250,9 @@ static void exercise(void)
         deliver(0);
     }
     link.channel = 6;
+#ifdef ORCHARD_TX_RECEIPT
+    wrapped_lengths();
+#endif
 #ifdef ORCHARD_PEER_FULL_RX
     // The former cap lost long peer responses. Exercise exact IP sizes
     // independently of the loop's symbolic maximum and the TX budget.
