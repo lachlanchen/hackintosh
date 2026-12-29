@@ -38,6 +38,14 @@ typedef struct {
     uintptr_t posting; /* equality cookie only, never dereferenced */
     uint16_t producer, sequence;
     uint8_t mapped;
+#ifdef ORCHARD_TX_RECEIPT
+    uint64_t pair_id;
+    uint8_t deferred;
+    // Producer-private scratch, not a queue slot. The worker and close
+    // paths never clear this storage while mbuf_copydata owns it.
+    uint32_t copying;
+    uint8_t scratch[OrchardOutMax];
+#endif
 #endif
 } orchard_outbox;
 
@@ -57,6 +65,10 @@ static inline void orchard_out_clear(orchard_outbox *q)
     q->posting=0;
     q->mapped=0;
     q->producer=q->sequence=0;
+#ifdef ORCHARD_TX_RECEIPT
+    q->pair_id=0;
+    q->deferred=0;
+#endif
 #endif
 }
 

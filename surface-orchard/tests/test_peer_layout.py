@@ -100,6 +100,14 @@ class PeerLayoutTests(unittest.TestCase):
                         check_bind_symbols(names, **options)
         with self.assertRaises(ValueError):
             check_bind_symbols(ready | pair, child_id=True, flow=True, burst=True, **policy)
+        recipe = dict(child_id=True, flow=True, reply=True, burst=True, **policy)
+        for present in (False, True):
+            names = ready | delivery | pair | ({"_orchard_pair_status"} if present else set())
+            check_bind_symbols(names, tx_receipt=present, **recipe)
+            with self.assertRaises(ValueError):
+                check_bind_symbols(names, tx_receipt=not present, **recipe)
+        with self.assertRaises(ValueError):
+            check_bind_symbols(ready | delivery, child_id=True, flow=True, reply=True, tx_receipt=True, **policy)
         for symbols, flow, reply in ((guarded_child | delivery, False, True),
                                      (ready | delivery, True, False), (ready, True, True),
                                      *((ready | (delivery - {name}), True, True) for name in delivery)):

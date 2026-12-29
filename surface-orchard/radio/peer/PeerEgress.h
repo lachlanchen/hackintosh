@@ -6,6 +6,9 @@
 #endif
 #include "PeerWorker.h"
 #include "PeerTransmit.h"
+#ifdef ORCHARD_TX_RECEIPT
+#include "PeerTxReceipt.h"
+#endif
 #include "mlan_wmm.h"
 #include "mlan_11h.h"
 
@@ -55,6 +58,20 @@ static __attribute__((noinline)) int orchard_peer_yield_once(mlan_adapter *a,orc
         !c->reg->use_adma && !c->txbd_flush && c->txrx_bd_size==MAX_TXRX_BD &&
         !a->driver_status && !a->pending_clean && !a->surprise_removed &&
         !__atomic_load_n(&a->orchard_rx_due,__ATOMIC_ACQUIRE);
+#ifdef ORCHARD_TX_RECEIPT
+    if (q->pair_id || q->mapped || q->deferred) {
+        const int receipt=eligible ? orchard_pair_status(a,q) : OrchardPairInvalid;
+        if (receipt==OrchardPairDone && f->followed==1+q->deferred) return 0;
+        // One early main call may precede the independent TX completion.
+        // Do not queue another call here; the interrupt provides that wake.
+        if (receipt==OrchardPairWaiting && f->followed==1 && !q->deferred) {
+            q->deferred=1;
+            if (orchard_out_move(q,OrchardOutReading,OrchardOutReady)) return 1;
+        }
+        orchard_out_drop(q,OrchardOutReading);
+        return 1;
+    }
+#endif
     if (f->after_tx) {
         const t_u32 expected=(t_u32)f->after_tx-1;
         if (eligible && !c->txbd_pending && c->txbd_rdptr==expected && c->txbd_wrptr==expected)
@@ -89,7 +106,7 @@ static __attribute__((noinline)) int orchard_peer_yield_once(mlan_adapter *a,orc
  * pass. Publication checks that receipt before moving the second packet
  * to the next serial. A blocked first packet gets no second time window. */
 static __attribute__((noinline)) int orchard_burst_hold(mlan_adapter *a,
-        orchard_outbox *q,const orchard_tx_packet *tx)
+        orchard_outbox *q,orchard_tx_packet *tx)
 {
     orchard_peer_frame_copy *f=&q->frame;
     const mlan_pcie_card *c=a->pcard_pcie;
@@ -104,6 +121,10 @@ static __attribute__((noinline)) int orchard_burst_hold(mlan_adapter *a,
         !c->txbd_ring[index] || c->tx_buf_list[index]) return 0;
     const t_u32 next=index==mask ? ((rd&roll)^roll) : rd+1;
     if (rd>0xffffu || next>=0xffffu) return 0;
+#ifdef ORCHARD_TX_RECEIPT
+    if (q->pair_id || tx->pair_id || a->orchard_tx_issued==UINT64_MAX) return 0;
+    q->pair_id=tx->pair_id=++a->orchard_tx_issued;
+#endif
     const orchard_aw_grant *g=&a->orchard_aw.remote;
     __builtin_memcpy(f->remote,g->peer.remote,6);
     __builtin_memcpy(f->master,g->master,6);
@@ -131,6 +152,9 @@ static inline void orchard_burst_result(mlan_adapter *a,const orchard_tx_packet 
     orchard_outbox *q=&p->outbox;
     if (q->posting==(uintptr_t)&tx->packet) {
         if (!mapped || q->mapped || !a->pcard_pcie || q->sequence!=tx->sequence ||
+#ifdef ORCHARD_TX_RECEIPT
+            !tx->pair_id || tx->pair_id!=q->pair_id || tx->pair_id!=a->orchard_tx_issued ||
+#endif
             q->producer!=a->pcard_pcie->txbd_wrptr ||
             q->frame.policy!=tx->policy || q->frame.revision!=tx->revision) {
             orchard_out_drop(q,OrchardOutReading);

@@ -12,8 +12,13 @@ static struct {
 
 #ifdef ORCHARD_PEER_BURST
 enum { BurstTurns=10*RingSize };
+#ifdef ORCHARD_TX_RECEIPT
+enum { OrderTurns=18*RingSize };
 #else
-enum { BurstTurns=0 };
+enum { OrderTurns=6*RingSize };
+#endif
+#else
+enum { BurstTurns=0, OrderTurns=0 };
 #endif
 #ifdef ORCHARD_PEER_PASS
 enum { DispatchTurns=4*RingSize };
@@ -460,5 +465,5 @@ static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
     printf("Peer TX yield: %u resumed, 7 stale or blocked frames discarded. Host only.\n",DispatchTurns);
 #endif
     printf("Peer dispatch: WMM drop reproduced, %u refusals, %u posted, %u wraps. No card.\n",
-           failed-1+Copied,peer_tx.posted,(DispatchTurns+EchoTurns+BurstTurns)/RingSize);
+           failed-1+Copied,peer_tx.posted,peer_tx.posted/RingSize);
 }

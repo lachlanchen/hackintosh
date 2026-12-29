@@ -6,6 +6,9 @@
 #endif
 #include "PeerWorker.h"
 #include "PeerAnswer.h"
+#ifdef ORCHARD_TX_RECEIPT
+#include "PeerTxReceipt.h"
+#endif
 
 #ifdef ORCHARD_PEER_PASS
 /* The normal MLAN loop withdraws the reply after egress, even when TX
@@ -21,6 +24,20 @@ static __attribute__((noinline)) void orchard_follow_completion(
     if (!orchard_out_move(q,OrchardOutReady,OrchardOutReading)) return;
     orchard_peer_frame_copy *f=&q->frame;
     const orchard_aw_grant *g=&a->orchard_aw.remote;
+#ifdef ORCHARD_TX_RECEIPT
+    if (q->posting || q->mapped || q->pair_id || q->deferred) {
+        const int first=q->posting && !q->deferred && !f->followed;
+        const int late=!q->posting && q->deferred==1 && f->followed==1;
+        if ((!first && !late) || orchard_pair_status(a,q)==OrchardPairInvalid) {
+            orchard_out_drop(q,OrchardOutReading);
+            return;
+        }
+        q->posting=0;
+        q->sequence=0;
+    }
+    const int follow=!f->followed || (q->pair_id && q->deferred && f->followed==1);
+    if (f->after_tx && follow && f->serial && f->serial+1==pub->serial &&
+#else
 #ifdef ORCHARD_PEER_BURST
     if (q->posting) {
         const mlan_pcie_card *c=a->pcard_pcie;
@@ -39,6 +56,7 @@ static __attribute__((noinline)) void orchard_follow_completion(
     }
 #endif
     if (f->after_tx && !f->followed && f->serial && f->serial+1==pub->serial &&
+#endif
         f->policy==pub->policy && f->revision==pub->revision && f->observed_ns==previous &&
         previous<=f->last_ns && f->last_ns<=pub->observed_ns &&
         pub->observed_ns<=pub->until_ns && pub->until_ns==f->until_ns &&
@@ -47,7 +65,11 @@ static __attribute__((noinline)) void orchard_follow_completion(
         !__builtin_memcmp(f->master,g->master,6) && !__builtin_memcmp(f->remote,g->peer.remote,6) &&
         f->start_ns==g->slot.start_ns && f->end_ns==g->slot.end_ns && f->budget_ns==g->slot.worst_ns &&
         __atomic_load_n(&pub->state,__ATOMIC_ACQUIRE)==OrchardReplyReady) {
+#ifdef ORCHARD_TX_RECEIPT
+        ++f->followed;
+#else
         f->followed=1;
+#endif
         f->serial=pub->serial;
         f->last_ns=f->observed_ns=pub->observed_ns;
     }

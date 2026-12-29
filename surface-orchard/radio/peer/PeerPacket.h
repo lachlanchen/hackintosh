@@ -20,6 +20,9 @@ typedef struct {
 #ifdef ORCHARD_HOST_MAILBOX
     t_ptr origin;
     t_u64 policy,handed_ns,until_ns;
+#ifdef ORCHARD_TX_RECEIPT
+    t_u64 pair_id;
+#endif
 #endif
 } orchard_tx_packet;
 
@@ -31,6 +34,9 @@ static inline t_bool orchard_tx_init(orchard_tx_packet *tx, t_void *owner, t_u32
         (t_ptr)base % DMA_ALIGNMENT || tx->owner || tx->packet.pdesc)
         return MFALSE;
     tx->owner = owner;
+#ifdef ORCHARD_TX_RECEIPT
+    tx->pair_id=0;
+#endif
     tx->port = tx->packet.bss_index = port;
     tx->base = tx->packet.pbuf = base;
     tx->offset = tx->packet.data_offset = MLAN_MIN_DATA_HEADER_LEN;
@@ -64,6 +70,9 @@ static inline mlan_status orchard_tx_finish(t_void *owner, pmlan_buffer p,
 #ifdef ORCHARD_HOST_MAILBOX
     tx->origin = 0;
     tx->policy = tx->handed_ns = tx->until_ns = 0;
+#ifdef ORCHARD_TX_RECEIPT
+    tx->pair_id=0;
+#endif
 #endif
     return p->bss_index == *port && *port <= 1 && result == MLAN_STATUS_SUCCESS
         ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE;

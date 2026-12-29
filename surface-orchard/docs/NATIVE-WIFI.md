@@ -2528,6 +2528,50 @@ exact digest for deployment and recovery; do not normalize either file on disk.
 
 ## iPhone sharing
 
+### Matched TX completion
+
+The [Send build](FUSION.md#send) adds `--tx-receipt` to `--burst`.
+The station's MLAN main worker and PCIe TX completion run separately.
+The previous dispatch test covered completion **between** publication
+and the next main call. Other orders can drop the second frame even
+when the remote, home slot, policy and all six published answers match.
+These are reproducible host driver losses, not a trace of the owner's
+failed iPad transfer or an explanation for the Join freeze.
+
+| Injected order on the host | Burst | Send |
+| --- | ---: | ---: |
+| Main worker sees the first frame still pending | 0/64 | 64/64 |
+| First completion precedes publication | 0/64 | 64/64 |
+| Worker runs between consumer advance and pending-count update | 0/64 | 64/64 |
+| Completion during one allowed deferral | Not applicable | 64/64 |
+| First packet visible to worker during second mbuf copy | 0/64 | 64/64 |
+
+The first four rows count second packets submitted in order. The
+[last row](../tests/peer_gate.cpp) counts **first** packets only. A
+producer now keeps the second copy outside the ready slot until
+`mbuf_copydata` returns. If a worker already took the first, the
+append fails. The producer cannot attach a delayed copy to a new first
+packet. No kernel-stack frame buffer, third queue slot or new wake.
+
+The [PCIe patch](../trials/peer-tx-receipt.patch) records a nonzero
+generation after the doorbell write succeeds. Only TX completion
+reads that generation from the first packet, after DMA unmap and
+before freeing the allocation. The [publisher](../radio/peer/PeerPublish.h)
+and [worker](../radio/peer/PeerEgress.h) check [scalar state](../radio/peer/PeerTxReceipt.h)
+under the existing PCIe lock. A consumer advance alone never proves
+completion. The second packet needs a matching receipt, exactly one
+slot retired and an empty ring. One early main turn may defer once
+under the original deadline. No timer, spin or second deferral.
+
+The [fixture](../tests/peer_burst.inc) drives the MLAN interrupt
+callback, checks returned buffer ownership, and refuses 64 interrupted
+second packets. The dispatch run covers 1,088 submissions and 34
+wraps. The PCIe device and DMA backend are synthetic. No radio
+delivery, TCP session, AirDrop transfer or cross-device paste was
+measured. On a plain station, `./orchard wifi-link --https` still
+checks traffic but no longer suggests channels for a missing peer
+driver. The attended USB path retains its own stable-channel check.
+
 ### Bounded second-frame handoff
 
 The [dispatch fixture](../tests/peer_dispatch.inc) shows a second loss

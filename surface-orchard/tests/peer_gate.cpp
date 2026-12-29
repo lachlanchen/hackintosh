@@ -52,9 +52,25 @@ bool readStandby(Context *host,orchard_peer_standby &out) {
 }
 #endif
 static bool locked;
+#ifdef ORCHARD_PEER_BURST
+static unsigned copyTurns;
+static bool takeDuringCopy;
+#endif
 static size_t mbuf_pkthdr_len(mbuf_t b) { return b->n; }
 static int mbuf_copydata(mbuf_t b,size_t offset,size_t n,void *dst) {
     assert(!offset && n==b->n && n<=sizeof(b->bytes));
+#ifdef ORCHARD_PEER_BURST
+    if (takeDuringCopy) {
+        takeDuringCopy=false;
+        auto &p=active->peerRenew;
+        if (orchard_out_move(&p.outbox,OrchardOutReady,OrchardOutReading)) {
+            assert(!p.outbox.next.count && p.outbox.frame.bytes[17]!=b->bytes[17]);
+            assert(orchard_out_current(&p.outbox,OrchardOutReading,&p.publication,&p.result,clockNs));
+            orchard_out_drop(&p.outbox,OrchardOutReading);
+            ++copyTurns;
+        }
+    }
+#endif
     if (b->fail) return 1;
     __builtin_memcpy(dst,b->bytes,n);
     return 0;
@@ -192,6 +208,40 @@ extern "C" void peer_gate(orchard_probe *first,orchard_probe *second,t_u64 sampl
         active=nullptr;
     }
     scheduled=0;
+#ifdef ORCHARD_PEER_BURST
+    copyTurns=0;
+    for (unsigned i=0;i<64;++i) {
+        Context host{*first,*second,first->reads.owner,t_u32(first->token)};
+        active=&host;
+        host.mainCall=&host;
+        TestMbuf b;
+        b.n=(i&1) ? OrchardOutMin : OrchardOutMax;
+        __builtin_memcpy(b.bytes+6,first->result.local[1],6);
+        b.bytes[12]=0x86;
+        b.bytes[13]=0xdd;
+        fault=0;
+        assert(outputPeer(&host,first->result,&b));
+        b.bytes[17]=1;
+        b.fail=i&2;
+        takeDuringCopy=true;
+        const bool accepted=outputPeer(&host,first->result,&b);
+        assert(!takeDuringCopy && scheduled==i+1);
+#ifdef ORCHARD_TX_RECEIPT
+        assert(!accepted && second->outbox.state==OrchardOutEmpty);
+#else
+        assert(accepted!=b.fail && orchard_out_move(&second->outbox,OrchardOutReady,OrchardOutReading));
+        orchard_out_drop(&second->outbox,OrchardOutReading);
+#endif
+        active=nullptr;
+    }
+    std::printf("Peer copy: %u/64 first packets available during next copy. Host only.\n",copyTurns);
+#ifdef ORCHARD_TX_RECEIPT
+    assert(copyTurns==64);
+#else
+    assert(!copyTurns);
+#endif
+    scheduled=0;
+#endif
     for (unsigned n=1;n<=OrchardSyncSequence;n<<=1) {
         const auto key=static_cast<orchard_sync_key>(n);
         for (unsigned i=0;i<=12;++i) {

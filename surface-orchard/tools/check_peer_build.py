@@ -527,7 +527,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False,
           peer_start=False, late=False, home_receipts=False, single_visit=False, steady=False, relay=False,
           bind_guard=False, hotspot=False, late_notice=False, tx_yield=False, child_id=False, wake=False, join=False,
-          flow=False, reply=False, burst=False):
+          flow=False, reply=False, burst=False, tx_receipt=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -562,6 +562,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not flow or join, "Early peer addressing requires the reviewed Join path")
     require(not reply or flow, "Reply handoff requires the reviewed Flow path")
     require(not burst or reply, "Second frame requires the reviewed Reply path")
+    require(not tx_receipt or burst, "Completion receipt requires the bounded second frame")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -579,6 +580,14 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     if join:
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/peer-join-mlan.patch"],
                        cwd=tmp, stdin=subprocess.DEVNULL, check=True, timeout=10)
+    if tx_receipt:
+        subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/peer-tx-receipt.patch"],
+                       cwd=tmp, stdin=subprocess.DEVNULL, check=True, timeout=10)
+        require(sha256((tmp/MLAN/"mlan_pcie.c").read_bytes()).hexdigest() ==
+                "0a5005269a2f817d528abc4d6cf71b3b367fcd5cb17c15d3e411f6216d6df2eb" and
+                sha256((tmp/MLAN/"mlan_main.h").read_bytes()).hexdigest() ==
+                "59bb0493292d8deac2b642da76399f74faf0db90697b77310934486b5b036575",
+                "Different PCIe TX receipt placement or adapter layout")
     require(not threads or revision in CONTROLLERS, "Concurrent timing fixtures require a supported controller")
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
 
@@ -655,6 +664,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         standby_flags.extend(("-DORCHARD_PEER_REPLY", "-DORCHARD_PEER_PASS"))
     if burst:
         standby_flags.append("-DORCHARD_PEER_BURST")
+    if tx_receipt:
+        standby_flags.append("-DORCHARD_TX_RECEIPT")
     for name, obj in (("PeerVirtual", peer_object), ("PeerPort", port_object)):
         clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
                "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",
@@ -735,6 +746,13 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         link_host(source, tmp, core, cpp, direct, trial, revision, slow_host=slow_host, board=board, device=device,
                   independent=independent,policy=policy,channel_map=channel_map,wireless_medium=wireless_medium,
                   hotspot=hotspot, late_notice=late_notice)
+    if tx_receipt:
+        # link_host overlays policy and channel receipts after the syntax check.
+        require(sha256((tmp/MLAN/"mlan_pcie.c").read_bytes()).hexdigest() ==
+                "18429e9b2328a98bc5600cf3024007230de67de39802d70f143e9ab1c07007ce" and
+                sha256((tmp/MLAN/"mlan_main.h").read_bytes()).hexdigest() ==
+                "6b9d9187b59fa81f6e9ae9d61e50a954d1648678a31c46c395af0bfb25647f88",
+                "Policy or channel overlay changed the reviewed TX receipt path")
     if policy:
         direct.append("-DORCHARD_PEER_POLICY")
         if channel_map:

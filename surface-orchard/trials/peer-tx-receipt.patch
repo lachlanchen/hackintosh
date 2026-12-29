@@ -1,0 +1,53 @@
+--- a/nxp-mwifiex/mlan/mlan_main.h
++++ b/nxp-mwifiex/mlan/mlan_main.h
+@@ -2574,1 +2574,5 @@
+-	t_u32 orchard_rx_due, orchard_rx_servicing;
++	t_u32 orchard_rx_due, orchard_rx_servicing;
++	/* Issuance belongs to the main worker. The other two fields
++	 * are protected by the existing PCIe ring lock. */
++	t_u64 orchard_tx_issued;
++	t_u64 orchard_tx_posted, orchard_tx_completed;
+--- a/nxp-mwifiex/mlan/mlan_pcie.c
++++ b/nxp-mwifiex/mlan/mlan_pcie.c
+@@ -2135,1 +2135,2 @@
+-	t_u32 unmap_count = 0;
++	t_u32 unmap_count = 0;
++	t_u64 completed_pair = 0;
+@@ -2210,1 +2211,10 @@
+-			unmap_count++;
++			/* Only the TX owner has the allocation here. Copy the
++			 * generation before the MOAL callback frees it. */
++			if (!unmap_count && unmap_on_tx && !pmadapter->pcard_pcie->txbd_flush &&
++			    pmbuf->bss_index == 1 && (pmbuf->flags & MLAN_BUF_FLAG_MOAL_TX_BUF)) {
++				const orchard_tx_packet *tx =
++					orchard_tx_owned(pmadapter->pmoal_handle, pmbuf);
++				if (tx && tx->port == 1)
++					completed_pair = tx->pair_id;
++			}
++			unmap_count++;
+@@ -2279,1 +2289,7 @@
+-	pmadapter->pcard_pcie->txbd_pending -= unmap_count;
++	pmadapter->pcard_pcie->txbd_pending -= unmap_count;
++	if (unmap_count)
++		pmadapter->orchard_tx_completed =
++			ret == MLAN_STATUS_SUCCESS && unmap_count == 1 &&
++			!pmadapter->pcard_pcie->txbd_pending &&
++			completed_pair == pmadapter->orchard_tx_posted ?
++			completed_pair : 0;
+@@ -2631,1 +2647,2 @@
+-	t_bool previous_sent;
++	t_bool previous_sent;
++	t_u64 posting_pair = 0;
+@@ -2695,1 +2712,2 @@
+-			const t_ptr origin = owned ? owned->origin : 0;
++			const t_ptr origin = owned ? owned->origin : 0;
++			posting_pair = owned ? owned->pair_id : 0;
+@@ -2819,3 +2837,5 @@
+-			goto done_unmap;
+-		}
+-		pcb->moal_spin_unlock(pmadapter->pmoal_handle,
++			goto done_unmap;
++		}
++		pmadapter->orchard_tx_posted = posting_pair;
++		pmadapter->orchard_tx_completed = 0;
++		pcb->moal_spin_unlock(pmadapter->pmoal_handle,

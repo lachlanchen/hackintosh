@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#if defined(ORCHARD_TX_RECEIPT) && !defined(ORCHARD_PEER_BURST)
+#error "TX receipts require the bounded second frame"
+#endif
 #if defined(ORCHARD_PEER_BURST) && !defined(ORCHARD_PEER_PASS)
 #error "A second frame requires a confirmed consecutive completion"
 #endif

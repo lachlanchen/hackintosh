@@ -480,16 +480,41 @@ bool outputPeer(Context *host,const orchard_peer_registration &initial,mbuf_t pa
     if (n<OrchardOutMin || n>OrchardOutMax ||
         bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS || !samePeerPair(host,initial)) return false;
     auto &p=host->peerRenew;
+#ifdef ORCHARD_TX_RECEIPT
+    // A second copy must not hide a ready first packet from its only
+    // scheduled worker. Pin just the producer, never the consumer. This
+    // also prevents replacing the first packet under an in-flight copy.
+    auto &q=p.outbox;
+    if (__atomic_exchange_n(&q.copying,1,__ATOMIC_ACQUIRE)) return false;
+    struct OutputOwner {
+        orchard_outbox &q;
+        ~OutputOwner() { __atomic_store_n(&q.copying,0,__ATOMIC_RELEASE); }
+    } owner{q};
+#endif
     auto *dest=orchard_out_begin(&p.outbox,&p.publication,&p.result,now,unsigned(n));
 #ifdef ORCHARD_PEER_BURST
     const bool append=!dest;
+#ifdef ORCHARD_TX_RECEIPT
+    if (append && __atomic_load_n(&q.state,__ATOMIC_ACQUIRE)==OrchardOutReady) dest=q.scratch;
+#else
     if (append) dest=orchard_append_begin(&p.outbox,&p.publication,&p.result,now,unsigned(n));
+#endif
 #endif
     if (!dest) return false;
     const bool copied=!mbuf_copydata(packet,0,n,dest) && samePeerPair(host,initial) &&
         bootTimeCallback(nullptr,&now)==MLAN_STATUS_SUCCESS && samePeerPair(host,initial);
 #ifdef ORCHARD_PEER_BURST
+#ifdef ORCHARD_TX_RECEIPT
+    if (append) {
+        dest=copied ? orchard_append_begin(&q,&p.publication,&p.result,now,unsigned(n)) : nullptr;
+        if (dest) __builtin_memcpy(dest,q.scratch,n);
+        const bool accepted=dest && orchard_append_commit(&q,&p.publication,&p.result,now,true);
+        __builtin_memset(q.scratch,0,n);
+        return accepted;
+    }
+#else
     if (append) return orchard_append_commit(&p.outbox,&p.publication,&p.result,now,copied);
+#endif
 #endif
     if (!orchard_out_commit(&p.outbox,&p.publication,&p.result,now,copied)) return false;
     if (samePeerPair(host,initial)) {
