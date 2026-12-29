@@ -7,6 +7,38 @@
 #include "PeerWorker.h"
 #include "PeerAnswer.h"
 
+#ifdef ORCHARD_PEER_PASS
+/* The normal MLAN loop withdraws the reply after egress, even when TX
+ * completion is one turn away. Only its publisher can move a held frame
+ * to the immediately following, identical agreement. No reader retries,
+ * spins, changes the slot or accesses a descriptor here. */
+static __attribute__((noinline)) void orchard_follow_completion(
+    mlan_adapter *a,orchard_publication *pub,t_u64 previous)
+{
+    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    if (!p || pub!=&p->publication || !orchard_worker_pair(p,a)) return;
+    orchard_outbox *q=&p->outbox;
+    if (!orchard_out_move(q,OrchardOutReady,OrchardOutReading)) return;
+    orchard_peer_frame_copy *f=&q->frame;
+    const orchard_aw_grant *g=&a->orchard_aw.remote;
+    if (f->after_tx && !f->followed && f->serial && f->serial+1==pub->serial &&
+        f->policy==pub->policy && f->revision==pub->revision && f->observed_ns==previous &&
+        previous<=f->last_ns && f->last_ns<=pub->observed_ns &&
+        pub->observed_ns<=pub->until_ns && pub->until_ns==f->until_ns &&
+        orchard_registration_same(&f->registration,&pub->registration) &&
+        f->registration.sampled_ns==pub->registration.sampled_ns &&
+        !__builtin_memcmp(f->master,g->master,6) && !__builtin_memcmp(f->remote,g->peer.remote,6) &&
+        f->start_ns==g->slot.start_ns && f->end_ns==g->slot.end_ns && f->budget_ns==g->slot.worst_ns &&
+        __atomic_load_n(&pub->state,__ATOMIC_ACQUIRE)==OrchardReplyReady) {
+        f->followed=1;
+        f->serial=pub->serial;
+        f->last_ns=f->observed_ns=pub->observed_ns;
+    }
+    if (!orchard_out_move(q,OrchardOutReading,OrchardOutReady))
+        orchard_out_drop(q,OrchardOutReading);
+}
+#endif
+
 /* Called only with MLAN's main processing token, outside spin locks.
  * The worker alone follows adapter pointers. The gate sees one coherent
  * set of six normalized records or no records at all. */
@@ -22,6 +54,11 @@ static inline int orchard_aw_publish(mlan_adapter *a,orchard_publication *p,
     orchard_home_slot slot;
     t_u64 now=p->last_ns;
     int ok=0;
+#ifdef ORCHARD_PEER_PASS
+    const t_u64 previous=p->observed_ns;
+    int same=previous && p->serial && p->revision==revision && p->policy==policy &&
+        orchard_registration_same(&p->registration,r) && p->registration.sampled_ns==r->sampled_ns;
+#endif
     __atomic_store_n(&p->state,OrchardReplyBuilding,__ATOMIC_RELEASE);
     if (__atomic_load_n(&s->publication_state,__ATOMIC_ACQUIRE)!=&p->state ||
         p->serial>=(UINT64_MAX>>6) || !policy || !revision ||
@@ -39,6 +76,9 @@ static inline int orchard_aw_publish(mlan_adapter *a,orchard_publication *p,
             response.key!=key || !response.count || response.count!=orchard_sync_size(key) ||
             response.count>OrchardReplyBytes-offset ||
             __atomic_load_n(&p->state,__ATOMIC_ACQUIRE)!=OrchardReplyBuilding) goto done;
+#ifdef ORCHARD_PEER_PASS
+        if (same && __builtin_memcmp(p->bytes+offset,response.bytes,response.count)) same=0;
+#endif
         __builtin_memcpy(p->bytes+offset,response.bytes,response.count);
     }
     if (!orchard_aw_slot(a,revision,&peer,&slot) ||
@@ -47,6 +87,9 @@ static inline int orchard_aw_publish(mlan_adapter *a,orchard_publication *p,
         __builtin_memcmp(slot.bssid,r->bssid,6) || now<slot.start_ns ||
         now>slot.end_ns-slot.worst_ns || __builtin_memcmp(a->priv[0]->curr_addr,r->local[0],6) ||
         __atomic_load_n(&s->publication_state,__ATOMIC_ACQUIRE)!=&p->state) goto done;
+#ifdef ORCHARD_PEER_PASS
+    if (p->until_ns!=slot.end_ns-slot.worst_ns) same=0;
+#endif
     p->registration=*r;
     ++p->serial;
     p->revision=revision;
@@ -57,6 +100,9 @@ static inline int orchard_aw_publish(mlan_adapter *a,orchard_publication *p,
         uint32_t expected=OrchardReplyBuilding;
         ok=__atomic_compare_exchange_n(&p->state,&expected,OrchardReplyReady,0,
                                        __ATOMIC_RELEASE,__ATOMIC_RELAXED);
+#ifdef ORCHARD_PEER_PASS
+        if (ok && same) orchard_follow_completion(a,p,previous);
+#endif
     }
 done:
     if (!ok) orchard_withdraw(p);

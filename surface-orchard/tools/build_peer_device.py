@@ -17,7 +17,7 @@ POLICY = dict(mapped=True,clock=True,fusion=True,roles=True)
 
 
 def check_bind_symbols(symbols, *, relay, bind_guard, hotspot=False, late_notice=False, tx_yield=False,
-                       child_id=False, flow=False):
+                       child_id=False, flow=False, reply=False):
     # The property name is shared. Verify the owning worker and the in-gate
     # callback are from the same variant, not just the marker in the plist.
     old = "__ZN15OrchardPeerPort14bindRegisteredERj"
@@ -31,6 +31,10 @@ def check_bind_symbols(symbols, *, relay, bind_guard, hotspot=False, late_notice
     require(not tx_yield or late_notice, "TX yield requires late station availability")
     require(not child_id or tx_yield, "Child identity requires TX yield")
     require(not flow or child_id, "Early address assignment requires child identity")
+    require(not reply or flow, "Reply handoff requires early address assignment")
+    delivery = ("__ZN15OrchardPeerPort8DeliveryC1ERS_b", "__ZN15OrchardPeerPort8DeliveryD1Ev")
+    require(all((name in symbols) == reply for name in delivery), "Mismatched input delivery guards")
+    require(("_orchard_follow_completion" in symbols) == reply, "Mismatched TX completion handoff")
     early = ("__ZN15OrchardPeerPort4Turn12addressChildEv",
              "__ZNK15OrchardPeerPort14attachingChildEP7__ifnet")
     require(all((name in symbols) == flow for name in early), "Mismatched early address callbacks")
@@ -68,7 +72,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
           peer_subtype=False,controller_peer=False,standby=False,demand=False,idle_query=False,setup=False,
           peer_start=False,late=False,home_receipts=False,single_visit=False,steady=False,relay=False,
           bind_guard=False,hotspot=False,late_notice=False,tx_yield=False,child_id=False,wake=False,join=False,
-          flow=False):
+          flow=False, reply=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -103,6 +107,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not wake or child_id,"Use --child-id for --wake")
     require(not join or wake,"Use --wake for --join")
     require(not flow or join,"Use --join for --flow")
+    require(not reply or flow,"Use --flow for --reply")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
@@ -113,7 +118,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
               controller_peer=controller_peer,standby=standby,demand=demand,idle_query=idle_query,setup=setup,
               peer_start=peer_start,late=late,home_receipts=home_receipts,single_visit=single_visit,steady=steady,
               relay=relay,bind_guard=bind_guard,hotspot=hotspot,late_notice=late_notice,tx_yield=tx_yield,
-              child_id=child_id,wake=wake,join=join,flow=flow)
+              child_id=child_id,wake=wake,join=join,flow=flow,reply=reply)
         binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map,
                       controller_peer=controller_peer)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
@@ -136,7 +141,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
         final = Image(dest,11)
         check_linked_subtypes(final,peer_subtype=peer_subtype)
         check_bind_symbols(final.symbols, relay=relay, bind_guard=bind_guard, hotspot=hotspot,
-                           late_notice=late_notice,tx_yield=tx_yield,child_id=child_id,flow=flow)
+                           late_notice=late_notice,tx_yield=tx_yield,child_id=child_id,flow=flow,reply=reply)
         print("Peer marker plist:",sha256(info).hexdigest())
         print("Peer build UUID:",str(UUID(bytes=uuid(final))).upper())
         prefix="station-map." if channel_map else "station-policy." if policy else "station-ac." if independent else "peer-device."
@@ -188,6 +193,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             prefix="station-join."
         if flow:
             prefix="station-flow."
+        if reply:
+            prefix="station-reply."
         require((b"OrchardPeerHandoff\0" in binary)==wake, "Mismatched desktop handoff")
         require((b"OrchardPeerBindHistory\0" in binary)==relay, "Unexpected BSD binding overlay")
         require((b"OrchardPeerHomeReceipts\0" in binary)==home_receipts, "Unexpected home receipt overlay")
@@ -239,6 +246,7 @@ if __name__=="__main__":
     parser.add_argument("--wake", action="store_true", help="Wake the retained station worker on an attended peer request")
     parser.add_argument("--join", action="store_true", help="Bind peer startup to the verified station connect event")
     parser.add_argument("--flow", action="store_true", help="Assign the peer address outside the port turn at attach")
+    parser.add_argument("--reply", action="store_true", help="Release the peer turn before input delivery")
     parser.add_argument("--child-id", action="store_true",
                         help="Check the original registered peer child across both Wi-Fi queue waits")
     opts=parser.parse_args()
@@ -250,4 +258,4 @@ if __name__=="__main__":
           demand=opts.on_demand,idle_query=opts.idle_query,setup=opts.peer_setup,peer_start=opts.peer_start,
           late=opts.late,home_receipts=opts.home_receipts,single_visit=opts.single_visit,steady=opts.steady,
           relay=opts.relay,bind_guard=opts.bind_guard,hotspot=opts.hotspot,late_notice=opts.late_notice,
-          tx_yield=opts.tx_yield,child_id=opts.child_id,wake=opts.wake,join=opts.join,flow=opts.flow)
+          tx_yield=opts.tx_yield,child_id=opts.child_id,wake=opts.wake,join=opts.join,flow=opts.flow,reply=opts.reply)

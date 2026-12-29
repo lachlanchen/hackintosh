@@ -9,6 +9,10 @@ bool OrchardPeerOwner::input(MarvellW8897MlanHost::Context *ctx,const orchard_pe
         !card || !port || !peer || !data || !check || !arg || count<OrchardOutMin || count>OrchardInMax ||
         data[12]!=0x86 || data[13]!=0xdd || !orchard_registration_same(&initial,&r) ||
         initial.sampled_ns!=r.sampled_ns) return false;
+#ifdef ORCHARD_PEER_REPLY
+    OrchardPeerPort::Delivery delivery(*port);
+    if (!delivery) return false;
+#endif
     OrchardPeerPort::Turn borrow(*port);
     if (!borrow || !__atomic_load_n(&port->accepted,__ATOMIC_ACQUIRE) || !port->published())
         return false;
@@ -25,6 +29,14 @@ bool OrchardPeerOwner::input(MarvellW8897MlanHost::Context *ctx,const orchard_pe
         card->freePacket(packet);
         return false;
     }
+#ifdef ORCHARD_PEER_REPLY
+    // A response can arrive before inputPacket returns. Delivery pins
+    // the port across that call, but does not block a fresh output turn.
+    if (!borrow.handoffInput(delivery)) {
+        card->freePacket(packet);
+        return false;
+    }
+#endif
     // With options=0 this submits immediately. The interface consumes the
     // mbuf even if it reports zero packets; there is no retry or fallback.
     return port->inputPacket(packet,count,0)==1;

@@ -69,6 +69,14 @@ static __attribute__((noinline)) int orchard_peer_yield_once(mlan_adapter *a,orc
         !c->txbd_ring[index] || !c->tx_buf_list[index]) return 0;
     const t_u32 next=index==mask ? ((rd&roll)^roll) : rd+1;
     if (next!=c->txbd_wrptr || next>=0xffffu) return 0;
+#ifdef ORCHARD_PEER_PASS
+    const orchard_aw_grant *g=&a->orchard_aw.remote;
+    __builtin_memcpy(f->remote,g->peer.remote,6);
+    __builtin_memcpy(f->master,g->master,6);
+    f->start_ns=g->slot.start_ns;
+    f->end_ns=g->slot.end_ns;
+    f->budget_ns=g->slot.worst_ns;
+#endif
     f->after_tx=(uint16_t)(next+1);
     if (!orchard_out_move(q,OrchardOutReading,OrchardOutReady))
         orchard_out_drop(q,OrchardOutReading); /* concurrent close */

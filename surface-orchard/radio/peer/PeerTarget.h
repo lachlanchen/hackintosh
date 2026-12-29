@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#if defined(ORCHARD_PEER_PASS) && !defined(ORCHARD_PEER_REPLY)
+#error "TX completion handoff requires the guarded reply path"
+#endif
+#if defined(ORCHARD_PEER_REPLY) && !defined(ORCHARD_PEER_FULL_RX)
+#error "Reply handoff requires the reviewed full receive path"
+#endif
 #if defined(ORCHARD_PEER_FULL_RX) && !defined(ORCHARD_PEER_EARLY_MAC)
 #error "The extended receive buffer is limited to the isolated early-address build"
 #endif

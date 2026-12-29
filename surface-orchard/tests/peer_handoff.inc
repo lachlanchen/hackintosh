@@ -697,6 +697,9 @@ extern "C" int peer_handoff_input(t_u64 stamp,unsigned kind,const orchard_peer_r
     assert(allocatedPackets==freedPackets+submittedPackets && submittedPackets==(received || kind==3));
     assert(allocatedPackets==(kind!=1 && kind!=4 && kind!=5 && kind!=14 && kind!=18));
     assert(port.busy==(kind==5));
+#ifdef ORCHARD_PEER_REPLY
+    assert(!port.delivering);
+#endif
     port.busy=false;
     port.flags=0;
     port.members=false;

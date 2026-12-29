@@ -1,4 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#ifdef ORCHARD_PEER_REPLY
+OrchardPeerPort::Delivery::Delivery(OrchardPeerPort &p,bool wait) {
+    if (!p.deliveryLock) return;
+    if (wait) IORecursiveLockLock(p.deliveryLock);
+    else if (!IORecursiveLockTryLock(p.deliveryLock)) return;
+    if (__atomic_exchange_n(&p.delivering,true,__ATOMIC_ACQ_REL)) IORecursiveLockUnlock(p.deliveryLock);
+    else held=&p;
+}
+
+OrchardPeerPort::Delivery::~Delivery() {
+    if (!held) return;
+    __atomic_store_n(&held->delivering,false,__ATOMIC_RELEASE);
+    IORecursiveLockUnlock(held->deliveryLock);
+}
+#endif
+
 OrchardPeerPort::Turn::Turn(OrchardPeerPort &p,bool wait) {
     if (!p.turnLock) return;
     if (wait) IORecursiveLockLock(p.turnLock);
@@ -33,6 +49,10 @@ bool OrchardPeerPort::configure(OrchardPeerInterface *p,IO80211SkywalkInterface 
         !IOEthernetInterface::init(p->card)) return false;
     turnLock=IORecursiveLockAlloc();
     if (!turnLock) return false;
+#ifdef ORCHARD_PEER_REPLY
+    deliveryLock=IORecursiveLockAlloc();
+    if (!deliveryLock) return false;
+#endif
     p->retain();
     sta->retain();
     peer=p;
@@ -528,6 +548,10 @@ bool OrchardPeerPort::quiesce() {
     __atomic_store_n(&closed,true,__ATOMIC_RELEASE);
     // Do not wait for an asynchronous attach while holding the work
     // queue. The owner must retain the port on any inconclusive drain.
+#ifdef ORCHARD_PEER_REPLY
+    Delivery drain(*this);
+    if (deliveryLock && !drain) return false;
+#endif
     Turn turn(*this);
 #ifdef ORCHARD_PEER_EARLY_MAC
     if (__atomic_load_n(&addressing,__ATOMIC_ACQUIRE)) return false;
@@ -540,6 +564,10 @@ void OrchardPeerPort::detachFromDataLinkLayer(IOOptionBits opts,void *arg) {
     // Keep the last turn through the synchronous superclass detach.
     __atomic_store_n(&closed,true,__ATOMIC_RELEASE);
     if (!peer || !peer->queue || peer->queue->onThread() || peer->queue->inGate()) return;
+#ifdef ORCHARD_PEER_REPLY
+    Delivery drain(*this,true);
+    if (!drain) return;
+#endif
     Turn turn(*this,true);
     if (turn && (!prepared || !gated(Step::withdraw)) &&
         __atomic_load_n(&baseAttached,__ATOMIC_ACQUIRE)) {
@@ -549,6 +577,12 @@ void OrchardPeerPort::detachFromDataLinkLayer(IOOptionBits opts,void *arg) {
 }
 
 void OrchardPeerPort::free() {
+#ifdef ORCHARD_PEER_REPLY
+    if (deliveryLock) {
+        IORecursiveLockFree(deliveryLock);
+        deliveryLock=nullptr;
+    }
+#endif
     if (turnLock) {
         IORecursiveLockFree(turnLock);
         turnLock=nullptr;

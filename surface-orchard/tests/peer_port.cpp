@@ -239,10 +239,14 @@ struct IOEthernetInterface: IOService {
     virtual void detachFromDataLinkLayer(IOOptionBits,void *) { assert(joins && !leaves); ++leaves; }
 };
 static std::atomic<bool> stackWaiting;
-static bool refuseMutex;
+static unsigned refuseNthMutex,liveMutexes;
 using IORecursiveLock=std::recursive_mutex;
-static auto IORecursiveLockAlloc() { return refuseMutex ? nullptr : new IORecursiveLock; }
-static void IORecursiveLockFree(IORecursiveLock *l) { delete l; }
+static IORecursiveLock *IORecursiveLockAlloc() {
+    if (refuseNthMutex && !--refuseNthMutex) return nullptr;
+    ++liveMutexes;
+    return new IORecursiveLock;
+}
+static void IORecursiveLockFree(IORecursiveLock *l) { assert(l && liveMutexes); --liveMutexes; delete l; }
 static void IORecursiveLockLock(IORecursiveLock *l) {
     stackWaiting=true;
     l->lock();
@@ -259,6 +263,35 @@ static void absolutetime_to_nanoseconds(uint64_t v,uint64_t *out) { *out=v; }
 
 class OrchardPeerOwner {
 public:
+#ifdef ORCHARD_PEER_REPLY_TEST
+    template<class Callback>
+    static void receiving(OrchardPeerPort &port,Callback callback) {
+#ifdef ORCHARD_PEER_REPLY
+        OrchardPeerPort::Delivery delivery(port);
+        assert(delivery);
+#endif
+        OrchardPeerPort::Turn turn(port);
+        assert(turn && port.online(port.getIfnet()));
+#ifdef ORCHARD_PEER_REPLY
+        assert(turn.handoffInput(delivery));
+#endif
+        callback();
+    }
+#ifdef ORCHARD_PEER_REPLY
+    static bool deliveryFree(OrchardPeerPort &port) {
+        OrchardPeerPort::Delivery d(port);
+        return bool(d);
+    }
+    static void wrongPort(OrchardPeerPort &port,OrchardPeerPort &other) {
+        OrchardPeerPort::Delivery mine(port),nested(port),foreign(other);
+        OrchardPeerPort::Turn turn(port);
+        assert(mine && !nested && foreign && turn);
+        assert(!turn.handoffInput(foreign) && !turn.handoffInput(nested));
+        assert(turn && turn.handoffInput(mine));
+        assert(!turn && !turn.handoffInput(mine));
+    }
+#endif
+#endif
 #ifdef ORCHARD_PEER_RELAY
 #ifdef ORCHARD_PEER_BIND_GUARD
     static bool available(OrchardPeerPort &port) {
@@ -376,6 +409,85 @@ struct Harness {
         assert(peer.refs==1 && station.refs==1);
     }
 };
+
+#ifdef ORCHARD_PEER_REPLY_TEST
+static void inputResponse() {
+    Harness h;
+    h.bind();
+    assert(!h.attach());
+    OrchardPeerOwner::allow(h.port);
+    unsigned sent=0,drops=0;
+    h.peer.ops.host=&sent;
+    h.peer.ops.paired=[](void *,const orchard_peer_registration &) { return true; };
+    h.peer.ops.output=[](void *ctx,const orchard_peer_registration &,mbuf_t) {
+        ++*static_cast<unsigned *>(ctx);
+        return true;
+    };
+    h.child.flags|=IFF_UP;
+    assert(!h.port.performCommand(&h.card,SIOCSIFFLAGS,&h.child,nullptr));
+    auto reply=[&] {
+        unsigned packet=0;
+        auto rc=(h.port.target->*h.port.action)(&packet,nullptr);
+        assert(packet==1);
+        if (rc==kIOReturnOutputDropped) ++drops;
+        else assert(rc==kIOReturnOutputSuccess);
+    };
+    for (unsigned i=0;i<64;++i) {
+        OrchardPeerOwner::receiving(h.port,[&] {
+            if (i&1) std::thread(reply).join();
+            else reply();
+        });
+    }
+    std::printf("Inbound turn: %u accepted replies, %u drops. Host only.\n",sent,drops);
+#ifdef ORCHARD_PEER_REPLY
+    assert(sent==64 && !drops);
+#else
+    assert(!sent && drops==64);
+#endif
+    assert(h.port.quiesce());
+    h.port.detachFromDataLinkLayer(0,nullptr);
+    assert(h.port.drained());
+}
+#endif
+
+#if defined(ORCHARD_PEER_REPLY_TEST) && defined(ORCHARD_PEER_REPLY)
+static void detachDuringInput() {
+    Harness h;
+    h.bind();
+    assert(!h.attach());
+    OrchardPeerOwner::allow(h.port);
+    {
+        Harness other;
+        assert(other.configure());
+        OrchardPeerOwner::wrongPort(h.port,other.port);
+    }
+    h.peer.ops.host=&h;
+    h.peer.ops.paired=[](void *,const orchard_peer_registration &) { return true; };
+    h.peer.ops.output=[](void *,const orchard_peer_registration &,mbuf_t) {
+        assert(false && "no output after closing");
+        return false;
+    };
+    h.child.flags|=IFF_UP;
+    assert(!h.port.performCommand(&h.card,SIOCSIFFLAGS,&h.child,nullptr));
+    stackWaiting=false;
+    std::atomic<bool> returned{false};
+    std::thread stack;
+    OrchardPeerOwner::receiving(h.port,[&] {
+        assert(!OrchardPeerOwner::deliveryFree(h.port));
+        stack=std::thread([&] {
+            assert(!OrchardPeerOwner::deliveryFree(h.port));
+            h.port.detachFromDataLinkLayer(0,nullptr);
+            returned=true;
+        });
+        while (!stackWaiting && !returned) std::this_thread::yield();
+        assert(!returned && !h.port.published() && !h.port.drained() && !h.port.quiesce());
+        unsigned packet=0;
+        assert((h.port.target->*h.port.action)(&packet,nullptr)==kIOReturnOutputDropped && packet==1);
+    });
+    stack.join();
+    assert(returned && h.port.drained() && h.port.leaves==1 && !h.peer.network && h.peer.finalizes==1);
+}
+#endif
 
 static void concurrentDetach() {
     struct Flight {
@@ -851,6 +963,13 @@ static void relayCases() {
 #endif
 
 int main() {
+#ifdef ORCHARD_PEER_REPLY_TEST
+    inputResponse();
+#ifdef ORCHARD_PEER_REPLY
+    for (unsigned i=0;i<64;++i) detachDuringInput();
+    puts("Inbound turn: 64 final detaches waited, no duplicate delivery or output after closure.");
+#endif
+#endif
 #ifdef ORCHARD_PEER_BIND_GUARD
 #if defined(ORCHARD_PEER_EARLY_MAC) || defined(ORCHARD_PEER_MAC_TEST)
     if (!addressCallback()) return 12;
@@ -870,14 +989,24 @@ int main() {
 #ifdef ORCHARD_PEER_RELAY
     relayCases();
 #endif
-    {
-        Harness h;
-        refuseMutex=true;
-        assert(!h.configure());
-        refuseMutex=false;
+#ifdef ORCHARD_PEER_REPLY
+    constexpr unsigned allocations=2;
+#else
+    constexpr unsigned allocations=1;
+#endif
+    for (unsigned i=1;i<=allocations;++i) {
+        {
+            Harness h;
+            refuseNthMutex=i;
+            assert(!h.configure() && !refuseNthMutex && liveMutexes==i-1);
+#ifdef ORCHARD_PEER_REPLY
+            assert(!h.configure() && liveMutexes==i-1 && !OrchardPeerOwner::deliveryFree(h.port));
+#endif
+        }
+        assert(!liveMutexes);
     }
     for (unsigned i=0;i<64;++i) concurrentDetach();
-    puts("Peer BSD: 64 concurrent output and final detach handoffs; one allocation failure.");
+    printf("Peer BSD: 64 concurrent output and final detach handoffs; %u allocation failures.\n",allocations);
     check_group_list();
     check_group_port();
     for (unsigned i=0;i<19;++i) {

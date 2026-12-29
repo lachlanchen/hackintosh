@@ -452,11 +452,29 @@ public:
     ~OrchardPeerInterface() override { assert(!started && !attached); }
 };
 struct OrchardPeerPort: IONetworkInterface {
+#ifdef ORCHARD_PEER_REPLY
+    bool delivering=false;
+    struct Delivery {
+        OrchardPeerPort *owner;
+        explicit Delivery(OrchardPeerPort &p)
+            :owner(__atomic_exchange_n(&p.delivering,true,__ATOMIC_ACQ_REL) ? nullptr : &p) {}
+        ~Delivery() { if (owner) __atomic_store_n(&owner->delivering,false,__ATOMIC_RELEASE); }
+        explicit operator bool() const { return owner!=nullptr; }
+    };
+#endif
     struct Turn {
         bool *held;
         explicit Turn(OrchardPeerPort &p)
             :held(__atomic_exchange_n(&p.busy,true,__ATOMIC_ACQ_REL) ? nullptr : &p.busy) {}
         ~Turn() { if (held) __atomic_store_n(held,false,__ATOMIC_RELEASE); }
+#ifdef ORCHARD_PEER_REPLY
+        bool handoffInput(const Delivery &delivery) {
+            if (!delivery || &delivery.owner->busy!=held || !delivery.owner->published()) return false;
+            __atomic_store_n(held,false,__ATOMIC_RELEASE);
+            held=nullptr;
+            return true;
+        }
+#endif
         explicit operator bool() const { return held!=nullptr; }
     };
     OrchardPeerInterface *peer=nullptr;

@@ -21,6 +21,22 @@ class OrchardPeerPort final : public IOEthernetInterface {
     IO80211SkywalkInterface *station=nullptr;
     uint8_t address[6]{};
     IORecursiveLock *turnLock=nullptr;
+#ifdef ORCHARD_PEER_REPLY
+    // Pin the input side until the consuming callback returns. When both
+    // locks are needed the order is Delivery, then Turn; output uses Turn only.
+    IORecursiveLock *deliveryLock=nullptr;
+    bool delivering=false;
+    class Delivery {
+        OrchardPeerPort *held=nullptr;
+    public:
+        explicit Delivery(OrchardPeerPort &,bool wait=false);
+        ~Delivery();
+        Delivery(const Delivery &)=delete;
+        Delivery &operator=(const Delivery &)=delete;
+        explicit operator bool() const { return held!=nullptr; }
+        bool owns(const OrchardPeerPort *p) const { return p && held==p; }
+    };
+#endif
     // Only BSD's final detach thread may wait. Every producer, including
     // the owner in the Wi-Fi gate, takes a non-blocking turn. Reject
     // same-thread reentry even though the underlying mutex permits it.
@@ -36,6 +52,13 @@ class OrchardPeerPort final : public IOEthernetInterface {
         Turn &operator=(const Turn &)=delete;
         explicit operator bool() const { return held!=nullptr; }
 #ifdef ORCHARD_PEER_BIND_GUARD
+#ifdef ORCHARD_PEER_REPLY
+        bool handoffInput(const Delivery &delivery) {
+            if (!delivery.owns(held) || !held->published()) return false;
+            release();
+            return true;
+        }
+#endif
         bool handoff(Step,OrchardPeerBindCheck,ifnet_t &);
 #ifdef ORCHARD_PEER_EARLY_MAC
         void addressChild();
@@ -101,6 +124,9 @@ public:
     }
     bool quiesce();
     bool drained() const {
+#ifdef ORCHARD_PEER_REPLY
+        if (__atomic_load_n(&delivering,__ATOMIC_ACQUIRE)) return false;
+#endif
         return __atomic_load_n(&closed,__ATOMIC_ACQUIRE) && !__atomic_load_n(&busy,__ATOMIC_ACQUIRE) &&
 #ifdef ORCHARD_PEER_EARLY_MAC
             !__atomic_load_n(&addressing,__ATOMIC_ACQUIRE) &&

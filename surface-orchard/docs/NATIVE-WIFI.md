@@ -2528,6 +2528,35 @@ exact digest for deployment and recovery; do not normalize either file on disk.
 
 ## iPhone sharing
 
+### Reply: peer traffic in both directions
+
+This USB candidate adds two fixes on top of Flow. Discovery alone is
+not a transfer. Neither fix has been confirmed on an iPad or iPhone.
+
+* [Receive](../radio/peer/PeerInput.inc): Apple can process input and
+  request output before the input call returns
+  ([IONetworkInterface](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkInterface.cpp#L848-L931),
+  [XNU](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/net/dlil.c#L1916-L2047)).
+  Holding the port turn across that call lost every immediate reply
+  in the host test. A separate delivery guard pins the port while
+  releasing the turn before handoff. A concurrent quiesce refuses;
+  final detach closes admission and waits for the active delivery.
+* [Transmit](../radio/peer/PeerPublish.h): calling egress twice in
+  isolation hid a drop. A complete MLAN main loop withdraws and
+  republishes the window between calls, invalidating the queued frame.
+  One pending completion can now follow one consecutive publication
+  only when the epoch, revision, peer, addresses, channel, timing,
+  deadline and all six normalized answers still agree. No extra
+  window, retry budget or authorization is granted.
+
+The [port fixture](../tests/peer_port.cpp) went from 0/64 to 64/64
+immediate replies (32 synchronous, 32 concurrent). All 64 detach races
+waited for delivery. The [full-pass fixture](../tests/peer_dispatch.inc)
+went from 64/64 lost to 64/64 resumed, with 22 invalid continuations
+refused. Both instrumented runs (ThreadSanitizer and Address/Undefined
+Behavior sanitizers) produced the same linked driver. These are host
+fixtures, not radio throughput, Apple service or screen stability tests.
+
 ### Flow peer registration
 
 **USB only, 24G720.** After the [Join stall](references/STALLS.md#join-desktop),

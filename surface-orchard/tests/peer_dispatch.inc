@@ -10,6 +10,12 @@ static struct {
     t_u64 address;
 } peer_tx;
 
+#ifdef ORCHARD_PEER_PASS
+enum { DispatchTurns=4*RingSize };
+#else
+enum { DispatchTurns=2*RingSize };
+#endif
+
 enum dispatch_fault {
     Send, Busy, StationTX, StationPriority, OtherEvent, OtherCommand, Credit, RingFlush,
     PacketTrace, ClosedRole, JoinedRole, DriverDown, MissingSlot, NoCallback, Copied,
@@ -218,7 +224,7 @@ static void prepare_dispatch_queues(void)
 #ifdef ORCHARD_PEER_TX_YIELD
 // Hold the preceding ring position for exactly one pass, including rollover.
 // No allocation, descriptor write, extra wake or sequence number is allowed.
-static void dispatch_hold(orchard_probe *p,unsigned position,int blocked)
+static void dispatch_hold(orchard_probe *p,unsigned position,int blocked,int whole_pass)
 {
     const unsigned index=(position+RingSize-1)%RingSize;
     const unsigned before=output_released,maps=peer_tx.maps;
@@ -229,8 +235,14 @@ static void dispatch_hold(orchard_probe *p,unsigned position,int blocked)
     card.txbd_pending=1;
     card.tx_buf_list[index]=&occupied;
     card.txbd_rdptr=ring_position(position+2*RingSize-1);
-    adapter.mlan_processing=MTRUE;
-    orchard_worker_egress(&adapter);
+    if (whole_pass) {
+        const t_u64 serial=p->publication.serial;
+        predict_main();
+        assert(p->publication.state==OrchardReplyReady && p->publication.serial==serial+1);
+    } else {
+        adapter.mlan_processing=MTRUE;
+        orchard_worker_egress(&adapter);
+    }
     assert(p->outbox.state==OrchardOutReady && p->outbox.frame.after_tx==card.txbd_wrptr+1);
     assert(p->outbox.frame.count==peer_tx.count &&
            !__builtin_memcmp(p->outbox.frame.bytes,peer_tx.ethernet,peer_tx.count));
@@ -251,7 +263,7 @@ static void dispatch_drop_stale(orchard_probe *p,const orchard_aw_grant *g)
     const unsigned maps=peer_tx.maps,posted=peer_tx.posted;
     for (unsigned n=0;n<7;++n) {
         dispatch_submit(p,g,n);
-        dispatch_hold(p,0,n==0);
+        dispatch_hold(p,0,n==0,0);
         adapter.mlan_processing=MTRUE;
         switch (n) {
         case 1: p->token^=1; break;
@@ -273,6 +285,57 @@ static void dispatch_drop_stale(orchard_probe *p,const orchard_aw_grant *g)
         assert(!output_live && !locked && !adapter.bypass_pkt_count.value);
     }
 }
+
+#ifdef ORCHARD_PEER_PASS
+static void dispatch_reject_follow(orchard_probe *p,const orchard_aw_grant *g)
+{
+    const unsigned maps=peer_tx.maps,posted=peer_tx.posted;
+    const t_u16 sequence=p->out_sequence;
+    for (unsigned n=0;n<22;++n) {
+        dispatch_submit(p,g,n);
+        dispatch_hold(p,0,0,0);
+        adapter.mlan_processing=MTRUE;
+        orchard_peer_frame_copy *f=&p->outbox.frame;
+        orchard_publication *pub=&p->publication;
+        const t_u64 first=pub->serial;
+        switch (n) {
+        case 0: ++f->start_ns; break;
+        case 1: --f->end_ns; break;
+        case 2: ++f->budget_ns; break;
+        case 3: f->remote[3]^=1; break;
+        case 4: f->master[4]^=1; break;
+        case 5: f->followed=1; break;
+        case 6: ++f->registration.association; break;
+        case 7: ++f->registration.sampled_ns; break;
+        case 8: --f->observed_ns; break;
+        case 9: f->last_ns=f->until_ns+1; break;
+        case 10: ++f->until_ns; break;
+        case 11: ++f->policy; break;
+        case 12: ++f->revision; break;
+        case 13: --f->serial; break;
+        case 14: f->after_tx=0; break;
+        case 15:
+            orchard_aw_withdraw(&adapter.orchard_aw);
+            orchard_worker_publish(&adapter);
+            assert(pub->state==OrchardReplyReady && pub->serial==first+1 &&
+                   f->followed && f->serial==pub->serial);
+            break;
+        default:
+            pub->bytes[orchard_reply_offset((enum orchard_sync_key)(1u<<(n-16)))]^=1;
+            break;
+        }
+        orchard_aw_withdraw(&adapter.orchard_aw);
+        orchard_worker_publish(&adapter);
+        assert(pub->state==OrchardReplyReady && pub->serial==first+1+(n==15) && f->serial!=pub->serial);
+        orchard_worker_egress(&adapter);
+        adapter.mlan_processing=MFALSE;
+        assert(p->outbox.state==OrchardOutEmpty && !output_live && !locked && !adapter.bypass_pkt_count.value);
+        assert(peer_tx.maps==maps && peer_tx.posted==posted && sequence==p->out_sequence);
+        const t_u8 *bytes=(const t_u8 *)f;
+        for (unsigned j=0;j<sizeof(*f);++j) assert(!bytes[j]);
+    }
+}
+#endif
 #endif
 
 static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
@@ -307,11 +370,22 @@ static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
 #ifdef ORCHARD_PEER_TX_YIELD
     dispatch_drop_stale(p,g);
 #endif
+#ifdef ORCHARD_PEER_PASS
+    dispatch_reject_follow(p,g);
+#endif
     const unsigned failed=peer_tx.failed,prior=peer_tx.maps;
-    for (unsigned i=0;i<2*RingSize;++i) {
+    for (unsigned i=0;i<DispatchTurns;++i) {
+#if defined(ORCHARD_PEER_FULL_RX) && !defined(ORCHARD_PEER_PASS)
+        // A complete MLAN pass withdraws and republishes the agreement.
+        // Merely calling the egress routine twice skips that transition.
+        dispatch_submit(p,g,i);
+        dispatch_hold(p,i,0,1);
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && !locked && !adapter.mlan_processing);
+        assert(!output_live && p->outbox.state==OrchardOutEmpty && peer_tx.maps==prior+i && peer_tx.posted==i);
+#endif
         dispatch_submit(p,g,i);
 #ifdef ORCHARD_PEER_TX_YIELD
-        dispatch_hold(p,i,0);
+        dispatch_hold(p,i,0,i>=2*RingSize);
 #endif
         assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
         assert(!locked && !adapter.mlan_processing && output_live && p->outbox.state==OrchardOutEmpty);
@@ -334,9 +408,14 @@ static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
     peer->ops=ops;
     peer->intf_hr_len=header;
     adapter.callbacks=saved;
+#ifdef ORCHARD_PEER_PASS
+    printf("Peer whole pass: %u resumed, 22 refused, no stale publication reuse. Host only.\n",2*RingSize);
+#elif defined(ORCHARD_PEER_FULL_RX)
+    printf("Peer whole pass: %u held frames lost after republication. Host only.\n",2*RingSize);
+#endif
 #ifdef ORCHARD_PEER_TX_YIELD
     printf("Peer TX yield: %u resumed, 7 stale or blocked frames discarded. Host only.\n",peer_tx.posted);
 #endif
-    printf("Peer dispatch: WMM drop reproduced, %u refusals, %u posted, two wraps. No card.\n",
-           failed-1+Copied,peer_tx.posted);
+    printf("Peer dispatch: WMM drop reproduced, %u refusals, %u posted, %u wraps. No card.\n",
+           failed-1+Copied,peer_tx.posted,DispatchTurns/RingSize);
 }

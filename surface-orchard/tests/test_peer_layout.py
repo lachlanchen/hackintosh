@@ -84,6 +84,15 @@ class PeerLayoutTests(unittest.TestCase):
         early = {"__ZN15OrchardPeerPort4Turn12addressChildEv",
                  "__ZNK15OrchardPeerPort14attachingChildEP7__ifnet"}
         check_bind_symbols(guarded_child | early, child_id=True, flow=True, **policy)
+        delivery = {"__ZN15OrchardPeerPort8DeliveryC1ERS_b", "__ZN15OrchardPeerPort8DeliveryD1Ev",
+                    "_orchard_follow_completion"}
+        ready = guarded_child | early
+        check_bind_symbols(ready | delivery, child_id=True, flow=True, reply=True, **policy)
+        for symbols, flow, reply in ((guarded_child | delivery, False, True),
+                                     (ready | delivery, True, False), (ready, True, True),
+                                     *((ready | (delivery - {name}), True, True) for name in delivery)):
+            with self.assertRaises(ValueError):
+                check_bind_symbols(symbols, child_id=True, flow=flow, reply=reply, **policy)
         for symbols, flow in [(guarded_child, True), (guarded_child | early, False),
                               *((guarded_child | {one}, True) for one in early)]:
             with self.assertRaisesRegex(ValueError, "early address"):

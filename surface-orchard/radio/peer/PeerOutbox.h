@@ -18,6 +18,10 @@ typedef struct {
     uint8_t bytes[OrchardInMax]; // shared storage, outbound admission still uses OrchardOutMax
 #ifdef ORCHARD_PEER_TX_YIELD
     uint16_t after_tx; /* expected consumer plus one, including ring rollover */
+#ifdef ORCHARD_PEER_PASS
+    uint8_t followed, remote[6], master[6];
+    uint64_t start_ns, end_ns, budget_ns;
+#endif
 #endif
 } orchard_peer_frame_copy;
 
@@ -47,7 +51,7 @@ static inline void orchard_out_close(orchard_outbox *q)
 }
 
 /* Check the exact published agreement, not just addresses or a nominal
- * channel. A later publication never revives an earlier frame. */
+ * channel. No reader can authorize an earlier serial. */
 static inline int orchard_frame_current(orchard_peer_frame_copy *f,orchard_publication *p,
                                         const orchard_peer_registration *r,uint64_t now,int begin)
 {
