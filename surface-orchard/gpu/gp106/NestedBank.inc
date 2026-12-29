@@ -113,6 +113,11 @@ static Result reviewBank(Bytes input,const BankReference &pin,Layout &out) {
 }
 
 #ifndef KERNEL
+bool nestedFixtureAgrees(Bytes input,const BankReference &pin) {
+    Layout l{};
+    return reviewBank(input,pin,l)==Result::layoutOnly;
+}
+
 bool nestedSurvey(Bytes input,NestedCounts &counts) {
     counts={};
     Layout l{};

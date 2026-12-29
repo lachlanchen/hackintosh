@@ -49,8 +49,10 @@ def reviewed(reference, pin, *, bank=False):
     return _reference(reference, pin, bank)[1]
 
 
-def captured_surface(window, reference, pin, count, *, bank=False):
+def captured_surface(window, reference, pin, count, *, bank=False, nested=False):
     """Test the actual aperture against an external reference, never enroll it."""
+    if type(nested) is not bool or type(bank) is not bool or (nested and count != 2):
+        raise ValueError("The nested Surface chain requires exactly two E0 images")
     if type(count) is not int or not 1 <= count <= 5:
         raise ValueError("Expected an independently reviewed E0 count")
     saved, known = window.lstat(), reference.lstat()
@@ -69,17 +71,20 @@ def captured_surface(window, reference, pin, count, *, bank=False):
     # Only the separate host predicate sees the candidate pin on stdin.
     header = struct.pack("<IHH32s", len(data), 0x1c00, count, bytes.fromhex(pin))
     root = Path(__file__).resolve().parents[1]
+    profile = (["-include", root/"gpu/gp106/NestedProfile.hpp"] if nested else
+               ["-DORCHARD_COLD_JOB", "-DORCHARD_COLD_BANK", "-DORCHARD_COLD_SERVICE",
+                "-DORCHARD_COLD_SURFACE", "-DORCHARD_DMEM_WORDS"])
     with tempfile.TemporaryDirectory() as tmp:
         binary = Path(tmp) / "check-capture"
         subprocess.run(["/usr/bin/clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
                         "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-                        "-DORCHARD_COLD_JOB", "-DORCHARD_COLD_BANK", "-DORCHARD_COLD_SERVICE",
-                        "-DORCHARD_COLD_SURFACE", "-DORCHARD_DMEM_WORDS",
+                        *profile,
                         root/"tools/gp106_review_bank.cpp", root/"gpu/gp106/Vbios.cpp",
                         root/"gpu/gp106/BankCatalog.cpp", "-o", binary], check=True, timeout=180)
         subprocess.run([binary], input=header+body, check=True, timeout=30)
+    layout = "Nested Surface" if nested else "Cold Surface"
     return ("Captured 576 KiB match the reference" + (" and its 64 KiB mirror" if bank else "") +
-            ". Cold Surface structure agrees, including both 63/89 block bounds. "
+            f". {layout} structure agrees, including both 63/89 block bounds. "
             "No provenance, hardware capacity or execution inferred. No catalog changes.")
 
 
@@ -144,20 +149,26 @@ if __name__=="__main__":
     source.add_argument("--reference-bank",type=Path,help="Test a repeating 512 KiB expansion ROM against all 576 KiB")
     parser.add_argument("--reference-sha256",required=True)
     parser.add_argument("--captured-window", type=Path, metavar="BOARD.ROM",
-                        help="With --offline-surface: verify the full physical capture and cold layout")
+                        help="With --offline-surface or --offline-nested: verify the full physical capture")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--offline-layout",nargs=2,type=lambda s:int(s,0),metavar=("PRODUCT","COUNT"),
                       help="Only check a saved reference using the reviewed E0 product and bank count")
     mode.add_argument("--offline-surface",type=int,choices=range(1,6),metavar="COUNT",
                       help="Compare the observed Surface structure only; specify the independent E0 bank count")
+    mode.add_argument("--offline-nested",action="store_true",
+                      help="Check the nested two-E0 Surface chain against an independent reference")
     args = parser.parse_args()
-    if args.captured_window is not None and args.offline_surface is None:
-        parser.error("--captured-window requires --offline-surface COUNT")
+    if args.offline_nested and args.captured_window is None:
+        parser.error("--offline-nested requires --captured-window")
+    if args.captured_window is not None and args.offline_surface is None and not args.offline_nested:
+        parser.error("--captured-window requires --offline-surface COUNT or --offline-nested")
     try:
         ref = args.reference_rom or args.reference_bank
         bank = args.reference_bank is not None
         if args.captured_window is not None:
-            print(captured_surface(args.captured_window,ref,args.reference_sha256,args.offline_surface,bank=bank))
+            count = 2 if args.offline_nested else args.offline_surface
+            print(captured_surface(args.captured_window, ref, args.reference_sha256, count,
+                                   bank=bank, nested=args.offline_nested))
         elif args.offline_surface is not None:
             print(offline_layout(ref,args.reference_sha256,0x1c00,args.offline_surface,bank=bank,surface=True))
         elif args.offline_layout:

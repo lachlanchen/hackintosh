@@ -483,6 +483,7 @@ case ${1:-identity} in
     if $nested_copy; then
       "$out/cold-copy-test" --nested
       "$out/cold-copy-test" --nested-copy
+      "$out/cold-copy-test" --nested-fixture | python3 -B tests/gp106_saved.py --nested
     else
       "$out/cold-copy-test" --cold-copy
       if $cold_surface; then

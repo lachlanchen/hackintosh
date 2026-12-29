@@ -993,6 +993,10 @@ int main(int argc, char **argv) {
 #ifdef ORCHARD_NESTED_COPY
     if (argc==2 && !std::strcmp(argv[1],"--nested-copy")) return checkColdCopy();
 #endif
+    if (argc==2 && !std::strcmp(argv[1],"--nested-fixture")) {
+        const auto b=syntheticNested();
+        return std::fwrite(b.data(),1,b.size(),stdout)==b.size() ? 0 : 1;
+    }
     if (argc!=2 || std::strcmp(argv[1],"--nested")) return 77;
     checkNestedDriver();
 #ifdef ORCHARD_NESTED_POLL

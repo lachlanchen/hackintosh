@@ -168,6 +168,9 @@ static void checkNestedDriver() {
     const orchard::firmware::Bytes rom{fixture.data(),fixture.size()};
     Layout l{};
     assert(inspect(rom,l)==Result::layoutOnly && l.primary.bytes==bank && l.extension.offset==bank);
+    assert(nestedFixtureAgrees(rom,nestedCatalog));
+    const auto full=fixturePin(fixture,0x90000,true);
+    assert(nestedFixtureAgrees(rom,full));
     NestedCounts stats{};
     assert(nestedSurvey(rom,stats) && stats.codeBlocks==63 && stats.initialWords==324 &&
            stats.tableWords==365 && stats.scriptWords==4982 && stats.skippedBytes==60 && stats.finalPadding==40);
@@ -227,6 +230,8 @@ static void checkNestedDriver() {
     for (unsigned off=0;off<fixture.size();off+=4096) {
         auto b=fixture;
         b[off+4095]^=1;
+        const orchard::firmware::Bytes stale{b.data(),b.size()};
+        assert(!nestedFixtureAgrees(stale,nestedCatalog) && !nestedFixtureAgrees(stale,full));
         Trace bad;
         assert(di::replay({b.data(),b.size()},false,first,bad)==di::Result::invalidImage && !bad.count);
     }
@@ -234,6 +239,11 @@ static void checkNestedDriver() {
     auto reject=[](const Buffer &b) {
         NestedCounts refused{1,1,1,1,1,1};
         assert(!nestedSurvey({b.data(),b.size()},refused) && !refused.codeBlocks && !refused.scriptWords);
+        const orchard::firmware::Bytes bad{b.data(),b.size()};
+        assert(!nestedFixtureAgrees(bad,nestedCatalog));
+        if (b.size()==0x90000)
+            for (unsigned span:{0x80000u,0x90000u})
+                assert(!nestedFixtureAgrees(bad,fixturePin(b,span,true)));
     };
     auto repair=[](Buffer &b) {
         checksum(b,bit,12);

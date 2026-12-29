@@ -41,6 +41,8 @@ struct NestedCounts {
     uint32_t codeBlocks, initialWords, tableWords, scriptWords, skippedBytes, finalPadding;
 };
 bool nestedSurvey(firmware::Bytes, NestedCounts &);
+// Host-only predicate. Never export a programmable layout to the caller.
+bool nestedFixtureAgrees(firmware::Bytes, const BankReference &);
 #endif
 #elif defined(ORCHARD_COLD_SURFACE)
 // Never interpret a generic pin as consent for a different board layout.

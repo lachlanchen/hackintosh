@@ -5848,6 +5848,32 @@ version and recalculating both the checksum and pin still failed.
 The cold service object matched 322 imports. This did not test an
 actual board image, installed memory capacity or NVIDIA computation.
 
+#### Comparing a saved nested window
+
+The generic cold Surface reader assumes a different image order.
+For the [nested chain](#nested-surface-devinit) the host tool has a
+separate explicit mode, with exactly two E0 images. It never falls
+back to the other parser after a rejection.
+
+```sh
+python3 -B tools/compare_board.py --offline-nested --captured-window "$BOARD" \
+  --reference-bank "$INDEPENDENT_BANK" --reference-sha256 "$REVIEWED_SHA256"
+```
+
+Use `--reference-rom` instead for an independent 576 KiB reference.
+The capture, reference and pin have the same requirements as above.
+The host-only reader checks the complete window with the same
+[nested structural checks](../gpu/gp106/NestedBank.inc) as the
+driver. It returns only agreement, not a parsed program, and cannot
+authorize an upload. A matching reference must come from outside the
+capture. Do not use two copies from the same acquisition.
+
+The [generated comparison](../tests/gp106_saved.py) exercises the
+compiled reader with both lengths, the wrong chain and a changed B
+version with repaired checksums and recomputed pin. The nested
+catalog remains empty. No independent board reference or successful
+execution on a GPU is implied.
+
 #### Transfer coverage at the Surface bounds
 
 The physical One result estimated **63 instruction and 89 data

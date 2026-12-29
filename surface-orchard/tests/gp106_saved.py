@@ -1,4 +1,5 @@
 """Verify the small host reader using only the cold-service build's generated fixture."""
+from hashlib import sha256
 from pathlib import Path
 import struct
 import subprocess
@@ -47,5 +48,47 @@ def check(fixture):
     print("Saved board reader: 8 structural matches, 11 refusals. Generated data only.")
 
 
+def nested(fixture):
+    from compare_board import captured_surface
+    if len(fixture) != BOARD_BYTES or fixture[:65536] != fixture[0x80000:]:
+        raise ValueError("Missing generated nested fixture")
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b = Path(tmp)/"capture", Path(tmp)/"reference"
+        a.write_bytes(fixture)
+        a.chmod(0o600)
+        for bank in (True, False):
+            data = fixture[:0x80000] if bank else fixture
+            b.write_bytes(data)
+            pin = sha256(data).hexdigest()
+            report = captured_surface(a, b, pin, 2, bank=bank, nested=True)
+            if "Nested Surface" not in report or pin in report:
+                raise ValueError("Missing nested capture match")
+
+        def refuse(use_nested):
+            try:
+                captured_surface(a, b, sha256(b.read_bytes()).hexdigest(), 2, nested=use_nested)
+            except subprocess.CalledProcessError as error:
+                if error.returncode == 77:
+                    return
+                raise
+            raise ValueError("Wrong chain or conflicting version accepted")
+
+        refuse(False)  # Never reinterpret this as the EFI-first layout.
+        changed = bytearray(fixture)
+        changed[400] ^= 1
+        last = 121*512 - 1
+        changed[last] = (changed[last] - sum(changed[:last+1])) & 255
+        changed[0x80000:] = changed[:65536]
+        a.write_bytes(changed)
+        b.write_bytes(changed)
+        refuse(True)
+    print("Nested board reader: generated bank and aperture passed, wrong chain and changed B version refused.")
+
+
 if __name__ == "__main__":
-    check(sys.stdin.buffer.read(BOARD_BYTES + 1))
+    if sys.argv[1:] == ["--nested"]:
+        nested(sys.stdin.buffer.read(BOARD_BYTES + 1))
+    elif len(sys.argv) == 1:
+        check(sys.stdin.buffer.read(BOARD_BYTES + 1))
+    else:
+        raise SystemExit("Expected no arguments or --nested")

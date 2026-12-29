@@ -191,11 +191,29 @@ class SavedRomTests(unittest.TestCase):
                 self.assertEqual(check.kwargs["input"], struct.pack("<IHH32s", len(data), 0x1c00,
                                                                    2, bytes.fromhex(pin)) + window)
                 run.reset_mock()
+                report = local.captured_surface(a, b, pin, 2, bank=mirror, nested=True)
+                self.assertIn("Nested Surface", report)
+                self.assertNotIn(pin, report)
+                build, check = run.call_args_list
+                self.assertIn("-include", build.args[0])
+                self.assertEqual(Path(build.args[0][build.args[0].index("-include")+1]).name, "NestedProfile.hpp")
+                self.assertNotIn("-DORCHARD_COLD_SURFACE", build.args[0])
+                self.assertEqual({Path(x).name for x in build.args[0] if str(x).endswith(".cpp")},
+                                 {"gp106_review_bank.cpp", "Vbios.cpp", "BankCatalog.cpp"})
+                self.assertEqual(check.kwargs["input"], struct.pack("<IHH32s", len(data), 0x1c00,
+                                                                   2, bytes.fromhex(pin)) + window)
+                run.reset_mock()
+                for count in (True, 1, 2.0, 3, 5):
+                    self.assertRaises(ValueError, local.captured_surface, a, b, pin, count,
+                                      bank=mirror, nested=True)
+                self.assertRaises(ValueError, local.captured_surface, a, a, pin, 2, bank=mirror, nested=True)
+                self.assertRaises(ValueError, local.captured_surface, a, b, pin, 2, bank=mirror, nested="yes")
                 for pos in (0, 65535, len(bank)-1, len(bank), len(window)-1):
                     bad = window.copy()
                     bad[pos] ^= 1
                     a.write_bytes(bad)
                     self.assertRaises(ValueError, local.captured_surface, a, b, pin, 2, bank=mirror)
+                    self.assertRaises(ValueError, local.captured_surface, a, b, pin, 2, bank=mirror, nested=True)
                 a.write_bytes(window)
                 for count in (0, True, 6):
                     self.assertRaises(ValueError, local.captured_surface, a, b, pin, count, bank=mirror)

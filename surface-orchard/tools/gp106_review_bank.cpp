@@ -20,7 +20,11 @@ int main() {
     // compare all physical bytes, even for a 512 KiB independent reference.
     const bool complete=std::fread(aperture,1,sizeof(aperture),stdin)==sizeof(aperture) &&
                         std::fgetc(stdin)==EOF && !std::ferror(stdin);
+#ifdef ORCHARD_GP106_NESTED
+    const bool agrees=complete && nestedFixtureAgrees({aperture,sizeof(aperture)},ref);
+#else
     const bool agrees=complete && surfaceFixtureAgrees({aperture,sizeof(aperture)},ref);
+#endif
     std::fill_n(static_cast<volatile uint8_t *>(aperture),sizeof(aperture),uint8_t(0));
     return agrees ? 0 : 77;
 #else
