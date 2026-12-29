@@ -66,6 +66,15 @@ read-only on the Kingston after staging Join. The [registration test](../tests/t
 also covers the station identifiers outside the firmware tree. These
 checks do not retrofit archived manual profiles or prove a cold boot.
 
+For an offline component comparison use `./orchard daily-base --compare`
+with the path to the candidate OC directory. A complete file manifest,
+not a directory name or a picker label, selects a reviewed automatic
+desktop. On December 29 this check matched the internal reference,
+Native, Work, Host, Wake and Join. A missing HS06 mapping, typing
+driver or GTX trial payload in a modern profile fails the comparison.
+The [actual Join controller check](NVIDIA-RESEARCH.md#wake-and-join)
+is separate from these file checks.
+
 ## Wake
 
 **First physical boot, December 29, 24G720.** The owner confirmed

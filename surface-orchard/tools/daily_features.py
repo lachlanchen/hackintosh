@@ -7,12 +7,15 @@ from check_defaults import NORMAL_TREE
 from daily_base import NAME, verify
 from review_normal_native import NAMES
 from review_normal_video import private_folder
-from stage_daily import fingerprint
+from stage_daily import check_daily_devices, direct_profiles, fingerprint
 from stage_devices import WLAN
 from stage_front_id import CIO2
 from stage_lab import IGPU
 from stage_native import NATIVE, NORMAL_START, START, TREE
 from usb_gpu_visibility import inventory
+from surface_bluetooth import BUNDLE as HOST_BT
+
+INDEPENDENT="orchard,independent-station"
 
 
 def snapshot(folder):
@@ -49,7 +52,8 @@ def compare(reference,candidate,*,usb):
         return plistlib.dumps(a)==plistlib.dumps(b)
 
     def group(names):
-        rows=cfg.get("Kernel",{}).get("Add")
+        kernel=cfg.get("Kernel")
+        rows=kernel.get("Add") if isinstance(kernel,dict) else None
         if not isinstance(rows,list) or not all(isinstance(r,dict) for r in rows):
             return False
         def selected(records):
@@ -74,20 +78,47 @@ def compare(reference,candidate,*,usb):
         touch+=("OrchardStockHID.kext",)
     if not usb:
         station,camera=NAMES[station],NAMES[camera]
+    direct=INDEPENDENT in expected["DeviceProperties"]["Add"][WLAN]
+    bluetooth=("BlueToolFixup.kext","USBPorts.kext")
+    if direct:
+        bluetooth+=(HOST_BT,)
     checks={
         "Automatic Marvell station and combo firmware":
             same("DeviceProperties","Add",WLAN) and group((station,)),
         "Dual RGB camera":same("DeviceProperties","Add",CIO2) and group((camera,)),
-        "Bluetooth and USB support files":group(("BlueToolFixup.kext","USBPorts.kext")),
+        "Bluetooth and USB support files":group(bluetooth) and (not direct or same("NVRAM")),
         "Surface touch, input and serial dependencies":group(touch),
         "Independent adapter drivers":group(("RtWlanU.kext","RtWlanU1827.kext")),
-        "Daily GPU and memory mapping policy":same("ACPI") and same("NVRAM") and
+        "GPU and memory mapping policy":same("ACPI") and same("NVRAM") and
             same("DeviceProperties","Add",IGPU) and
-            same("Kernel","Quirks") and same("DeviceProperties","Delete"),
+            same("Kernel","Quirks") and same("DeviceProperties","Delete") and
+            (not direct or group(("OrchardGP106Qualification.kext",))),
         "Five-second picker and loader policy":same("Misc","Boot") and same("Misc","Security") and same("UEFI"),
         "Full recorded configuration and payload":files==pins,
     }
     return checks
+
+
+def desktop_reference(candidate):
+    """Select by the complete manifest, never by a volume label or .cfg name."""
+    profiles=direct_profiles()
+    names=tuple(profiles)
+    if "host" not in names:
+        raise ValueError("Missing reviewed HS06 baseline")
+    pins=names[names.index("host"):]
+    digest=fingerprint(candidate[1])
+    matches=[name for name in pins if profiles[name][1]==digest]
+    if len(matches)>1:
+        raise ValueError("Ambiguous automatic desktop profile")
+    # An unrecognized build gets a useful component diff, never a pass.
+    name=matches[0] if matches else pins[-1]
+    trial,pin,_=profiles[name]
+    reference=snapshot(trial.profile)
+    if (trial.slug!=name or fingerprint(reference[1])!=pin or
+            reference[0]["DeviceProperties"]["Add"][WLAN].get(INDEPENDENT)!=b"\1"):
+        raise ValueError("Unverified automatic desktop reference")
+    check_daily_devices(name,reference[1])
+    return reference,name+".cfg (automatic USB desktop, not an internal EFI)"
 
 
 def audit(folder):
@@ -100,27 +131,30 @@ def audit(folder):
     except (KeyError,TypeError):
         print("No complete daily station configuration. Not an automatic Wi-Fi profile.")
         return 77
-    if START in markers and NORMAL_START in markers:
-        print("Conflicting USB and internal station markers. Do not boot this candidate.")
+    if sum(key in markers for key in (START,NORMAL_START,INDEPENDENT))!=1:
+        print("Missing or conflicting station markers. Do not boot this candidate.")
         return 77
-    usb=START in markers
-    if usb:
-        root=NATIVE.profile
+    usb=NORMAL_START not in markers
+    if INDEPENDENT in markers:
+        reference,title=desktop_reference(candidate)
     else:
-        daily=private_folder()/NAME
-        verify(daily)
-        root=daily/"EFI/OC"
-    reference=snapshot(root)
-    if fingerprint(reference[1])!=(TREE if usb else NORMAL_TREE):
-        raise ValueError("Unverified daily reference")
-    title="native.cfg (USB)" if usb else "ordinary internal macOS"
-    if usb:
+        if usb:
+            root=NATIVE.profile
+        else:
+            daily=private_folder()/NAME
+            verify(daily)
+            root=daily/"EFI/OC"
+        reference=snapshot(root)
+        if fingerprint(reference[1])!=(TREE if usb else NORMAL_TREE):
+            raise ValueError("Unverified daily reference")
+        title="native.cfg (USB)" if usb else "ordinary internal macOS"
+    if START in markers:
         from stage_work import HID, project
         if any(name.startswith(HID+"/") for name in candidate[1]):
             files,encoded=project((root/"config.plist").read_bytes(),reference[1])
             reference=plistlib.loads(encoded),files
             title="work.cfg (automatic station and typing guard)"
-    elif any(name.startswith("Kexts/BigSurfaceHIDDriver.kext/") for name in candidate[1]):
+    elif not usb and any(name.startswith("Kexts/BigSurfaceHIDDriver.kext/") for name in candidate[1]):
         from normal_typing import candidate as guarded
         files,encoded=guarded((root/"config.plist").read_bytes(),reference[1])
         reference=plistlib.loads(encoded),files

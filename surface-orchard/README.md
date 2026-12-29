@@ -37,7 +37,10 @@ The owner confirmed Wi-Fi and Bluetooth. On restart the Marvell station
 passed interface-bound HTTPS on channel 44, Apple Bluetooth was powered,
 and both color cameras were registered on demand. Two desktops
 [froze](docs/references/STALLS.md#join-desktop). Do not repeat the
-Join peer request; the launcher now blocks it. Join and
+Join peer request; the launcher now blocks it. An independent
+[GTX power-controller measurement](docs/NVIDIA-RESEARCH.md#wake-and-join)
+returned 64 KiB each for instruction and data storage. The station
+still passed HTTPS afterwards. This is **not** a CUDA run. Join and
 Wake remain USB trials on the original private media, not replacements
 for the internal loader.
 

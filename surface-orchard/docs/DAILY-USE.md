@@ -1,8 +1,9 @@
 # Surface Orchard daily-use checkpoint
 
 **December 29 update:** On [Wake](FUSION.md#wake), both native Wi-Fi and
-Bluetooth worked after boot. [Join](FUSION.md#join) inherits this startup;
-its [new files](#join-files) are verified on disk only. On [Host](FUSION.md#host), Bluetooth recovered
+Bluetooth worked after boot. [Join](FUSION.md#join) also passed the
+[radio startup checks](#join-files) on hardware. Do not repeat its
+[peer request](references/STALLS.md#join-desktop). On [Host](FUSION.md#host), Bluetooth recovered
 on the same boot and Wi-Fi passed traffic. Check [Host startup](#host-bluetooth)
 separately from the older plain boot. On Port, native Wi-Fi was on
 before login and passed bound HTTPS. Bluetooth was off. Both enhanced
@@ -153,6 +154,11 @@ Both enhanced RGB formats registered in Camera 14. This is not a fresh
 headset, camera-stream or video-call test. The complete internal and
 Kingston startup check passed with the EFI mounted read-only; the EFI
 was then unmounted. This did not boot or modify the internal loader.
+
+After the attended [GTX capacity check](NVIDIA-RESEARCH.md#wake-and-join)
+on a fresh Join desktop, Marvell HTTPS still passed and Bluetooth was
+powered. Neither this check nor opening the camera is required for
+normal radio startup. Keep both sensors off until a client opens them.
 
 On the first physical Wake boot, native Wi-Fi powered on, joined on
 channel 44 and returned HTTP 200 through the Marvell interface. The

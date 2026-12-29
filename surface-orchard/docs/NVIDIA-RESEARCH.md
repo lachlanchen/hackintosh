@@ -4805,7 +4805,7 @@ only CPUCTL bit 4. PCI release passed. The cached report was identical.
 This is a change between observations, not a measurement of instruction
 execution or the time required for initialization.
 
-The next [Join](FUSION.md#join) build uses
+The [Join](FUSION.md#join) build uses
 `bash scripts/build_gp106.sh power-limits`. On a stable isolated
 HALT_INTR condition the [status reader](../gpu/gp106/PmuCapacity.hpp)
 checks GP106 [IRQSTAT](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_pwr_gp106.h#L69-L76)
@@ -4819,10 +4819,25 @@ byte for byte, with 326 imports. The host tests covered the interrupt
 matrix, 1,469 interrupted status accesses, 113 device losses and 1,808
 clock reversals. No second physical measurement on Wake.
 
-The private board readback still estimates 63 IMEM and 89 DMEM blocks
-for the programs. Neither the estimated sizes nor the repeated board
-data is a trusted independent reference. No CUDA runtime enumeration,
-GPU computation, training or NVML result.
+**Join, December 29, 24G720.** The initial thermal check stopped before
+a request. On the subsequent attended check the actual GP106 passed
+identity, host memory release and the cold marker. Both memories were
+scrubbing on the first register pair. At the second pair, 1,165
+microseconds later, the halt flag was set with no pending IRQ. Both
+IMEM and DMEM reported **256 blocks of 256 bytes** (64 KiB each).
+The lease released PCI; the cached report agreed. No further device
+request was made. The PCI summary reported Gen 3 x4. A post-check
+bound to the Marvell interface returned HTTP 200 and Apple Bluetooth
+remained powered.
+
+The private board readback estimates 63 IMEM and 89 DMEM blocks for
+the programs. The two measured capacities clear these lower bounds.
+Neither a capacity match nor a halt flag proves that the controller
+is safe to program. The repeated board data is not an independent
+firmware reference. No firmware was read or executed by this check.
+Local preflight accepted the sm_61 cubin but found no macOS CUDA driver
+library. No CUDA runtime enumeration, GPU computation, training or
+NVML result. Do not repeat this measurement to look for execution.
 
 ##### Original status reader
 

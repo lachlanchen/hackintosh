@@ -2,6 +2,7 @@ from contextlib import redirect_stdout
 from copy import deepcopy
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 import plistlib
 import sys
 import tempfile
@@ -31,6 +32,50 @@ def profile(usb):
 
 
 class FeatureTests(unittest.TestCase):
+    def test_automatic_profile_does_not_fall_through_to_internal_or_work(self):
+        cfg,files=profile(True)
+        cfg["DeviceProperties"]["Add"][features.WLAN]={features.INDEPENDENT:b"\x01"}
+        for kext in (features.HOST_BT,"OrchardGP106Qualification.kext","BigSurfaceHIDDriver.kext"):
+            cfg["Kernel"]["Add"].append(dict(BundlePath=kext,Enabled=True))
+            files["Kexts/"+kext+"/Contents/Info.plist"]="pin"
+        references={name:(cfg,files | {"config.plist":"cfg","radio":name})
+                    for name in ("host","wake","join","next")}
+        profiles={name:(SimpleNamespace(slug=name,profile=Path(name)),features.fingerprint(ref[1]),None)
+                  for name,ref in references.items()}
+        folder=Path("not-the-profile-name").absolute()
+        def snapshot(path):
+            return candidate if path==folder else references[path.name]
+        with (patch.object(features,"direct_profiles",return_value=profiles),
+              patch.object(features,"check_daily_devices") as guard,
+              patch.object(features,"snapshot",side_effect=snapshot),
+              patch.object(features,"inventory",side_effect=lambda _:candidate[1]),
+              patch.object(features,"private_folder",side_effect=AssertionError),
+              redirect_stdout(StringIO()) as logs):
+            for name,candidate in references.items():
+                logs.seek(0)
+                logs.truncate()
+                self.assertEqual(features.audit(folder),0)
+                guard.assert_called_with(name,candidate[1])
+                self.assertIn(name+".cfg",logs.getvalue())
+            for bundle,reason in ((features.HOST_BT,"Bluetooth"),("OrchardGP106Qualification.kext","GPU"),
+                                  ("BigSurfaceHIDDriver.kext","Surface touch"),("MarvellW8897Kext.kext","Automatic")):
+                logs.seek(0)
+                logs.truncate()
+                candidate=deepcopy(references["next"])
+                candidate[1].pop("Kexts/"+bundle+"/Contents/Info.plist")
+                self.assertEqual(features.audit(folder),77)
+                self.assertIn("CHECK: "+reason,logs.getvalue())
+            for key in (features.START,features.NORMAL_START):
+                candidate=deepcopy(references["join"])
+                candidate[0]["DeviceProperties"]["Add"][features.WLAN][key]=True
+                self.assertEqual(features.audit(folder),77)
+            candidate=deepcopy(references["join"])
+            candidate[0]["NVRAM"]["WriteFlash"]=True
+            self.assertEqual(features.audit(folder),77)
+            candidate=references["join"]
+            profiles["host"]=(profiles["host"][0],profiles["join"][1],None)
+            self.assertRaisesRegex(ValueError,"Ambiguous",features.audit,folder)
+
     def test_both_layouts_pin_the_payload_and_all_feature_groups(self):
         for usb in (True,False):
             reference=profile(usb)
