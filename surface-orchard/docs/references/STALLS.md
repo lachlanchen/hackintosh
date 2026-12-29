@@ -1,5 +1,45 @@
 # Intermittent stalls on Surface Book 2
 
+## Join desktop
+
+**December 29, 2026, local time, 24G720.** The first Join desktop
+froze according to the owner. The last saved peer-client event found
+was an observer at 16:20:17; the inspected kernel log stopped at
+16:20:25. The next boot began at 16:22:10. No matching submission
+record, panic, watchdog report, GPU restart or APFS read fault was
+found in the surviving evidence. Missing final events cannot establish
+which operation was running when the machine stopped responding.
+Spotlight document-ID messages are not APFS data hash failures.
+
+On restart, Apple Bluetooth verified, the native station passed HTTPS
+and the two cameras were registered. A file-provider CPU report and a
+later thermal limit occurred on the **new** boot. Neither attributes
+the earlier stall. The attended test stopped on the thermal limit
+before issuing any hardware request on that attempt. Leave thermal protection enabled.
+
+**Second stall.** Later temperature samples fell to 82-84 C. A fresh
+attended check completed the media, channel, service, graphics, thermal
+and identity checks. The owner saw the local alert, selected **Start
+Once** and reported a freeze. Only `prompt` survived at 17:18:22.
+The retained kernel log ends at 17:18:06, **before** the observed
+prompt. There is no reliable last kernel call. In particular, the
+absence of `confirmed` or `submitting` after a forced restart does
+not exclude an actual submission. Do not repeat the Join request.
+
+The third boot started at 17:23:59. The station again passed bound HTTPS
+on 44, Bluetooth powered up, the camera extension was registered, and
+the typing guard and touch client were present. The peer service saw
+the station but reported a missing capability 33.196 seconds later;
+no AWDL interface was present. No GTX result, transfer or IR frame
+was established by these checks.
+
+The peer command now syncs an ordered `preflight` record under the private
+station directory. It records only completed checks. The separate
+`progress` file belongs to the signed client's request path. A timeout
+at `prompt` is not an AWDL pairing failure. A truncated record, a
+missing result after `submitting`, or a changed record is not permission
+to replay the request. Never publish either directory or user logs.
+
 ## Bluetooth system file
 
 **Update:** After First Aid, the separately mounted System volume passed

@@ -23,22 +23,26 @@ MDS = "system/com.apple.metadata.mds"
 SERVICES = (MDS + ".index", MDS)
 
 
-def identify(rows, pair):
-    # Persistent identity is independent of disk numbering. The short-lived
-    # IORegistry IDs additionally detect a remove/reinsert during the action.
+def service_ids(rows, names):
     entries = []
-    for item in pair:
-        name = item["DeviceNode"][5:]
+    for name in names:
         ids = {r.get("IORegistryEntryID") for r in rows if isinstance(r, dict)
                and r.get("BSD Name") == name}
         require(len(ids) == 1 and all(type(i) is int and i > 0 for i in ids), "Ambiguous media service")
         entries.append((name, ids.pop()))
+    return tuple(entries)
+
+
+def identify(rows, pair):
+    # Persistent identity is independent of disk numbering. The short-lived
+    # IORegistry IDs additionally detect a remove/reinsert during the action.
+    entries = service_ids(rows, (item["DeviceNode"][5:] for item in pair))
     tree = plistlib.loads(subprocess.check_output(
         ["/usr/sbin/ioreg", "-alrn", "DataTraveler 3.0"], timeout=12))
     marker = usb_fingerprint(tree, entries[0][0]).encode("ascii")
     for item in pair:
         marker += UUID(item["VolumeUUID"]).bytes
-    return hashlib.sha256(marker).digest(), tuple(entries)
+    return hashlib.sha256(marker).digest(), entries
 
 
 def pin(path, marker, *, remember):
@@ -87,8 +91,31 @@ def spotlight_pid(name):
     return None
 
 
-def release(device, recheck):
-    require(re.fullmatch(r"disk[0-9]+(?:s1)?", device), "Invalid device name")
+def wait_for_release(pids):
+    """Check exit of the original two processes, not the names of their replacements."""
+    waiting = set(pids)
+    require(len(waiting) == 2 and all(type(pid) is int and pid > 1 for pid in waiting),
+            "Ambiguous Spotlight processes")
+    deadline = time.monotonic() + 5
+    for _ in range(251):
+        for pid in tuple(waiting):
+            try:
+                os.kill(pid, 0)  # Existence probe. No signal is delivered.
+            except ProcessLookupError:
+                waiting.remove(pid)
+            except PermissionError:
+                pass  # Alive, owned by the system.
+        if time.monotonic() >= deadline:
+            break
+        if not waiting:
+            return
+        time.sleep(0.02)
+    raise ValueError("Spotlight still releasing the volume. No unmount retry.")
+
+
+def release(device, recheck, entries):
+    names = tuple(name for name, _ in entries)
+    require(re.fullmatch(r"disk[0-9]+(?:s1)?", device) and device in names, "Invalid device name")
     result = admin(DISK, "unmount", device)
     if not result.returncode:
         return
@@ -99,13 +126,28 @@ def release(device, recheck):
     require(match, "Normal unmount declined. Close files or unlock the Mac. No force unmount.")
     pids = tuple(map(spotlight_pid, SERVICES))
     require(all(pids) and int(match[1]) in pids, "Not a confirmed Spotlight hold")
-    recheck()
+    top = recheck()
     print("Spotlight holds this volume. Requesting one graceful indexing service restart.", flush=True)
     try:
         for name in SERVICES:
             require(admin(LAUNCH, "kill", "SIGTERM", name).returncode == 0, "Spotlight did not accept restart")
-        time.sleep(0.25)
-        require(not admin(DISK, "unmount", device).returncode, "Mount still busy. No further attempts.")
+        wait_for_release(pids)
+        # A reinserted stick can reuse the same BSD node and volume UUID.
+        require(service_ids(media.registry(), names) == entries, "Media replaced during Spotlight release")
+        if device.endswith("s1"):
+            # A second diskutil negotiation can outlive Spotlight's restart.
+            # Only the already authenticated, visible FAT volume may use the
+            # ordinary (never forced) BSD unmount. Its kernel busy check stays.
+            require(top and top.get("DeviceNode") == "/dev/" + device and
+                    top.get("Internal") is False and top.get("BusProtocol") == "USB" and
+                    top.get("FilesystemType") == "msdos" and media.status(top) == "writable",
+                    "Kingston mount changed. No unmount.")
+            result = admin("/sbin/umount", top["DeviceNode"])
+        else:
+            result = admin(DISK, "unmount", device)
+        if result.returncode:
+            reason = "busy" if "busy" in (result.stdout + result.stderr).lower() else "declined"
+            raise ValueError(f"Normal unmount {reason}. No further attempts.")
     finally:
         for name in reversed(SERVICES):
             if not spotlight_pid(name):
@@ -126,12 +168,14 @@ def same(expected):
 
 def separate(expected, first):
     def unchanged():
-        require(plan(same(expected)) == first, "Mount state changed before unmount")
+        pair = same(expected)
+        require(plan(pair) == first, "Mount state changed before unmount")
+        return pair[first]
 
     usb, root = (name for name, _ in expected[1])
     unchanged()
     try:
-        release((usb, root)[first], unchanged)
+        release((usb, root)[first], unchanged, expected[1])
         # Disk Arbitration can release both filesystems in one operation.
         # If only the stick was released, check the exposed volume anew.
         pair = same(expected)
@@ -143,7 +187,7 @@ def separate(expected, first):
                         == "/volumes/ubuntu" and media.status(pair[1]) in READY, "Unexpected underlying mount")
             exposed()
             if media.status(pair[1]) == "writable":
-                release(root, exposed)
+                release(root, exposed, expected[1])
     finally:
         # Do not assume either BSD node is still ours after a failure.
         failed = False

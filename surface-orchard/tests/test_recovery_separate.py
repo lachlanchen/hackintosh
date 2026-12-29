@@ -21,6 +21,7 @@ class Separate(unittest.TestCase):
         self.addCleanup(stack.close)
         self.admin = stack.enter_context(patch.object(fix, "admin", return_value=result()))
         stack.enter_context(patch.object(fix.time, "sleep"))
+        self.probe = stack.enter_context(patch.object(fix.os, "kill", side_effect=ProcessLookupError))
         self.usb = {"DeviceNode": "/dev/disk5s1", "MountPoint": "/Volumes/ubuntu",
                     "VolumeUUID": "00000000-0000-0000-0000-000000000041"}
         self.root = {"DeviceNode": "/dev/disk2", "MountPoint": "/Volumes/Ubuntu",
@@ -29,6 +30,7 @@ class Separate(unittest.TestCase):
         self.rows = [{"BSD Name": d["DeviceNode"][5:], "IORegistryEntryID": i}
                      for i, d in enumerate(self.pair, 1)]
         stack.enter_context(patch.object(fix.media, "scan", return_value=(self.rows, self.pair)))
+        self.registry = stack.enter_context(patch.object(fix.media, "registry", return_value=self.rows))
         stack.enter_context(patch.object(fix.subprocess, "check_output", return_value=plistlib.dumps([])))
         self.fingerprint = stack.enter_context(patch.object(fix, "usb_fingerprint", return_value="test"))
         self.expected = fix.identify(self.rows, self.pair)
@@ -153,13 +155,13 @@ class Separate(unittest.TestCase):
         check = Mock()
         with patch.object(fix, "spotlight_pid", side_effect=[30, 59]):
             self.admin.return_value = hold
-            self.assertRaises(ValueError, fix.release, "disk2", check)
+            self.assertRaises(ValueError, fix.release, "disk2", check, self.expected[1])
             check.assert_not_called()
             self.admin.assert_called_once()
         self.admin.reset_mock()
         self.admin.side_effect = [hold, result(), result(), result(1), result()]
         with patch.object(fix, "spotlight_pid", side_effect=[30, 58, None, 62, 62, 61]):
-            self.assertRaises(ValueError, fix.release, "disk2", check)
+            self.assertRaises(ValueError, fix.release, "disk2", check, self.expected[1])
         check.assert_called_once()
         self.assertEqual(self.admin.call_args_list, [
             call(fix.DISK, "unmount", "disk2"),
@@ -167,3 +169,52 @@ class Separate(unittest.TestCase):
             call(fix.LAUNCH, "kill", "SIGTERM", fix.MDS),
             call(fix.DISK, "unmount", "disk2"),
             call(fix.LAUNCH, "kickstart", fix.MDS)])
+
+    def test_wait_for_both_original_processes_without_signalling_or_polling_after_exit(self):
+        polls = {30: 0, 58: 0}
+
+        def check(pid, signal):
+            self.assertEqual(signal, 0)
+            polls[pid] += 1
+            if polls[pid] >= {30: 75, 58: 4}[pid]:
+                raise ProcessLookupError
+            if pid == 30:
+                raise PermissionError
+
+        self.probe.side_effect = check
+        fix.wait_for_release((30, 58))
+        self.assertEqual(polls, {30: 75, 58: 4})
+        self.assertRaises(ValueError, fix.wait_for_release, (30, 30))
+        self.probe.side_effect = PermissionError
+        with patch.object(fix.time, "monotonic", side_effect=[0, 5]):
+            self.assertRaisesRegex(ValueError, "still releasing", fix.wait_for_release, (30, 58))
+        self.admin.assert_not_called()
+
+    def test_only_verified_visible_usb_may_use_plain_umount(self):
+        hold = result(1, "dissented by PID 58 (/System/Library/Frameworks/CoreServices.framework/"
+                         "Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds)")
+        self.usb.update(Internal=False, BusProtocol="USB", FilesystemType="msdos")
+        for changed in (None, "hidden", "replacement", "internal", "other-fs", "busy", "reinserted", "removed"):
+            with self.subTest(changed=changed), patch.object(fix, "spotlight_pid",
+                    side_effect=lambda job: 58 if job == fix.MDS else 30):
+                self.top = 1 if changed == "hidden" else 0
+                item = self.usb
+                if changed == "replacement":
+                    item = item | {"DeviceNode": "/dev/disk6s1"}
+                if changed == "internal":
+                    item = item | {"Internal": True}
+                if changed == "other-fs":
+                    item = item | {"FilesystemType": "apfs"}
+                self.registry.return_value = self.rows
+                if changed == "reinserted":
+                    self.registry.return_value = [self.rows[0] | {"IORegistryEntryID": 9}, self.rows[1]]
+                if changed == "removed":
+                    self.registry.return_value = self.rows[:1]
+                self.admin.reset_mock()
+                self.admin.side_effect = [hold, result(), result(), result(int(changed == "busy"))]
+                if changed is None:
+                    fix.release("disk5s1", lambda: item, self.expected[1])
+                else:
+                    self.assertRaises(ValueError, fix.release, "disk5s1", lambda: item, self.expected[1])
+                self.assertEqual(self.admin.call_args_list[3:],
+                                 [call("/sbin/umount", "/dev/disk5s1")] if changed in (None, "busy") else [])

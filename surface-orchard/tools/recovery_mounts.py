@@ -55,9 +55,13 @@ def status(info):
     return "read-only" if os.statvfs(path).f_flag & os.ST_RDONLY else "writable"
 
 
-def scan():
-    rows = plistlib.loads(subprocess.check_output(
+def registry():
+    return plistlib.loads(subprocess.check_output(
         ["/usr/sbin/ioreg", "-a", "-r", "-c", "IOMedia", "-d", "1"], timeout=12))
+
+
+def scan():
+    rows = registry()
     return rows, devices(rows)
 
 

@@ -13,6 +13,26 @@ from peer_start import auto, ir, state
 
 
 class RequestRecord(unittest.TestCase):
+    def test_preflight_keeps_last_check_separate_from_submission(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp).resolve()
+            with request.preflight(parent) as (directory, mark):
+                self.assertEqual(directory.parent, parent)
+                mark("observer")
+                mark("recovery")
+                self.assertRaisesRegex(ValueError, "step", mark, "client")
+            path = directory / "preflight"
+            self.assertEqual(path.read_bytes(), b"observer\nrecovery\n")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertFalse((directory / "progress").exists())
+            with request.preflight(parent) as (other, mark):
+                original = other / "preflight"
+                mark("observer")
+                original.unlink()
+                original.symlink_to(path)
+                self.assertRaisesRegex(ValueError, "Changed", mark, "recovery")
+            self.assertEqual(path.read_bytes(), b"observer\nrecovery\n")
+
     @unittest.skipUnless(sys.platform == "darwin" and request.os.getuid(), "non-root macOS file checks")
     def test_record_fd_has_private_file_identity(self):
         src = Path(__file__).resolve().with_name("peer_request_record.c")
@@ -58,14 +78,45 @@ class RequestRecord(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(request.subprocess, "run", side_effect=record) as invoke:
             parent = Path(tmp).resolve()
             for step,rc,expected in ((b"bound\npaired\n",0,0),(b"bound\npaired\n",77,77),(b"prepared\n",0,77)):
-                self.assertEqual(request.recorded_start(parent,"helper"), expected)
+                with request.preflight(parent) as (directory, mark):
+                    folder = mark("observer")
+                self.assertEqual(request.recorded_start(directory, "helper", folder=folder), expected)
             step,rc = b"paired\n",0
-            self.assertRaisesRegex(ValueError, "binding", request.recorded_start, parent, "helper")
+            with request.preflight(parent) as (directory, mark):
+                folder = mark("observer")
+            self.assertRaisesRegex(ValueError, "binding", request.recorded_start, directory, "helper", folder=folder)
             self.assertEqual(invoke.call_count, 4)
             self.assertEqual(len(list(parent.glob("station-*/progress"))), 4)
             parent.chmod(0o755)
-            self.assertRaises(ValueError, request.recorded_start, parent, "helper")
+            self.assertRaises(ValueError, request.recorded_start, parent, "helper", folder=folder)
             self.assertEqual(invoke.call_count, 4)
+
+    def test_replacement_before_dispatch_must_not_reach_helper(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(request.subprocess, "run") as invoke:
+            parent = Path(tmp).resolve()
+            with request.preflight(parent) as (directory, mark):
+                folder = mark("observer")
+                directory.rename(parent/"moved")
+                directory.mkdir(mode=0o700)
+                self.assertRaisesRegex(ValueError, "directory", request.recorded_start,
+                                       directory, "client", folder=folder)
+            self.assertFalse((directory/"progress").exists())
+            invoke.assert_not_called()
+
+    def test_cancel_before_submission_is_not_a_driver_failure(self):
+        def client(cmd, *, stdout, timeout):
+            stdout.write(row)
+            return subprocess.CompletedProcess(cmd, 77)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(request.subprocess, "run", side_effect=client):
+            for row in (b"prompt\n", b"prompt\nconfirmed\n", b"prompt\nconfirmed\nsubmitting\n"):
+                with request.preflight(Path(tmp).resolve()) as (directory, mark):
+                    folder = mark("observer")
+                if row.endswith(b"submitting\n"):
+                    self.assertEqual(request.recorded_start(directory, "client", folder=folder), 77)
+                else:
+                    self.assertRaisesRegex(ValueError, "before submission",
+                                           request.recorded_start, directory, "client", folder=folder)
 
 
 class Desktop(unittest.TestCase):
@@ -435,10 +486,12 @@ class Desktop(unittest.TestCase):
     def test_recheck_before_dispatch(self):
         snapshot = (("boot",), "link", "camera", "relay.cfg")
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
+            (root/"private").mkdir(mode=0o700)
             (root/"request-trial").touch()
             passed = subprocess.CompletedProcess([], 0)
-            with (patch.object(request, "HELPERS", root), patch.object(ir, "attend"),
+            with (patch.object(request.lease.base, "ROOT", root),
+                  patch.object(request, "HELPERS", root), patch.object(ir, "attend"),
                   patch.object(request.graphics_health, "trial_check") as graphics,
                   patch.object(request, "reader", return_value="helper"),
                   patch.object(request, "current", return_value=snapshot) as current,
@@ -448,13 +501,20 @@ class Desktop(unittest.TestCase):
                   patch.object(request, "verified_media", return_value=(("usb", "recovery"), "media")),
                   patch.object(request.lease.base, "mounted_identity", return_value="different") as identity,
                   patch.object(request.subprocess, "run", return_value=passed) as run):
-                for old in ("run.cfg", "visit.cfg", "steady.cfg"):
+                for old in ("run.cfg", "visit.cfg", "steady.cfg", "join.cfg"):
                     current.return_value = (*snapshot[:3], old)
                     self.assertRaises(ValueError, request.run, root, start=True)
+                    for local in (True, False):
+                        self.assertRaisesRegex(ValueError, "disabled", request.prompt_helper, "helper",
+                                               profile=old, local=local)
                 dispatch.assert_not_called()
                 run.assert_not_called()
                 current.return_value = snapshot
                 graphics.assert_not_called()
+                with patch.object(request.os, "fsync", side_effect=OSError("sync")):
+                    self.assertRaisesRegex(OSError, "sync", request.run, root, start=True)
+                    dispatch.assert_not_called()
+                    home.assert_not_called()
                 with patch.object(request, "finder_preflight", side_effect=ValueError("powered off")):
                     self.assertRaisesRegex(ValueError, "powered off", request.run, root, start=True, finder=True)
                     graphics.assert_not_called()
@@ -491,7 +551,12 @@ class Desktop(unittest.TestCase):
                 result.assert_called_once_with(snapshot)
                 self.assertEqual(run.call_args_list, [call(["helper"], timeout=12),
                     call([request.ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5)])
-                dispatch.assert_called_once_with(request.lease.base.ROOT / "private", "helper")
+                dispatch.assert_called_once()
+                directory, helper = dispatch.call_args.args
+                self.assertEqual((directory.parent, helper), (root/"private", "helper"))
+                self.assertEqual((directory/"preflight").read_text().splitlines(),
+                                 ["observer", "recovery", "channel", "services", "graphics-thermal",
+                                  "rechecked", "client"])
                 dispatch.return_value = 77
                 self.assertEqual(request.run(root, start=True), 77)
                 result.assert_called_once_with(snapshot)

@@ -2,12 +2,13 @@
 
 ## Join
 
-**Next attended boot, December 29, 24G720.** The Kingston has passed
-readback; Join has not run on the Surface yet. Save work and shut down
-fully. Keep the base, AC, independent network adapter and tested Kingston
-attached. Hold Volume Down while powering on. At GRUB press `c`, type
-`configfile /join.cfg`, press Return, select macOS and sign in promptly.
-No A or T. Leave Camera closed. To return to the previous profile, use
+**Three physical starts, December 29, 24G720.** The original Surface
+reached the desktop three times. See [startup results](DAILY-USE.md#join-files)
+and [the two stalls](references/STALLS.md#join-desktop). Do not repeat
+the Join peer attempt. The launcher allows observation only on this profile.
+
+**Original media only.** Join was selected with `configfile /join.cfg`.
+No A or T. To return to the previous profile, use
 `configfile /wake.cfg`. For internal boot remove the stick while powered off.
 If the display blacks out or a request stalls, stop hardware tests; do not
 replay requests or count a cached result as a new measurement.
@@ -1013,9 +1014,20 @@ holding the two volumes. Never rely on capitalization or a disk number.
   read-only internal mounts and a complete verification. Do not proceed
   on a failed remount or missing disk.
 
-Both default and already-separated paths passed on the real machine.
-Busy holders, replacement media and failure cleanup were tested with
-fixtures. The new command has not been used to cause a live collision.
+On December 29 the mounts overlapped again. A 250 ms delay was too
+short for the original Spotlight processes to drain. After a confirmed
+Spotlight dissent, the repair now waits up to five seconds for **both
+original processes** to exit. It checks the media service IDs again;
+a matching BSD number alone cannot identify a reinserted disk. Only
+the visible, verified removable FAT volume can use an ordinary BSD
+unmount for the retry. A busy volume stays mounted. Internal unmounts
+still go through Disk Utility's command-line tool. The service restart
+is checked even on failure.
+
+The live repair separated the two mounts without force. All 1,042
+recovery files and the two default boot paths passed readback with the
+internal Linux volume read-only. Removal, reuse of the same BSD name,
+busy holders, timeout and failure cleanup were tested with fixtures.
 
 ### Reproduce Run
 

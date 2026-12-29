@@ -32,12 +32,14 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
-**December 29: [Join is ready on the original Kingston](docs/FUSION.md#join).**
-For the next attended test use `configfile /join.cfg` at GRUB, then
-Return. No second key. Its 392 files and the 1,042 recovery files passed
-readback. Keep the charger, base and separate network adapter attached.
-Join is **not** cold-boot verified. Use `configfile /wake.cfg` for the
-previous profile. These commands need the original private media.
+**December 29: [Join, three physical starts](docs/FUSION.md#join).**
+The owner confirmed Wi-Fi and Bluetooth. On restart the Marvell station
+passed interface-bound HTTPS on channel 44, Apple Bluetooth was powered,
+and both color cameras were registered on demand. Two desktops
+[froze](docs/references/STALLS.md#join-desktop). Do not repeat the
+Join peer request; the launcher now blocks it. Join and
+Wake remain USB trials on the original private media, not replacements
+for the internal loader.
 
 **[Wake, physical boot](docs/FUSION.md#wake).** The owner confirmed
 Wi-Fi and Bluetooth working after startup. Bound HTTPS passed. Apple

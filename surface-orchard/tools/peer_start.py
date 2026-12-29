@@ -1,4 +1,5 @@
 """One attended desktop peer request. Merely observing a port never proves delivery."""
+from contextlib import contextmanager
 import fcntl
 import os
 from pathlib import Path
@@ -24,6 +25,14 @@ STEADY_HELPER = "d153281d625de8088d29e6f607fb48262c45f39837692a8488acbe1ff0cf221
 RELAY_HELPER = "a4a58ce855ecdf4f458d3d58abf2d9f14e6002c4d255a56ef333705396558fd9"
 FINDER = Path("/System/Library/CoreServices/Finder.app/Contents/Applications/AirDrop.app")
 BIND_PROFILES = ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg", "join.cfg")
+# A recognized ABI is not permission to run the command. Keep the Join
+# observer, station, cameras and independent GTX status client available.
+START_PROFILES = ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg")
+
+
+def require_start(profile):
+    require(profile in START_PROFILES and profile in BIND_PROFILES,
+            "Peer startup disabled on this profile after desktop stalls. No request sent.")
 
 
 def paired_client(profile, name):
@@ -223,25 +232,66 @@ def read_progress(data, *, relay=False):
     return status.decode("ascii")
 
 
-def recorded_start(parent, helper):
+def private_folder(parent):
     info = parent.lstat()
     require(stat.S_ISDIR(info.st_mode) and parent.resolve(strict=True) == parent and
             info.st_uid == os.getuid() != 0 and not info.st_mode & 0o077, "Need a private local directory")
+    return info
+
+
+@contextmanager
+def preflight(parent):
+    """Record completed checks, separately from the privileged client's submission record."""
+    info = private_folder(parent)
     directory = Path(tempfile.mkdtemp(prefix="station-", dir=parent))
+    folder = private_folder(directory)
+    require(info.st_dev == folder.st_dev, "Unexpected preflight volume")
+    path = directory / "preflight"
+    print(f"Local peer checks: private/{directory.name}/preflight", flush=True)
+    with os.fdopen(os.open(path, os.O_EXCL | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "wb") as out:
+        fd = out.fileno()
+        stages = iter(("observer", "recovery", "channel", "services", "graphics-thermal", "rechecked", "client"))
+        offset = 0
+
+        def mark(name):
+            nonlocal offset
+            require(name == next(stages, None) and name is not None, "Unexpected peer preflight step")
+            item = os.fstat(fd)
+            require(stat.S_ISREG(item.st_mode) and item.st_dev == folder.st_dev and item.st_nlink == 1 and
+                    item.st_uid == os.getuid() and stat.S_IMODE(item.st_mode) == 0o600 and
+                    item.st_size == offset and os.path.samestat(item, path.lstat()) and
+                    os.path.samestat(folder, private_folder(directory)), "Changed peer preflight record")
+            data = (name + "\n").encode("ascii")
+            require(os.write(fd, data) == len(data), "Short peer preflight write")
+            os.fsync(fd)
+            offset += len(data)
+            return folder
+
+        yield directory, mark
+
+
+def recorded_start(directory, helper, *, folder):
+    require(os.path.samestat(folder, private_folder(directory)), "Changed peer preflight directory")
     path = directory / "progress"
     print(f"Local peer record: private/{directory.name}/progress", flush=True)
     with os.fdopen(os.open(path, os.O_EXCL | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "wb") as out:
         before = os.fstat(out.fileno())
-        require(stat.S_ISREG(before.st_mode) and before.st_dev == info.st_dev and before.st_nlink == 1 and
+        require(stat.S_ISREG(before.st_mode) and before.st_dev == folder.st_dev and before.st_nlink == 1 and
+                os.path.samestat(folder, private_folder(directory)) and os.path.samestat(before, path.lstat()) and
                 before.st_uid == os.getuid() and stat.S_IMODE(before.st_mode) == 0o600 and not before.st_size,
                 "Unexpected progress file")
         result = subprocess.run([*ADMIN, helper, "--start-recorded"], stdout=out, timeout=80).returncode
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
         after = os.fstat(f.fileno())
         require(os.path.samestat(before, after) and before.st_mode == after.st_mode and after.st_nlink == 1 and
-                before.st_uid == after.st_uid, "Peer record changed. Do not retry.")
+                before.st_uid == after.st_uid and os.path.samestat(folder, private_folder(directory)),
+                "Peer record changed. Do not retry.")
         step = read_progress(f.read(257), relay=True)
     print("Last observed peer step:", step)
+    # The signed client must persist "submitting" before its first request.
+    # Absence of a confirmed prompt is not a failed AWDL registration.
+    if result == 77 and step in ("prompt", "confirmed"):
+        raise ValueError("Peer check ended before submission. No automatic retry.")
     if result or step != "paired":
         print("No confirmed pairing. Do not repeat on this boot.")
         return 77
@@ -249,7 +299,7 @@ def recorded_start(parent, helper):
 
 
 def prompt_helper(helper, *, local, profile="relay.cfg"):
-    require(profile in BIND_PROFILES, "Unknown peer dialog")
+    require_start(profile)
     if local:
         from device_dialogs import selected
 
@@ -301,25 +351,32 @@ def run(usb=None, *, start=False, finder=False, local=False):
     with (HELPERS / "request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         original = current()
-        require(original[3] in BIND_PROFILES, "Run, Visit and Steady are observation only after desktop stalls")
+        require_start(original[3])
         helper = reader(lease.base.ROOT, original[3])
         require(subprocess.run([helper], timeout=12).returncode == 0,
                 "Need the joined desktop station, AC, Intel panel and separate en1 default route")
-        mounts, pair = verified_media(usb, profile=original[3], live=True)
-        require(air.observe(station_only=True, expected_link=original[1], require_home=True) == 0,
-                "No eligible 20 MHz channel. No peer request sent.")
-        station = original[0]
-        # A visible HCI may still be powered off after a BlueTool timeout.
-        # Avoid graphics/thermal sampling when Finder cannot run this trial.
-        bt = finder_preflight() if finder else None
-        graphics_health.trial_check(station[0])
-        ir.attend()
-        if finder:
-            require(finder_preflight() == bt, "Bluetooth changed during preflight. No peer request sent.")
-        require(current() == original and lease.base.mounted_identity(mounts) == pair and
-                reader(lease.base.ROOT, original[3]) == helper, "Station, helper or recovery drive changed")
-        request = prompt_helper(helper, local=local, profile=original[3])
-        result = recorded_start(lease.base.ROOT / "private", request)
+        with preflight(lease.base.ROOT / "private") as (directory, mark):
+            mark("observer")
+            mounts, pair = verified_media(usb, profile=original[3], live=True)
+            mark("recovery")
+            require(air.observe(station_only=True, expected_link=original[1], require_home=True) == 0,
+                    "No eligible 20 MHz channel. No peer request sent.")
+            mark("channel")
+            station = original[0]
+            # A visible HCI may still be powered off after a BlueTool timeout.
+            bt = finder_preflight() if finder else None
+            mark("services")
+            graphics_health.trial_check(station[0])
+            mark("graphics-thermal")
+            ir.attend()
+            if finder:
+                require(finder_preflight() == bt, "Bluetooth changed during preflight. No peer request sent.")
+            require(current() == original and lease.base.mounted_identity(mounts) == pair and
+                    reader(lease.base.ROOT, original[3]) == helper, "Station, helper or recovery drive changed")
+            mark("rechecked")
+            request = prompt_helper(helper, local=local, profile=original[3])
+            folder = mark("client")
+            result = recorded_start(directory, request, folder=folder)
         if result and original[3] in ("wake.cfg", "join.cfg"):
             handoff_result(original)
         if result or not finder:

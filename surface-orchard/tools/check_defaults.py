@@ -263,15 +263,15 @@ def check_usb(usb, *, recommend=True, live=None):
         if not recommend:
             return
         # Audit archived payloads without directing the user back to stalled boots.
-        stalled = {"peer", "run", "visit", "steady"}
+        stalled = {"peer", "run", "visit", "steady", "join"}
         preferred = next((t for t, _, _ in reversed(direct) if t.slug not in stalled), None)
         if direct[-1][0].slug == "peer":
             print("Peer: macOS progress-bar stall reported. Do not retry that profile.")
         if direct[-1][0].slug in ("run", "visit", "steady"):
             print("Run, Visit and Steady: desktop stalls reported. Do not retry peer startup.")
-        if preferred and preferred.slug == "join":
-            print("Join retains Wake as fallback. Verify with python3 -B tools/stage_join.py check")
-        elif preferred and preferred.slug == "wake":
+        if direct[-1][0].slug == "join":
+            print("Join: desktop stalls reported. Peer startup disabled; leave the working station on.")
+        if preferred and preferred.slug == "wake":
             print("Wake retains Host as fallback. Verify with python3 -B tools/stage_wake.py check")
         elif preferred and preferred.slug == "host":
             print("Host tests the HS06 host match. Verify with python3 -B tools/stage_combo.py check --host")
@@ -461,7 +461,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
     if desktop:
         if passed:
             if join:
-                print("Join tools and startup files verified. No live radio, video or GTX result.")
+                print("Join tools and startup files verified. Peer startup disabled after stalls. No live result.")
             elif wake:
                 print("Wake tools and startup files verified. No live radio, video or GTX result.")
             elif start:

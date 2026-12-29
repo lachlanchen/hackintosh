@@ -144,6 +144,16 @@ and HTTPS. To remove the two reviewed files for the next boot, use
 
 ### Join files
 
+On December 29 the owner confirmed Wi-Fi and Bluetooth on Join.
+After the [stall and restart](references/STALLS.md#join-desktop), the
+binding-18 station was on channel 44. HTTPS bound to the Marvell interface
+returned 200 without replacing the independent default route. The Apple
+USB Bluetooth controller was powered and the daemon signature passed.
+Both enhanced RGB formats registered in Camera 14. This is not a fresh
+headset, camera-stream or video-call test. The complete internal and
+Kingston startup check passed with the EFI mounted read-only; the EFI
+was then unmounted. This did not boot or modify the internal loader.
+
 On the first physical Wake boot, native Wi-Fi powered on, joined on
 channel 44 and returned HTTP 200 through the Marvell interface. The
 independent primary route stayed unchanged. Apple Bluetooth selected USB,
