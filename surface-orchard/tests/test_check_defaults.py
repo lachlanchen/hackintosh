@@ -332,7 +332,7 @@ class DefaultTests(unittest.TestCase):
                 self.assertEqual(orchard_setup.main(cli + ["--relay"]), 77)
                 self.assertNotIn("configfile /relay.cfg", out.getvalue())
                 health.assert_called_with("current")
-            for profile in ("send", "near", "wave"):
+            for profile in ("send", "near", "wave", "carry"):
                 for error in (None, ValueError("USB mismatch")):
                     preflight.side_effect = error
                     with redirect_stdout(StringIO()) as out:

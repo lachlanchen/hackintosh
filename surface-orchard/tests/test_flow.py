@@ -19,7 +19,7 @@ class Flow(unittest.TestCase):
     def test_late_pairs_require_only_verified_station_delta_and_matching_desktop(self):
         wifi, gpu = flow.review.WIFI_BIN, flow.review.GPU_BIN
         stable = {str(i): "1"*64 for i in range(390)}
-        for prior, latest in (("send", "near"), ("near", "wave")):
+        for prior, latest in (("send", "near"), ("near", "wave"), ("wave", "carry")):
             options = {latest: True}
             base = stable | {wifi: getattr(reply, prior.upper() + "_RADIO"), gpu: flow.POWER_LINES[1]}
             target = base | {wifi: getattr(reply, latest.upper() + "_RADIO")}
@@ -31,7 +31,7 @@ class Flow(unittest.TestCase):
                 self.assertRaises(ValueError, reply.project, base, base[wifi], **options)
                 for key in ("5", wifi, gpu):
                     self.assertRaises(ValueError, reply.project, base | {key: "0"*64}, target[wifi], **options)
-            for other in ("burst", "send", "near", "wave"):
+            for other in ("burst", "send", "near", "wave", "carry"):
                 if other != latest:
                     self.assertRaises(ValueError, reply.selection, **options, **{other: True})
                     self.assertRaises(ValueError, current.transition, **options, **{other: True})
@@ -47,6 +47,16 @@ class Flow(unittest.TestCase):
                   patch.object(current.defaults, prior.upper() + "_MENU", sha256(b"menu").hexdigest())):
                 self.assertTrue(current.defaults.menu(**{prior: True}))
                 self.assertFalse(current.defaults.menu(**options))
+
+    def test_carry_requires_receipt_and_overlap_without_relaxing_wave(self):
+        for profile, overlap in (("carry", True), ("wave", False)):
+            with self.subTest(profile=profile), patch.object(reply.wake, "verify") as verify:
+                reply.verify(Path("candidate"), {}, **{profile: True})
+                opts = verify.call_args.kwargs
+                self.assertTrue(all(opts[key] for key in ("try_entry", "wave", "tx_receipt", "burst")))
+                self.assertEqual(opts["overlap"], overlap)
+                self.assertEqual(opts["station_uuid"], auto.DESKTOP[profile+".cfg"])
+                self.assertEqual(opts["gpu_uuid"], auto.LINES_UUID)
 
     def test_send_requires_burst_and_matched_clients(self):
         wifi, gpu = flow.review.WIFI_BIN, flow.review.GPU_BIN
@@ -201,6 +211,9 @@ class Flow(unittest.TestCase):
     def test_burst_rollback_preserves_reply(self):
         self.install_failures(reply=False, burst=True)
 
+    def test_carry_rollback_preserves_wave(self):
+        self.install_failures(reply=False, carry=True)
+
     def test_wave_rollback_preserves_near(self):
         self.install_failures(reply=False, wave=True)
 
@@ -212,7 +225,7 @@ class Flow(unittest.TestCase):
 
     def test_startup_rejects_split_releases(self):
         wake = current.wake
-        releases = [wake.FLOW_PINS, wake.REPLY_PINS, wake.BURST_PINS, wake.SEND_PINS, wake.NEAR_PINS, wake.WAVE_PINS]
+        releases = [wake.FLOW_PINS, wake.REPLY_PINS, wake.BURST_PINS, wake.SEND_PINS, wake.NEAR_PINS, wake.WAVE_PINS, wake.CARRY_PINS]
         for a in releases:
             for b in releases:
                 if a is b:
@@ -224,8 +237,9 @@ class Flow(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "Mixed startup helpers", wake.ready)
                     verify.assert_not_called()
 
-    def install_failures(self, *, reply, burst=False, send=False, near=False, wave=False):
+    def install_failures(self, *, reply, burst=False, send=False, near=False, wave=False, carry=False):
         jobs_name, old_menu, new_menu, before, after = (
+            ("CARRY_JOBS", "WAVE_MENU", "CARRY_MENU", "WAVE_PIN", "CARRY_PIN") if carry else
             ("WAVE_JOBS", "NEAR_MENU", "WAVE_MENU", "NEAR_PIN", "WAVE_PIN") if wave else
             ("NEAR_JOBS", "SEND_MENU", "NEAR_MENU", "SEND_PIN", "NEAR_PIN") if near else
             ("SEND_JOBS", "BURST_MENU", "SEND_MENU", "BURST_PIN", "SEND_PIN") if send else
@@ -283,9 +297,9 @@ class Flow(unittest.TestCase):
                       patch.object(bt, "publish", side_effect=AssertionError("no live install"))):
                     args = ({power: first, bt: second}, updated, guard)
                     if failure:
-                        self.assertRaisesRegex(ValueError, failure, current.replace, *args, reply=reply, burst=burst, send=send, near=near, wave=wave)
+                        self.assertRaisesRegex(ValueError, failure, current.replace, *args, reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry)
                     else:
-                        current.replace(*args, reply=reply, burst=burst, send=send, near=near, wave=wave)
+                        current.replace(*args, reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry)
                     self.assertEqual(active.read_bytes(), old if failure else new)
                     for job, _ in jobs:
                         self.assertEqual(job.HELPER.read_text(), previous(job) if failure else target_pin(job))

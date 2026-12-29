@@ -150,6 +150,9 @@ def check_relay(folder, files):
 
 
 def desktop(profile):
+    if profile == "carry.cfg":
+        from stage_mesh import CARRY, check_carry
+        return CARRY, check_carry
     if profile == "wave.cfg":
         from stage_mesh import WAVE, check_wave
         return WAVE, check_wave

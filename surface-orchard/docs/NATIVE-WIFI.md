@@ -2716,7 +2716,8 @@ byte. No live port or radio was started by these tests.
 ### Overlapping peer output
 
 Optional private build: add `--tx-overlap` to the Wave build switches.
-It is not in Wave or normal startup. The prior driver allowed the worker
+This is the radio for the optional [Carry USB trial](FUSION.md#carry);
+it is not in Wave or normal startup. The prior driver allowed the worker
 to send the first frame while the network stack copied the second, but
 then discarded that second frame even if the first had a valid TX receipt.
 The worker can now reserve that one unfinished copy. It never reads the

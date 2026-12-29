@@ -109,6 +109,7 @@ def direct_profiles():
         (mesh.SEND, mesh.SEND_TREE, mesh.check_send),
         (mesh.NEAR, mesh.NEAR_TREE, mesh.check_near),
         (mesh.WAVE, mesh.WAVE_TREE, mesh.check_wave),
+        (mesh.CARRY, mesh.CARRY_TREE, mesh.check_carry),
     )}
 
 

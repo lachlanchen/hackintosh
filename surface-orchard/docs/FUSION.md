@@ -1,5 +1,50 @@
 # One boot for three attended tests
 
+## Carry
+
+**Original Surface, Kingston and macOS 24G720 only.** Carry is the optional
+USB test of [overlapping peer output](NATIVE-WIFI.md#overlapping-peer-output).
+Wave remains the previous entry. Carry replaces only the Marvell executable
+in Wave's 392-file OpenCore payload. The native station, USB Bluetooth, RGB
+cameras and input configuration do not wait for an AirDrop or GTX experiment.
+It does not turn the cameras on, select a different normal boot, enable CUDA,
+or automatically start a peer interface.
+
+After successful USB publication and readback, the optional Kingston command
+is `configfile /carry.cfg` at GRUB. There is no second hotkey. Keep the
+keyboard base, charger and independent network adapter connected. For daily
+internal boot, remove the Kingston while powered off. A verified USB entry
+is not a reason to reboot a working desktop or to retry a previous freeze.
+
+Private rebuild: keep Wave's switches and add `--tx-overlap`. Use two
+separately built radio directories and the corresponding signed power and
+Bluetooth helpers:
+
+```sh
+python3 -B tools/stage_reply.py --carry prepare --radios "$R1" "$R2"
+python3 -B tools/stage_reply.py --carry private
+python3 -B tools/flow_startup.py --carry review "$POWER" "$BLUETOOTH"
+python3 -B tools/flow_startup.py --carry upgrade "$POWER" "$BLUETOOTH"
+python3 -B tools/flow_startup.py --carry verify
+python3 -B tools/stage_reply.py --carry publish
+python3 -B tools/stage_reply.py --carry check
+./orchard check-defaults --usb "$KINGSTON" --carry
+```
+
+`tools/flow_startup.py --carry restore` returns the desktop files to their
+Wave versions. Hotspot 18 adds Carry's UUID; its separate update/restore
+pair is `--from-version 17`. Neither tool starts the radio. Check Bluetooth
+service integrity and recovery on the actual boot before any hardware
+trial. AirDrop requires an actual received file, and Universal Clipboard
+requires pasted content; discovery alone verifies neither.
+
+Preparation results: two independent radio builds and signed helper
+builds matched, 937 regression tests passed, and seven synthetic GRUB
+starts preserved the saved test boot arguments. On the original plain
+desktop, the file-only power, Bluetooth and next-login menu update passed
+readback without restarting the services. Hotspot 18 passed readback and
+the separate rollback check; it did not join a phone during preparation.
+
 ## Wave
 
 **December 30, 2026. Original Surface, Kingston and 24G720 only.**
