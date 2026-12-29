@@ -143,6 +143,14 @@ class PeerLayoutTests(unittest.TestCase):
                 info = quality | {"_orchard_peer_radio_info"}
                 baseline = dict(step, try_session=True, rx_quality=True)
                 check_bind_symbols(info, rx_info=True, **baseline)
+                extended = info | {"__ZL22orchard_finish_overlapP14orchard_outboxP19orchard_publicationPK25orchard_peer_registrationyji"}
+                check_bind_symbols(extended, rx_info=True, tx_overlap=True, **baseline)
+                with self.assertRaisesRegex(ValueError, "Mismatched overlapping TX"):
+                    check_bind_symbols(extended, rx_info=True, **baseline)
+                with self.assertRaisesRegex(ValueError, "Mismatched overlapping TX"):
+                    check_bind_symbols(info, rx_info=True, tx_overlap=True, **baseline)
+                with self.assertRaisesRegex(ValueError, "requires radio header RX"):
+                    check_bind_symbols(quality, tx_overlap=True, **baseline)
                 with self.assertRaisesRegex(ValueError, "Mismatched data radio header"):
                     check_bind_symbols(info, **baseline)
                 with self.assertRaisesRegex(ValueError, "Mismatched data radio header"):

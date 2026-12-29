@@ -39,6 +39,7 @@ do not require a GTX or peer test. [Hotspot 17](docs/DAILY-USE.md#iphone-hotspot
 rechecks an absent iPhone name once. The [GP106 upload worker](docs/NVIDIA-RESEARCH.md#gp106-upload-barriers)
 matched 196 reference traces offline. It is not active on either boot.
 No confirmed Wave boot, hotspot join, AirDrop file or CUDA operation.
+Two newer, **not installed** experiments cover [overlapping peer output](docs/NATIVE-WIFI.md#overlapping-peer-output) and the [GTX scheduler mapping handoff](docs/NVIDIA-RESEARCH.md#scheduler-mapping-handoff). Neither changes normal or USB startup.
 
 **December 30: [Near](docs/FUSION.md#near).** This optional USB build
 keeps the shared native Wi-Fi, USB Bluetooth, RGB camera and input

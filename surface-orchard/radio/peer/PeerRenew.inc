@@ -490,7 +490,13 @@ bool outputPeer(Context *host,const orchard_peer_registration &initial,mbuf_t pa
     // scheduled worker. Pin just the producer, never the consumer. This
     // also prevents replacing the first packet under an in-flight copy.
     auto &q=p.outbox;
+#ifdef ORCHARD_TX_OVERLAP
+    uint32_t idle=OrchardCopyIdle;
+    if (!__atomic_compare_exchange_n(&q.copying,&idle,OrchardCopyOwner,false,
+                                     __ATOMIC_ACQUIRE,__ATOMIC_RELAXED)) return false;
+#else
     if (__atomic_exchange_n(&q.copying,1,__ATOMIC_ACQUIRE)) return false;
+#endif
     struct OutputOwner {
         orchard_outbox &q;
         ~OutputOwner() { __atomic_store_n(&q.copying,0,__ATOMIC_RELEASE); }
@@ -500,7 +506,12 @@ bool outputPeer(Context *host,const orchard_peer_registration &initial,mbuf_t pa
 #ifdef ORCHARD_PEER_BURST
     const bool append=!dest;
 #ifdef ORCHARD_TX_RECEIPT
-    if (append && __atomic_load_n(&q.state,__ATOMIC_ACQUIRE)==OrchardOutReady) dest=q.scratch;
+    if (append && __atomic_load_n(&q.state,__ATOMIC_ACQUIRE)==OrchardOutReady) {
+        dest=q.scratch;
+#ifdef ORCHARD_TX_OVERLAP
+        __atomic_store_n(&q.copying,OrchardCopyOpen,__ATOMIC_RELEASE);
+#endif
+    }
 #else
     if (append) dest=orchard_append_begin(&p.outbox,&p.publication,&p.result,now,unsigned(n));
 #endif
@@ -511,6 +522,22 @@ bool outputPeer(Context *host,const orchard_peer_registration &initial,mbuf_t pa
 #ifdef ORCHARD_PEER_BURST
 #ifdef ORCHARD_TX_RECEIPT
     if (append) {
+#ifdef ORCHARD_TX_OVERLAP
+        uint32_t open=OrchardCopyOpen;
+        if (!__atomic_compare_exchange_n(&q.copying,&open,OrchardCopyOwner,false,
+                                         __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) {
+            const bool accepted=open==OrchardCopyHeld &&
+                orchard_finish_overlap(&q,&p.publication,&p.result,now,unsigned(n),copied);
+            __builtin_memset(q.scratch,0,n);
+            if (!accepted) return false;
+            if (samePeerPair(host,initial)) {
+                thread_call_enter(host->mainCall);
+                if (samePeerPair(host,initial)) return true;
+            }
+            orchard_out_close(&q);
+            return false;
+        }
+#endif
         dest=copied ? orchard_append_begin(&q,&p.publication,&p.result,now,unsigned(n)) : nullptr;
         if (dest) __builtin_memcpy(dest,q.scratch,n);
         const bool accepted=dest && orchard_append_commit(&q,&p.publication,&p.result,now,true);

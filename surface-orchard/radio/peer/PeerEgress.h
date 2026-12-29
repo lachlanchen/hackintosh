@@ -111,7 +111,11 @@ static __attribute__((noinline)) int orchard_burst_hold(mlan_adapter *a,
     orchard_peer_frame_copy *f=&q->frame;
     const mlan_pcie_card *c=a->pcard_pcie;
     if (!tx || !tx->origin || q->posting || f->after_tx || f->followed ||
+#ifdef ORCHARD_TX_OVERLAP
+        q->awaiting || (q->next.count && q->next.count<OrchardOutMin) || q->next.count>OrchardOutMax ||
+#else
         q->next.count<OrchardOutMin || q->next.count>OrchardOutMax ||
+#endif
         a->card_type!=CARD_TYPE_PCIE8897 || !c || !c->reg || c->reg->use_adma ||
         c->txbd_flush || c->txrx_bd_size!=MAX_TXRX_BD || c->txbd_pending ||
         c->txbd_rdptr!=c->txbd_wrptr) return 0;
@@ -123,6 +127,14 @@ static __attribute__((noinline)) int orchard_burst_hold(mlan_adapter *a,
     if (rd>0xffffu || next>=0xffffu) return 0;
 #ifdef ORCHARD_TX_RECEIPT
     if (q->pair_id || tx->pair_id || a->orchard_tx_issued==UINT64_MAX) return 0;
+#ifdef ORCHARD_TX_OVERLAP
+    if (!q->next.count) {
+        uint32_t open=OrchardCopyOpen;
+        if (!__atomic_compare_exchange_n(&q->copying,&open,OrchardCopyHeld,0,
+                                         __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return 0;
+        q->awaiting=1;
+    }
+#endif
     q->pair_id=tx->pair_id=++a->orchard_tx_issued;
 #endif
     const orchard_aw_grant *g=&a->orchard_aw.remote;
@@ -135,6 +147,11 @@ static __attribute__((noinline)) int orchard_burst_hold(mlan_adapter *a,
     q->posting=(uintptr_t)&tx->packet;
     q->producer=(uint16_t)rd;
     q->sequence=tx->sequence;
+#ifdef ORCHARD_TX_OVERLAP
+    // Keep the original bytes only for duplicate detection. No access
+    // to the producer's scratch buffer or another mbuf on this worker.
+    if (q->awaiting) return orchard_out_move(q,OrchardOutReading,OrchardOutReady);
+#endif
     f->count=q->next.count;
     __builtin_memset(f->bytes,0,sizeof(f->bytes));
     __builtin_memcpy(f->bytes,q->next.bytes,f->count);
@@ -176,6 +193,13 @@ static inline orchard_tx_packet *orchard_worker_packet(mlan_adapter *a)
     orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
     if (!p || !orchard_out_move(&p->outbox,OrchardOutReady,OrchardOutReading)) return 0;
 #ifdef ORCHARD_PEER_BURST
+#ifdef ORCHARD_TX_OVERLAP
+    if (p->outbox.awaiting) {
+        // The copy did not finish in this turn. Never resubmit the first frame.
+        orchard_out_drop(&p->outbox,OrchardOutReading);
+        return 0;
+    }
+#endif
     if (p->outbox.posting) {
         // No validated publication since the first submission.
         orchard_out_drop(&p->outbox,OrchardOutReading);
@@ -214,7 +238,13 @@ static inline orchard_tx_packet *orchard_worker_packet(mlan_adapter *a)
         if (storage && !tx) a->callbacks.moal_mfree(a->pmoal_handle,storage);
     }
 #ifdef ORCHARD_PEER_BURST
+#ifdef ORCHARD_TX_OVERLAP
+    if ((p->outbox.next.count ||
+         __atomic_load_n(&p->outbox.copying,__ATOMIC_ACQUIRE)==OrchardCopyOpen) &&
+        orchard_burst_hold(a,&p->outbox,tx)) return tx;
+#else
     if (p->outbox.next.count && orchard_burst_hold(a,&p->outbox,tx)) return tx;
+#endif
 #endif
     orchard_out_drop(&p->outbox,OrchardOutReading);
     return tx;

@@ -55,11 +55,22 @@ static bool locked;
 #ifdef ORCHARD_PEER_BURST
 static unsigned copyTurns;
 static bool takeDuringCopy;
+#ifdef ORCHARD_PEER_RX_INFO
+static void (*copyInterrupt)();
+#endif
 #endif
 static size_t mbuf_pkthdr_len(mbuf_t b) { return b->n; }
 static int mbuf_copydata(mbuf_t b,size_t offset,size_t n,void *dst) {
     assert(!offset && n==b->n && n<=sizeof(b->bytes));
 #ifdef ORCHARD_PEER_BURST
+#ifdef ORCHARD_PEER_RX_INFO
+    if (copyInterrupt) {
+        auto run=copyInterrupt;
+        copyInterrupt=nullptr;
+        __builtin_memcpy(dst,b->bytes,n/2);
+        run();
+    }
+#endif
     if (takeDuringCopy) {
         takeDuringCopy=false;
         auto &p=active->peerRenew;

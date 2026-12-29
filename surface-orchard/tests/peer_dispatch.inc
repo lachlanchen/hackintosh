@@ -14,7 +14,15 @@ static struct {
 enum { BurstTurns=10*RingSize };
 #ifdef ORCHARD_TX_RECEIPT
 #ifdef ORCHARD_TX_DRAIN
+#ifdef ORCHARD_PEER_RX_INFO
+#ifdef ORCHARD_TX_OVERLAP
+enum { OrderTurns=30*RingSize };
+#else
+enum { OrderTurns=24*RingSize };
+#endif
+#else
 enum { OrderTurns=20*RingSize };
+#endif
 static unsigned drain_reads;
 static int drain_fault;
 #else

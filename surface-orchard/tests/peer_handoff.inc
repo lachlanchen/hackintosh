@@ -680,6 +680,29 @@ static bool enqueue_peer_output(t_u64 stamp,const t_u8 *ether,unsigned n,bool fi
     return queued;
 }
 
+#if defined(ORCHARD_PEER_RX_INFO) && defined(ORCHARD_PEER_BURST)
+extern "C" int peer_handoff_overlap(t_u64 stamp,const t_u8 *ether,unsigned n,
+                                     void (*run)(),unsigned fail) {
+    path->enter(stamp);
+    auto &port=path->port();
+    auto &ops=port.peer->ops;
+    TestMbuf packet;
+    assert(port.accepted && port.published() && ops.output && ops.host==&path->host);
+    assert(!Host::copyInterrupt && run && n<=sizeof(packet.bytes));
+    packet.n=n;
+    packet.fail=fail!=0;
+    memcpy(packet.bytes,ether,n);
+    path->card.work.gate=false;
+    Host::copyInterrupt=run;
+    const bool accepted=ops.output(ops.host,path->host.peerProbe.result,&packet);
+    assert(!Host::copyInterrupt);
+    path->card.work.gate=true;
+    memset(packet.bytes,0xcc,n);
+    path->leave(accepted ? 1 : 0);
+    return accepted;
+}
+#endif
+
 extern "C" void peer_handoff_output(t_u64 stamp,const t_u8 *ether,unsigned n) {
     assert(enqueue_peer_output(stamp,ether,n,true));
 }

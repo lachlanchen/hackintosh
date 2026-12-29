@@ -62,6 +62,10 @@ static void order_submit(orchard_probe *p,const orchard_aw_grant *g,unsigned i)
     assert(peer_handoff_more(now,next,peer_tx.count));
 }
 
+#ifdef ORCHARD_PEER_RX_INFO
+#include "peer_overlap.inc"
+#endif
+
 static void check_order(orchard_probe *p,const orchard_aw_grant *g,enum order_point when)
 {
     const char *names[]={"early worker","early completion","split release","deferral"};
@@ -250,6 +254,9 @@ static void check_burst(orchard_probe *p,const orchard_aw_grant *g)
 #ifdef ORCHARD_TX_RECEIPT
     check_order(p,g,DuringDeferral);
     check_bad_order(p,g);
+#ifdef ORCHARD_PEER_RX_INFO
+    check_overlap(p,g);
+#endif
 #ifdef ORCHARD_TX_DRAIN
     check_read_fault(p,g);
 #endif

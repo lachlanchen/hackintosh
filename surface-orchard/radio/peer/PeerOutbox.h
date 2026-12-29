@@ -6,6 +6,9 @@
 #endif
 #include "PeerPublication.h"
 #include "PeerSizes.h"
+#if defined(ORCHARD_TX_OVERLAP) && !defined(ORCHARD_TX_RECEIPT)
+#error "Overlapping copies require a posted TX receipt"
+#endif
 
 /* One ordinary outbound Ethernet frame, never an mbuf or a caller pointer.
  * The port and worker never wait for one another. The owner keeping the
@@ -41,6 +44,9 @@ typedef struct {
 #ifdef ORCHARD_TX_RECEIPT
     uint64_t pair_id;
     uint8_t deferred;
+#ifdef ORCHARD_TX_OVERLAP
+    uint8_t awaiting;
+#endif
     // Producer-private scratch, not a queue slot. The worker and close
     // paths never clear this storage while mbuf_copydata owns it.
     uint32_t copying;
@@ -68,6 +74,9 @@ static inline void orchard_out_clear(orchard_outbox *q)
 #ifdef ORCHARD_TX_RECEIPT
     q->pair_id=0;
     q->deferred=0;
+#ifdef ORCHARD_TX_OVERLAP
+    q->awaiting=0;
+#endif
 #endif
 #endif
 }
@@ -150,6 +159,9 @@ static inline int orchard_out_commit(orchard_outbox *q,orchard_publication *p,
 
 #ifdef ORCHARD_PEER_BURST
 enum { OrchardOutAppending=OrchardOutClosed+1 };
+#ifdef ORCHARD_TX_OVERLAP
+enum { OrchardCopyIdle, OrchardCopyOwner, OrchardCopyOpen, OrchardCopyHeld };
+#endif
 
 static inline int orchard_append_release(orchard_outbox *q)
 {
@@ -157,6 +169,35 @@ static inline int orchard_append_release(orchard_outbox *q)
     orchard_out_drop(q,OrchardOutAppending); /* concurrent shutdown */
     return 0;
 }
+
+#ifdef ORCHARD_TX_OVERLAP
+// Only the producer that was inside mbuf_copydata when the worker
+// submitted the first frame may finish that same pair. A holder is a
+// receipt, not another deliverable first frame.
+static __attribute__((noinline,unused)) int orchard_finish_overlap(orchard_outbox *q,
+        orchard_publication *p,const orchard_peer_registration *r,uint64_t now,unsigned n,int copied)
+{
+    if (!q || __atomic_load_n(&q->copying,__ATOMIC_ACQUIRE)!=OrchardCopyHeld ||
+        !orchard_out_move(q,OrchardOutReady,OrchardOutAppending)) return 0;
+    orchard_peer_frame_copy *f=&q->frame;
+    const uint8_t *b=q->scratch;
+    const int accept=copied && r && q->awaiting && q->pair_id && q->mapped==1 &&
+        !q->posting && !q->next.count && !q->deferred && f->after_tx && f->followed==1 &&
+        n>=OrchardOutMin && n<=OrchardOutMax && b[12]==0x86 && b[13]==0xdd &&
+        !__builtin_memcmp(b+6,r->local[1],6) &&
+        (n!=f->count || __builtin_memcmp(f->bytes,b,n)) &&
+        orchard_out_current(q,OrchardOutAppending,p,r,now);
+    if (!accept) {
+        orchard_out_drop(q,OrchardOutAppending);
+        return 0;
+    }
+    __builtin_memset(f->bytes,0,sizeof(f->bytes));
+    __builtin_memcpy(f->bytes,b,n);
+    f->count=n;
+    q->awaiting=0;
+    return orchard_append_release(q);
+}
+#endif
 
 static inline uint8_t *orchard_append_begin(orchard_outbox *q,orchard_publication *p,
         const orchard_peer_registration *r,uint64_t now,unsigned n)

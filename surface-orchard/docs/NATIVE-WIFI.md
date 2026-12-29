@@ -2713,6 +2713,28 @@ identical private station bundles. The link matched 1,084 system imports.
 Rebuilding with the option disabled reproduced the Send bundle byte for
 byte. No live port or radio was started by these tests.
 
+### Overlapping peer output
+
+Optional private build: add `--tx-overlap` to the Wave build switches.
+It is not in Wave or normal startup. The prior driver allowed the worker
+to send the first frame while the network stack copied the second, but
+then discarded that second frame even if the first had a valid TX receipt.
+The worker can now reserve that one unfinished copy. It never reads the
+producer's scratch bytes, waits for the producer, or requeues the first
+frame. The producer must find the original grant still valid and the first
+post acknowledged by the driver. This is not a receipt from the iPad.
+
+The [regression test](../tests/peer_overlap.inc) runs the actual output
+callback, MLAN worker and PCIe ring logic with a host-backed device.
+The earlier build retained 0/64 second frames with completion pending
+and 0/64 with completion during the copy. The workaround retained 64/64
+in each case. A further 64 fault injections produced no duplicate first
+frame. Address/undefined-behavior and thread sanitizer runs gave the
+same results and byte-identical private kext bundles (driver executable
+SHA-256: `fe9cd0bbf9c57d1f3af1f67857fd4db917a889c1cc275d7473977eec7619189c`).
+No peer clock has been established by this test, and no file or
+clipboard item has been transferred over the air.
+
 ### Matched TX completion
 
 The [Send build](FUSION.md#send) adds `--tx-receipt` to `--burst`.
