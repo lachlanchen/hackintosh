@@ -12,7 +12,13 @@ struct Window {
     uint64_t epoch=7;
     Device device{pci,owner,mapper,{reinterpret_cast<uintptr_t>(IOMapper::gSystem)},epoch};
     Lease lease{epoch,0,0xe0000000,2};
+#ifdef ORCHARD_PMU_SETTLE
+    unsigned observations=0;
+#endif
     Window() {
+#ifdef ORCHARD_PMU_SETTLE
+        board_clock::waited=0;
+#endif
         board_clock::calls=board_clock::back=0;
         board_clock::step=1;
         pci.client=&owner;
@@ -32,10 +38,94 @@ struct Window {
             assert(p.acquired==p.unmapped && p.acquired==p.released);
         if (expected) assert(pci.bar.calls==4 && orchard_power_reason(status.word)==expected);
         else assert(status.word==42);
+#ifdef ORCHARD_PMU_SETTLE
+        if (expected) {
+            observations=orchard_power_samples(status.word,status.trace);
+            assert(observations);
+        } else assert(status.trace==0);
+#endif
         const unsigned maps=pci.bar.calls,checks=pci.checks;
         assert(!window.take(device,lease,status) && pci.bar.calls==maps && pci.checks==checks);
     }
 };
+
+#ifdef ORCHARD_PMU_SETTLE
+void settleCases() {
+    const unsigned code=OrchardScrubCode, data=OrchardScrubData, both=OrchardScrubBoth;
+    const auto report=[](unsigned kind) { return 0x60000000u|(kind<<18); };
+    const auto trace=[](unsigned first,unsigned mid,unsigned us) {
+        return ORCHARD_TRACE_TAG|first|(mid<<4)|(us<<8);
+    };
+    for (unsigned a:{code,data,both}) {
+        assert(!orchard_power_samples(report(a),trace(a,0,0)));
+        assert(!orchard_power_samples(report(OrchardPowerReset),trace(a,0,2000)));
+        assert(!orchard_power_samples(report(OrchardBusyCore),trace(a,0,999)));
+        assert(orchard_power_samples(report(OrchardBusyCore),trace(a,0,1000))==2);
+        for (unsigned b:{code,data,both}) for (unsigned c:{code,data,both}) {
+            const bool ok=(a==both || a==b) && (b==both || b==c);
+            assert(orchard_power_samples(report(c),trace(a,b,10000))==(ok ? 3 : 0));
+            assert(!orchard_power_samples(report(c),trace(a,b,9999)));
+            assert(!orchard_power_samples(report(c),trace(a,b,250000)));
+        }
+    }
+    // Changes within a pair, unrelated DMA flags and a new reset are
+    // failures, even if the last observation would otherwise look quiet.
+    for (unsigned fault=0;fault<10;++fault) {
+        PmuRead reads[3];
+        reads[0].depth=reads[1].depth=2;
+        reads[0].words[1]=6;
+        reads[1].words[1]=2;
+        if (fault==1) reads[1].flip=3;
+        if (fault==2) reads[1].words[1]=10;
+        if (fault==3) reads[1].words[0]=1;
+        if (fault==4) reads[2].words[1]=4;
+        if (fault==5) reads[2].fail=10;
+        unsigned pass=0;
+        auto read=[&](pp::Field f,uint32_t &v) { return reads[pass](f,v); };
+        auto pause=[&](unsigned target,unsigned &us) {
+            assert(pass<2 && target==(pass ? 10000u : 1000u));
+            ++pass;
+            us=target;
+            if (fault==7) --us;
+            if (fault==8) us=250000;
+            if (fault==9 && pass==1) us=20000;
+            return fault!=6;
+        };
+        pp::Status status{45,46};
+        assert(pp::settle(read,pause,status)==!fault);
+        if (!fault) assert(orchard_power_samples(status.word,status.trace)==3 &&
+                           orchard_power_reason(status.word)==OrchardQuiet && pass==2);
+        else assert(status.word==45 && status.trace==46);
+    }
+    static Window *active;
+    static unsigned mode,sleeps;
+    board_clock::sleep=[](unsigned) {
+        ++sleeps;
+        auto words=active->pci.bar.pages[3].words;
+        if (mode!=7) board_clock::waited+=1000000;
+        if (mode==1) words[0x10c/4]=0;
+        if (mode==2) words[0x10c/4]=sleeps<10 ? 4 : 0;
+        if (mode==3) ++active->epoch;
+        if (mode==4) board_clock::back=board_clock::calls+1;
+        if (mode==5) board_clock::waited+=250000000;
+        if (mode==6) words[0x10c/4]=sleeps<10 ? 2 : 6;
+    };
+    for (mode=0;mode<8;++mode) {
+        Window w;
+        active=&w;
+        sleeps=0;
+        w.pci.bar.pages[3].words[0x10c/4]=6;
+        w.check(mode==0 ? OrchardScrubBoth : mode<=2 ? OrchardQuiet : 0);
+        assert(!w.pci.afterLoss && sleeps<=12);
+        if (mode<=2) assert(w.observations==(mode==1 ? 2u : 3u));
+        if (mode>=3 && mode<=5) assert(sleeps==1);
+        if (mode==7) assert(sleeps==12);
+    }
+    active=nullptr;
+    board_clock::sleep=nullptr;
+    puts("GP106 settle: bounded rechecks, scrub progress, release and interruption checks passed.");
+}
+#endif
 
 void reason(unsigned field,unsigned value,unsigned kind) {
     PmuRead read;
@@ -82,6 +172,9 @@ int main() {
     }
     IOMapper system;
     IOMapper::gSystem=&system;
+#ifdef ORCHARD_PMU_SETTLE
+    settleCases();
+#endif
     Window good;
     good.check(OrchardQuiet);
     const unsigned clocks=board_clock::calls;

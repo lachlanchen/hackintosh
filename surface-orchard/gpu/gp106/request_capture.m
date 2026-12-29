@@ -79,6 +79,18 @@ static bool powerResult(io_service_t s) {
         "alias flag","other control flags","quiet capacity sample"};
     if (!reason || reason>=sizeof(names)/sizeof(*names) || !exactNumber(value,word) ||
         snapshot(s)!=PowerObserved) return false;
+#ifdef ORCHARD_PMU_SETTLE
+    id history=property(s,CFSTR("OrchardPmuTrace"));
+    if (![history isKindOfClass:NSNumber.class]) return false;
+    const unsigned trace=[history unsignedIntValue], samples=orchard_power_samples(word,trace);
+    if (!samples || !exactNumber(history,trace) || snapshot(s)!=PowerObserved) return false;
+    if (samples>1) {
+        fprintf(stderr,"GP106 scrub: %s",names[trace&15]);
+        if (samples==3) fprintf(stderr," -> %s",names[(trace>>4)&15]);
+        fprintf(stderr," -> %s (%u pairs; final check after %u us).\n",
+                names[reason],samples,(trace>>8)&0x3ffff);
+    }
+#endif
     fprintf(stderr,"GP106 power controller: %s.\n",names[reason]);
     if (reason==OrchardQuiet) fprintf(stderr,"IMEM %u, DMEM %u (256-byte blocks).\n",
                                       word&511,(word>>9)&511);

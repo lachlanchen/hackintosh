@@ -4819,6 +4819,39 @@ bits. In particular this cannot distinguish an ongoing initialization
 from a controller that stays busy. No reset, firmware transfer, compute
 submission or display takeover. Neither CUDA nor NVML is established.
 
+##### Distinguishing a transient scrub
+
+**December 29, isolated build.** `bash scripts/build_gp106.sh power-settle`
+produces a separate status driver and matching `request-power` program. It
+does not load a driver. The earlier Host binary still makes one paired
+observation. Its cached result cannot be used to infer elapsed time.
+
+The [new reader](../gpu/gp106/PowerWindow.inc) keeps the same PCI open,
+four read-only pages, power generation, original 250 ms deadline and
+one-use grant. Only a confirmed scrub permits a second pair, after at least
+1 ms. Only a continuing scrub permits a third, at least 10 ms from the
+first pair. The 10 ms comparison point is informed by the
+[upstream Falcon wait](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/falcon/gm200.c#L132-L143);
+this is **not** its reset sequence. The request thread sleeps in at most
+twelve one-millisecond increments; a delayed scheduler can miss the
+deadline. The deadline cannot interrupt a blocked transaction.
+
+The [settle checks](../gpu/gp106/PmuCapacity.hpp) reject new scrub bits,
+changes within a pair, changed DMA configuration and a reset during the
+wait. Only after release can the client read a typed [trace](../gpu/gp106/PmuStatus.h)
+with the prior classifications and elapsed microseconds. A final scrub
+means only that the sampled bits were still set. It does not imply a
+permanent fault or allow writing the Falcon.
+
+Two independent 15.2 SDK builds matched byte for byte, including the
+client. All 325 prior imports were retained; the only addition was
+`IOSleep` from the IOKit KPI on 24G720. Both sanitizer runs covered
+completion, partial progress, stalled time, reversal, preemption, removal
+and a new reset. The status fixture rejected 1,261 injected access losses
+without later PCI calls. The XML and binary registry tests rejected stale
+policy and absent, malformed or incoherent traces. These are host tests,
+not another physical GPU sample, CUDA execution or an NVML implementation.
+
 ##### Interrupted access
 
 **December 27, isolated build.** The old host status fixture found

@@ -19,3 +19,28 @@ static inline unsigned orchard_power_reason(uint32_t word) {
         (word&511) && ((word>>9)&511)) return OrchardQuiet;
     return 0;
 }
+
+#ifdef ORCHARD_PMU_SETTLE
+#define ORCHARD_POWER_POLICY "state-v12"
+#define ORCHARD_POWER_BUDGET "one-settle-v1"
+#define ORCHARD_TRACE_TAG 0x34000000u
+
+static inline unsigned orchard_scrubbing(unsigned kind) {
+    return kind>=OrchardScrubCode && kind<=OrchardScrubBoth;
+}
+
+// The final reason is in the existing status word. Keep the earlier
+// reasons and separation (microseconds) distinct from the capacity bits.
+static inline unsigned orchard_power_samples(uint32_t word,uint32_t trace) {
+    const unsigned final=orchard_power_reason(word);
+    const unsigned first=trace&15, middle=(trace>>4)&15, us=(trace>>8)&0x3ffff;
+    if ((trace&0xfc000000u)!=ORCHARD_TRACE_TAG || !final || us>=250000) return 0;
+    if (!orchard_scrubbing(first)) return first==final && !us && !middle ? 1 : 0;
+    if (final==OrchardPowerReset || us<1000) return 0;
+    if (!middle) return !orchard_scrubbing(final) ? 2 : 0;
+    if (us<10000 || !orchard_scrubbing(middle) ||
+        (first!=OrchardScrubBoth && middle!=first) ||
+        (middle!=OrchardScrubBoth && orchard_scrubbing(final) && final!=middle)) return 0;
+    return 3;
+}
+#endif

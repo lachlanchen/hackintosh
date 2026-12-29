@@ -257,8 +257,13 @@ bool OrchardGP106Qualification::start(IOService *provider) {
 #ifdef ORCHARD_BOARD_WINDOW
 #ifdef ORCHARD_BOARD_AUDIT
 #ifdef ORCHARD_PMU_STATUS
+#ifdef ORCHARD_PMU_SETTLE
+        !setProperty("OrchardBoardBudget",ORCHARD_POWER_BUDGET) ||
+        !setProperty("OrchardLayoutPolicy",ORCHARD_POWER_POLICY) ||
+#else
         !setProperty("OrchardBoardBudget","one-status-v1") ||
         !setProperty("OrchardLayoutPolicy","state-v11") ||
+#endif
 #elif defined(ORCHARD_ROM_PASSES)
         !setProperty("OrchardBoardBudget","two-passes-v1") ||
 #ifdef ORCHARD_BOARD_CAPTURE

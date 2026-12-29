@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "FrameProbe.hpp"
+#if defined(ORCHARD_PMU_SETTLE) && defined(KERNEL)
+#include <IOKit/IOLib.h>
+#endif
 #ifdef ORCHARD_POWER_VISIT
 #include "PowerVisit.hpp"
 #endif

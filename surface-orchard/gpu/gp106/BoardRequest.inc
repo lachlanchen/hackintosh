@@ -60,6 +60,10 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
     }
 #ifdef ORCHARD_PMU_STATUS
     if (!orchard_power_reason(report.word) ||
+#ifdef ORCHARD_PMU_SETTLE
+        !orchard_power_samples(report.word,report.trace) ||
+        !setProperty("OrchardPmuTrace",report.trace,32) ||
+#endif
         !setProperty("OrchardPmuStatus",report.word,32) ||
         !setProperty("OrchardBoardState","power-observed-and-released"))
         return kIOReturnIOError;

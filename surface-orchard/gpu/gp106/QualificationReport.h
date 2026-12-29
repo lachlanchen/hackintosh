@@ -151,8 +151,15 @@ static QualificationReport report(NSDictionary *d) {
     id state=d[@"OrchardBoardState"], version=d[@"OrchardBoardVersion"];
     id images=d[@"OrchardBoardImages"], preos=d[@"OrchardBoardPreOS"];
 #ifdef ORCHARD_PMU_STATUS
+#ifdef ORCHARD_PMU_SETTLE
+    id trace=d[@"OrchardPmuTrace"];
+    if (![d[@"OrchardLayoutPolicy"] isEqual:@ORCHARD_POWER_POLICY] ||
+        ![d[@"OrchardBoardBudget"] isEqual:@ORCHARD_POWER_BUDGET] || version || images || preos ||
+        (trace && !d[@"OrchardPmuStatus"]) ||
+#else
     if (![d[@"OrchardLayoutPolicy"] isEqual:@"state-v11"] ||
         ![d[@"OrchardBoardBudget"] isEqual:@"one-status-v1"] || version || images || preos ||
+#endif
         d[@"OrchardInitBlocks"] || d[@"OrchardCombinedBlocks"] || d[@"OrchardPmuResult"] ||
         d[@"OrchardPmuGeometry"] || d[@"OrchardBoardFingerprint"] || d[@"OrchardGP106BoardCopy"] ||
         d[@"OrchardLayoutRefusal"] || d[@"OrchardTrailerPower"]) return Stop;
@@ -161,6 +168,10 @@ static QualificationReport report(NSDictionary *d) {
         if (prior!=InitNeeded || ![state isEqual:@"power-observed-and-released"] ||
             ![status isKindOfClass:NSNumber.class]) return Stop;
         uint32_t word=[status unsignedIntValue];
+#ifdef ORCHARD_PMU_SETTLE
+        if (![trace isKindOfClass:NSNumber.class] || !exactNumber(trace,[trace unsignedIntValue]) ||
+            !orchard_power_samples(word,[trace unsignedIntValue])) return Stop;
+#endif
         return exactNumber(status,word) && orchard_power_reason(word) ? PowerObserved : Stop;
     }
     if (prior==InitNeeded) return [state isEqual:@"waiting-for-local-request"] ? InitNeeded : Stop;

@@ -75,7 +75,12 @@ template<class Read> bool confirm(Read &read,const Sample &s) {
 #ifdef ORCHARD_PMU_STATUS
 // Only label fields which the GP106 power header actually defines. In
 // particular HALT_INTR (bit 4) alone doesn't prove the controller halted.
-struct Status { uint32_t word; };
+struct Status {
+    uint32_t word;
+#ifdef ORCHARD_PMU_SETTLE
+    uint32_t trace=0;
+#endif
+};
 template<class Read> bool diagnose(Read &read,Status &out) {
     detail::Sample s{};
     if (!detail::observe(read,s) || !detail::confirm(read,s)) return false;
@@ -93,6 +98,47 @@ template<class Read> bool diagnose(Read &read,Status &out) {
     out={word};
     return true;
 }
+
+#ifdef ORCHARD_PMU_SETTLE
+#if !defined(ORCHARD_PMU_FENCED) || defined(ORCHARD_POWER_VISIT)
+#error "Only the separate per-access fenced status build may wait for scrub"
+#endif
+// A scrub bit may clear between complete pairs, never reappear. Reject
+// a changed engine or unrelated DMA bit before reading any deeper fields.
+template<class Read,class Wait> bool settle(Read &read,Wait &wait,Status &out) {
+    uint32_t trace=ORCHARD_TRACE_TAG, prior=0, elapsed=0;
+    for (unsigned i=0;i<3;++i) {
+        if (i) {
+            const uint32_t target=i==1 ? 1000u : 10000u;
+            uint32_t us=0;
+            if (!wait(target,us) || us<target || us>=250000 || us<elapsed) return false;
+            elapsed=us;
+        }
+        uint32_t dma=0;
+        auto guarded=[&](Field f,uint32_t &v) {
+            if (!read(f,v)) return false;
+            if (i && f==Field::engine && v!=resetOff) return false;
+            if (f==Field::dma) {
+                if (i && ((v&~prior) || ((prior^v)&~scrub))) return false;
+                dma=v;
+            }
+            return true;
+        };
+        Status sample{};
+        if (!diagnose(guarded,sample)) return false;
+        const auto kind=orchard_power_reason(sample.word);
+        if (!i || (i==1 && orchard_scrubbing(kind))) trace|=kind<<(4*i);
+        if (i==2 || !orchard_scrubbing(kind)) {
+            sample.trace=trace|(elapsed<<8);
+            if (orchard_power_samples(sample.word,sample.trace)!=i+1) return false;
+            out=sample;
+            return true;
+        }
+        prior=dma;
+    }
+    return false;
+}
+#endif
 #endif
 
 #ifdef ORCHARD_BOARD_SHAPE

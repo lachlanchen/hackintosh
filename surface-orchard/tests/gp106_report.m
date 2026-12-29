@@ -109,6 +109,20 @@ static void boardReports(NSDictionary *prior) {
     for (int binary=0;binary<2;++binary) for (unsigned i=1;i<=OrchardQuiet;++i) {
         const unsigned word=0x60000000|(i<<18)|(i==OrchardQuiet ? 513 : 0);
         d[@"OrchardPmuStatus"]=wireNumber(word,32,binary);
+#ifdef ORCHARD_PMU_SETTLE
+        [d removeObjectForKey:@"OrchardPmuTrace"];
+        assert(report(d)==Stop);
+        const unsigned trace=ORCHARD_TRACE_TAG|i|(orchard_scrubbing(i) ? (i<<4)|(10000<<8) : 0);
+        for (id bad in @[@YES, @(trace*1.0), @(trace+0x100000000ULL), @(trace^0x10000000)]) {
+            d[@"OrchardPmuTrace"]=bad;
+            assert(report(d)==Stop);
+        }
+        d[@"OrchardPmuTrace"]=wireNumber(trace,32,binary);
+        NSMutableDictionary *old=d.mutableCopy;
+        old[@"OrchardLayoutPolicy"]=@"state-v11";
+        old[@"OrchardBoardBudget"]=@"one-status-v1";
+        assert(report(old)==Stop);
+#endif
         assert(report(d)==PowerObserved);
     }
     for (NSString *key in d.allKeys) {
@@ -297,8 +311,13 @@ int main(void) {
         assert(report(d)==Stop);
         d[@"OrchardAperturePolicy"]=@"board-audit-v1";
 #ifdef ORCHARD_PMU_STATUS
+#ifdef ORCHARD_PMU_SETTLE
+        d[@"OrchardLayoutPolicy"]=@ORCHARD_POWER_POLICY;
+        d[@"OrchardBoardBudget"]=@ORCHARD_POWER_BUDGET;
+#else
         d[@"OrchardLayoutPolicy"]=@"state-v11";
         d[@"OrchardBoardBudget"]=@"one-status-v1";
+#endif
 #endif
 #endif
 #endif

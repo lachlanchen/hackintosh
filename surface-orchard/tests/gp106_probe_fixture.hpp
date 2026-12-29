@@ -10,8 +10,13 @@
 namespace board_clock {
 inline uint64_t step=1;
 inline unsigned calls=0,back=0;
-#ifdef ORCHARD_POWER_VISIT
+#if defined(ORCHARD_POWER_VISIT) || defined(ORCHARD_PMU_SETTLE)
 inline void (*sleep)(unsigned)=nullptr;
+#endif
+#ifdef ORCHARD_PMU_SETTLE
+inline uint64_t waited=0;
+#endif
+#ifdef ORCHARD_POWER_VISIT
 inline unsigned regressAt=0;
 #endif
 #ifdef ORCHARD_ROM_PASSES
@@ -24,7 +29,7 @@ inline uint64_t origin=0;
 inline uint64_t (*mappedTime)(uint64_t)=nullptr;
 #endif
 }
-#ifdef ORCHARD_POWER_VISIT
+#if defined(ORCHARD_POWER_VISIT) || defined(ORCHARD_PMU_SETTLE)
 inline void IOSleep(unsigned ms) {
     assert(board_clock::sleep && ms==1);
     board_clock::sleep(ms);
@@ -34,6 +39,9 @@ inline void clock_get_uptime(uint64_t *result) {
     using namespace board_clock;
     ++calls;
     *result=(calls==back) ? 0 : calls*step;
+#ifdef ORCHARD_PMU_SETTLE
+    if (*result) *result+=waited;
+#endif
 #ifdef ORCHARD_POWER_VISIT
     if (calls==regressAt && calls>2) *result-=2*step;
 #endif

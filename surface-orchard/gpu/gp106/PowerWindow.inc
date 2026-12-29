@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Status-only alternative to BoardWindow. One four-page window, no
-// firmware mappings, no reset, polling, or service-visible raw registers.
+// firmware mappings, reset, or service-visible raw registers.
 bool BoardWindow::take(Device device,Lease lease,pmu::Status &out) {
     if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.valid())
         return audit.fail("ownership");
@@ -93,7 +93,30 @@ bool BoardWindow::take(Device device,Lease lease,pmu::Status &out) {
             word=Probe::load(power.words+uint32_t(field)/4);
             return intact();
         };
+#ifdef ORCHARD_PMU_SETTLE
+        // Caller is the attended status request, not an interrupt or PM
+        // callback. Keep the same open, mappings and original 250 ms budget.
+        uint64_t origin=0;
+        unsigned sleeps=0;
+        auto wait=[&](uint32_t target,uint32_t &us) {
+            if (!origin) origin=timeLeft.prior;
+            if (!origin) return false;
+            for (;;) {
+                if (!timeLeft() || device.owner.isInactive() || device.pci.isInactive() ||
+                    __atomic_load_n(&device.epoch,__ATOMIC_ACQUIRE)!=lease.generation) return false;
+                uint64_t ns=0;
+                absolutetime_to_nanoseconds(timeLeft.prior-origin,&ns);
+                if (ns>=250000000) return false;
+                us=uint32_t(ns/1000);
+                if (us>=target) return true;
+                if (++sleeps>12) return false;
+                IOSleep(1);
+            }
+        };
+        return pmu::settle(read,wait,sample) || audit.fail("power-sample");
+#else
         return pmu::diagnose(read,sample) || audit.fail("power-sample");
+#endif
     };
     const bool ok=inspect();
     audit.step("release");
