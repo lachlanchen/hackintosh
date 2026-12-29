@@ -18,7 +18,7 @@ POLICY = dict(mapped=True,clock=True,fusion=True,roles=True)
 
 def check_bind_symbols(symbols, *, relay, bind_guard, hotspot=False, late_notice=False, tx_yield=False,
                        child_id=False, flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False,
-                       try_entry=False, tx_drain=False):
+                       try_entry=False, tx_drain=False, try_publish=False):
     # The property name is shared. Verify the owning worker and the in-gate
     # callback are from the same variant, not just the marker in the plist.
     old = "__ZN15OrchardPeerPort14bindRegisteredERj"
@@ -40,6 +40,9 @@ def check_bind_symbols(symbols, *, relay, bind_guard, hotspot=False, late_notice
     require(("_orchard_peer_envelope" in symbols) == rx_envelope, "Mismatched receive envelope")
     require(not try_entry or rx_envelope, "Peer admission requires the RX envelope")
     require(not tx_drain or try_entry, "TX drain requires bounded admission")
+    require(not try_publish or tx_drain, "Bounded publication requires TX drain")
+    continuation = "__ZNK16OrchardPeerOwner8mayEnterEPKNS_5StartE"
+    require((continuation in symbols) == try_publish, "Mismatched publication turn")
     require(("_orchard_tx_drain" in symbols) == tx_drain, "Mismatched TX drain")
     entry = {"__ZN16OrchardPeerEntry7attemptEPFiP8OSObjectPvS2_S2_S2_ES2_",
              "__ZNK16OrchardPeerEntry7currentEP8OSObjectP16IO80211WorkQueuey",
@@ -65,7 +68,9 @@ def check_bind_symbols(symbols, *, relay, bind_guard, hotspot=False, late_notice
             "Linked late station notice does not match the requested variant")
     parser = "__ZN7orchard4wifi18transitionPersonalEPKhm"
     require((parser in symbols) == hotspot, "Linked hotspot parser does not match the requested variant")
-    require(all((name in symbols) == bind_guard for name in guarded)
+    bounded = {name.replace("20OrchardPeerBindCheck", "17OrchardBindPermit") for name in guarded}
+    wanted = (bounded if try_publish else set(guarded)) if bind_guard else set()
+    require((bounded | set(guarded)).intersection(symbols) == wanted
             and (old in symbols) == (relay and not bind_guard)
             and (not relay or (gate in symbols) != bind_guard),
             "Linked peer binding callbacks do not match the requested variant")
@@ -90,7 +95,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
           peer_subtype=False,controller_peer=False,standby=False,demand=False,idle_query=False,setup=False,
           peer_start=False,late=False,home_receipts=False,single_visit=False,steady=False,relay=False,
           bind_guard=False,hotspot=False,late_notice=False,tx_yield=False,child_id=False,wake=False,join=False,
-          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False):
+          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False, try_publish=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -131,6 +136,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not rx_envelope or tx_receipt,"Use --tx-receipt for --rx-envelope")
     require(not try_entry or rx_envelope,"Use --rx-envelope for --try-entry")
     require(not tx_drain or try_entry,"Use --try-entry for --tx-drain")
+    require(not try_publish or tx_drain,"Use --tx-drain for --try-publish")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
@@ -142,7 +148,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
               peer_start=peer_start,late=late,home_receipts=home_receipts,single_visit=single_visit,steady=steady,
               relay=relay,bind_guard=bind_guard,hotspot=hotspot,late_notice=late_notice,tx_yield=tx_yield,
               child_id=child_id,wake=wake,join=join,flow=flow,reply=reply,burst=burst,tx_receipt=tx_receipt,
-              rx_envelope=rx_envelope,try_entry=try_entry,tx_drain=tx_drain)
+              rx_envelope=rx_envelope,try_entry=try_entry,tx_drain=tx_drain,
+              try_publish=try_publish)
         binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map,
                       controller_peer=controller_peer,try_entry=try_entry)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
@@ -166,7 +173,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
         check_linked_subtypes(final,peer_subtype=peer_subtype)
         check_bind_symbols(final.symbols, relay=relay, bind_guard=bind_guard, hotspot=hotspot,
                            late_notice=late_notice,tx_yield=tx_yield,child_id=child_id,flow=flow,reply=reply,
-                           burst=burst,tx_receipt=tx_receipt,rx_envelope=rx_envelope,try_entry=try_entry,tx_drain=tx_drain)
+                           burst=burst,tx_receipt=tx_receipt,rx_envelope=rx_envelope,try_entry=try_entry,tx_drain=tx_drain,
+                           try_publish=try_publish)
         print("Peer marker plist:",sha256(info).hexdigest())
         print("Peer build UUID:",str(UUID(bytes=uuid(final))).upper())
         prefix="station-map." if channel_map else "station-policy." if policy else "station-ac." if independent else "peer-device."
@@ -230,6 +238,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             prefix="station-peer-entry."
         if tx_drain:
             prefix="station-tx-drain."
+        if try_publish:
+            prefix="station-try-publish."
         require((b"OrchardPeerHandoff\0" in binary)==wake, "Mismatched desktop handoff")
         require((b"OrchardPeerBindHistory\0" in binary)==relay, "Unexpected BSD binding overlay")
         require((b"OrchardPeerHomeReceipts\0" in binary)==home_receipts, "Unexpected home receipt overlay")
@@ -287,6 +297,7 @@ if __name__=="__main__":
     parser.add_argument("--rx-envelope", action="store_true", help="Verify one added RFC1042 header before MLAN conversion")
     parser.add_argument("--try-entry", action="store_true", help="Try the first attended peer gate without sleeping")
     parser.add_argument("--tx-drain", action="store_true", help="Read BAR2 once after a posted 8897 data descriptor")
+    parser.add_argument("--try-publish", action="store_true", help="Try the Wi-Fi gate through publication")
     parser.add_argument("--child-id", action="store_true",
                         help="Check the original registered peer child across both Wi-Fi queue waits")
     opts=parser.parse_args()
@@ -299,4 +310,5 @@ if __name__=="__main__":
           late=opts.late,home_receipts=opts.home_receipts,single_visit=opts.single_visit,steady=opts.steady,
           relay=opts.relay,bind_guard=opts.bind_guard,hotspot=opts.hotspot,late_notice=opts.late_notice,
           tx_yield=opts.tx_yield,child_id=opts.child_id,wake=opts.wake,join=opts.join,flow=opts.flow,
-          reply=opts.reply,burst=opts.burst,tx_receipt=opts.tx_receipt,rx_envelope=opts.rx_envelope,try_entry=opts.try_entry,tx_drain=opts.tx_drain)
+          reply=opts.reply,burst=opts.burst,tx_receipt=opts.tx_receipt,rx_envelope=opts.rx_envelope,
+          try_entry=opts.try_entry,tx_drain=opts.tx_drain,try_publish=opts.try_publish)

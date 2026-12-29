@@ -528,7 +528,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False,
           peer_start=False, late=False, home_receipts=False, single_visit=False, steady=False, relay=False,
           bind_guard=False, hotspot=False, late_notice=False, tx_yield=False, child_id=False, wake=False, join=False,
-          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False):
+          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False, try_publish=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -567,6 +567,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not rx_envelope or tx_receipt, "An additional RX envelope requires TX receipts")
     require(not try_entry or rx_envelope, "Peer admission requires the RX envelope")
     require(not tx_drain or try_entry, "TX drain requires bounded admission")
+    require(not try_publish or tx_drain, "Bounded publication requires TX drain")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -680,6 +681,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         standby_flags.append("-DORCHARD_PEER_RFC1042")
     if try_entry:
         standby_flags.append("-DORCHARD_PEER_ADMISSION")
+    if try_publish:
+        standby_flags.append("-DORCHARD_PEER_TRY_PUBLISH")
     for name, obj in (("PeerVirtual", peer_object), ("PeerPort", port_object)):
         clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
                "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",

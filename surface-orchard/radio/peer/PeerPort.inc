@@ -313,6 +313,19 @@ IOReturn OrchardPeerPort::gated(Step step) {
     };
     auto q=peer->queue;
 #ifdef ORCHARD_PEER_BIND_GUARD
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+    if (step!=Step::withdraw) {
+        if (!check || !check->enter || !check->turn || !check->current() || q->inGate() || q->onThread())
+            return kIOReturnNotReady;
+        struct Call { OrchardPeerPort *port; Request *request; decltype(+operation) action; };
+        Call call{this,&request,+operation};
+        auto run=[](void *ctx) {
+            auto &v=*static_cast<Call *>(ctx);
+            return v.action(v.port,v.request,nullptr,nullptr,nullptr)==kIOReturnSuccess;
+        };
+        return check->enter(check->turn,q,run,&call) ? kIOReturnSuccess : kIOReturnNotReady;
+    }
+#endif
     if (q->inGate()) return operation(this,&request,nullptr,nullptr,nullptr);
     return q->runAction(operation,this,&request,nullptr,nullptr,nullptr);
 #else
@@ -431,7 +444,7 @@ bool OrchardPeerPort::sameChild(ifnet_t fn) const {
 }
 
 // The owner pins the port, not a borrowed ifnet. No port lock or BSD
-// pointer crosses the potentially sleeping runAction call in a bind turn.
+// pointer crosses the Wi-Fi gate handoff in a bind turn.
 bool OrchardPeerPort::Turn::handoff(Step step,OrchardPeerBindCheck check,ifnet_t &fn) {
     auto *port=held;
     if (!port || !check.current() || !port->sameChild(fn)) return false;

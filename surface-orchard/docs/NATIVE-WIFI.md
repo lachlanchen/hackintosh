@@ -2555,6 +2555,38 @@ completion and blocked the second frame. With usable reads all four
 completion timings retained 64/64 second frames each. No physical
 readback, negotiated peer clock, AirDrop file or clipboard transfer.
 
+### Peer publication without waiting for a busy gate
+
+The private `--try-publish` build extends `--tx-drain`. **Not in Near
+or normal startup.** The [first admission](#first-peer-entry) does not
+cover the later calls that validate a staged port, inspect the registered
+interface and publish the binding. Those turns could still wait for
+the same Wi-Fi queue, including a second acquisition inside binding.
+
+The [owner](../radio/peer/PeerLifecycle.inc) uses the original
+[nonblocking gate](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IOCommandGate.cpp#L253-L294)
+for these turns. The [port](../radio/peer/PeerPort.inc) hands back
+a synchronous operation, not a borrowed BSD pointer or a held port lock.
+Recheck the controller, three work loops and original deadline inside
+the gate. Only a busy gate **before** the requested operation entered
+is retryable. Do not replay an attachment, renew an expired grant, or
+resume after a different bind step. An initial miss drops the temporary
+references. After attachment, retain all five until the worker resumes
+or drains. Seven delayed retries are available per stalled step; the
+eighth collision closes it. The original overall deadline still applies.
+
+These checks do not bound the work performed by macOS after entry,
+an idle parked turn or teardown. They do not establish the cause of
+the reported freeze. [Admission](../tests/peer_admission.inc) exercises
+eight delayed publications and forty interruptions; [binding](../tests/peer_port.cpp)
+checks fourteen busy inner acquisitions, with preparation and finalization
+each performed just once per bind.
+
+On 24G720, append `--tx-drain --try-publish` to the private
+`--try-entry` build. The Address/Undefined and Thread sanitizer host
+suites passed and produced identical kernel bundles (1,085 imports,
+2,361 checked methods). No Apple peer, file or paste tested.
+
 ### First peer entry
 
 On this Surface, the last durable record before a reported freeze was

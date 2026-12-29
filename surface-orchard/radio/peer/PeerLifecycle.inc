@@ -1,4 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+// Only the pinned worker can continue a partially published port.
+// Never let a retry repeat Start or run an idle/renewal call on this grant.
+bool OrchardPeerOwner::mayEnter(const Start *start) const {
+    if (task.last==Advance::waiting) return !start;
+    return task.last==Advance::rejected && task.token==(start ? start->token : 0);
+}
+#endif
 // runAction is synchronous. Nothing in the gate waits for BSD or MLAN.
 OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *controller,
 #ifdef ORCHARD_PEER_ADMISSION
@@ -43,6 +51,9 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
         Step next=Step::reject;
 #ifdef ORCHARD_PEER_ADMISSION
         OrchardPeerEntry *permit=nullptr;
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+        bool missed=false;
+#endif
 #endif
     } turn{controller,wifi,net,irq,start,shutdown};
     auto gated=[](OSObject *target,void *arg,void *,void *,void *) -> IOReturn {
@@ -129,8 +140,13 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
         return kIOReturnSuccess;
     };
 #ifdef ORCHARD_PEER_ADMISSION
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+    if (entry && (shutdown || task.controller!=controller || !mayEnter(start) ||
+                  !entry->current(controller,wifi,timeNS()))) return Advance::unentered;
+#else
     if (entry && (shutdown || task.controller!=controller || task.token!=(start ? start->token : 0) ||
                   task.last!=Advance::rejected || !entry->current(controller,wifi,timeNS()))) return Advance::unentered;
+#endif
     turn.permit=entry;
     const auto status=entry ? entry->attempt(gated,&turn) :
                               wifi->runAction(gated,controller,&turn,nullptr,nullptr,nullptr);
@@ -159,7 +175,47 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
             auto &o=*static_cast<const OrchardPeerOwner *>(context);
             return !o.stopping() && o.publishing(timeNS()) && !o.stopping();
         };
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+        // Binding releases the port lock before inspecting or publishing
+        // its ifnet. Do not reintroduce a blocking gate in that handoff.
+        auto enter=[](void *ctx,const void *requestedQueue,OrchardBindPermit::Body body,void *data) {
+            auto &t=*static_cast<Turn *>(ctx);
+            if (t.missed || !body || !data || !t.permit || t.wifi!=requestedQueue ||
+                t.wifi->inGate() || t.wifi->onThread() ||
+                !t.permit->current(t.controller,t.wifi,timeNS())) return false;
+            struct Call {
+                Turn &turn;
+                OrchardBindPermit::Body body;
+                void *data;
+                bool entered=false,ok=false;
+            } call{t,body,data};
+            auto run=[](OSObject *target,void *raw,void *,void *,void *) -> IOReturn {
+                if (!raw) return kIOReturnBadArgument;
+                auto &v=*static_cast<Call *>(raw);
+                auto &t=v.turn;
+                auto *c=t.controller;
+                if (v.entered || target!=c || c->getWorkQueue()!=t.wifi || !t.wifi->inGate() ||
+                    t.wifi->onThread() || c->getWorkLoop()!=t.net || c->fMlanWorkLoop!=t.irq ||
+                    t.net->inGate() || t.net->onThread() || t.irq->inGate() || t.irq->onThread() ||
+                    c->peerOwner.stopping() || c->isInactive() || c->isCommandProhibited(0) ||
+                    !t.permit->current(c,t.wifi,timeNS())) return kIOReturnNotReady;
+                v.entered=true;
+                v.ok=v.body(v.data);
+                return v.ok ? kIOReturnSuccess : kIOReturnNotReady;
+            };
+            const auto result=t.permit->attempt(run,&call);
+            t.missed=result==kIOReturnCannotLock && !call.entered;
+            return result==kIOReturnSuccess && call.entered && call.ok;
+        };
+        if (!port->bindRegistered(step,{this,permitted,&turn,enter})) {
+            if (turn.missed && step==bindHistory() && (step==1 || step==2) && outside() &&
+                entry && entry->current(controller,wifi,timeNS()) && permitted(this) &&
+                !controller->isInactive() && !controller->isCommandProhibited(0)) return Advance::occupied;
+            break;
+        }
+#else
         if (!port->bindRegistered(step,{this,permitted})) break;
+#endif
 #else
         if (!port->bindRegistered(step)) break;
 #endif

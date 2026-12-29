@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerTarget.h"
+#if defined(ORCHARD_PEER_TRY_PUBLISH) && (!defined(ORCHARD_PEER_ADMISSION) || \
+    !defined(ORCHARD_PEER_STEADY) || !defined(ORCHARD_PEER_TURNS) || !defined(ORCHARD_PEER_RELAY) || \
+    !defined(ORCHARD_PEER_BIND_GUARD) || !defined(ORCHARD_PEER_EARLY_MAC))
+#error "Publication requires the attended gate and staged peer worker"
+#endif
 #ifdef ORCHARD_PEER_ADMISSION
 #include "PeerEntry.hpp"
 #endif
@@ -246,6 +251,9 @@ private:
 #endif
     bool activateStandby(unsigned,bool &);
 #ifdef ORCHARD_PEER_ADMISSION
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+    bool mayEnter(const Start *) const;
+#endif
     Advance servicePort(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t,bool,bool,
                         OrchardPeerEntry *entry=nullptr);
 #else

@@ -128,6 +128,9 @@ OrchardPeerOwner::Advance OrchardPeerOwner::servicePort(MarvellW8897Controller *
         drain=true;
     }
     const Start start{token,&task.call,ownsCreation};
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+    const bool continuing=!first && entry && !drain && task.last==Advance::waiting;
+#endif
 #ifdef ORCHARD_PEER_ADMISSION
     const auto result=first && entry && drain ? Advance::done :
 #else
@@ -138,10 +141,17 @@ OrchardPeerOwner::Advance OrchardPeerOwner::servicePort(MarvellW8897Controller *
         !standby &&
 #endif
         !drain ? &start : nullptr,drain
-#ifdef ORCHARD_PEER_ADMISSION
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+        ,(first && !drain) || continuing ? entry : nullptr
+#elif defined(ORCHARD_PEER_ADMISSION)
         ,first && !drain ? entry : nullptr
 #endif
     );
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+    // A missed turn after attachment keeps all five pins. Only a busy
+    // gate is retryable. Expiry or cancellation must drain the live port.
+    if (continuing && result==Advance::occupied && !stopping()) return result;
+#endif
 #ifdef ORCHARD_PEER_ADMISSION
     // A failed try never entered the gate. Drop every temporary pin
     // before the pump can observe another context or a cancellation.

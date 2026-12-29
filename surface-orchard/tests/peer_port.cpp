@@ -79,6 +79,9 @@ struct IONetworkController: IOService {
     UInt32 output(mbuf_t,void *) { ++sent; return 0; }
 };
 struct Work {
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+    unsigned misses=0,tries=0;
+#endif
     bool gated=false,thread=false;
     unsigned actions=0,refuse=0;
 #ifdef ORCHARD_PEER_BIND_GUARD
@@ -299,9 +302,24 @@ public:
         return bool(turn);
     }
     static bool advance(OrchardPeerPort &port,UInt32 &step) {
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+        auto enter=[](void *raw,const void *queue,OrchardBindPermit::Body fn,void *arg) {
+            auto &work=*static_cast<Work *>(raw);
+            assert(queue==&work && !work.inGate() && !work.onThread());
+            ++work.tries;
+            if (work.misses) { --work.misses; return false; }
+            return work.runAction([&](OSObject *,void *ctx,void *,void *,void *) {
+                return fn(ctx) ? kIOReturnSuccess : kIOReturnNotReady;
+            },nullptr,arg,nullptr,nullptr,nullptr)==kIOReturnSuccess;
+        };
+#endif
         return port.bindRegistered(step,{port.peer->queue,[](const void *context) {
             return static_cast<const Work *>(context)->fresh;
-        }});
+        }
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+        ,port.peer->queue,enter
+#endif
+        });
     }
 #else
     static bool advance(OrchardPeerPort &port,UInt32 &step) { return port.bindRegistered(step); }
@@ -670,6 +688,31 @@ static bool withdrawalIdentity() {
     return wrong==0;
 }
 
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+static void busyBind() {
+    for (unsigned step:{1u,2u}) for (unsigned misses=1;misses<=7;++misses) {
+        Harness h;
+        h.bind();
+        assert(!h.port.attachToDataLinkLayer(0,nullptr));
+        h.port.state=kIONetworkInterfaceRegisteredState;
+        for (unsigned i=0;i<step;++i) assert(h.advance() && h.step==i+1);
+        const unsigned calls=h.queue.actions, changes=h.child.changes;
+        h.queue.misses=misses;
+        for (unsigned i=0;i<misses;++i) {
+            assert(!h.advance() && h.step==step && h.queue.actions==calls);
+            assert(!h.port.published() && !h.peer.prepares && !h.peer.network);
+            assert(OrchardPeerOwner::available(h.port) && h.child.changes==changes);
+        }
+        for (unsigned i=step;i<3;++i) assert(h.advance() && h.step==i+1);
+        assert(h.port.published() && h.queue.tries==misses+2 && h.peer.prepares==1);
+        assert(h.child.changes==changes && h.peer.network==&h.child);
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained() && h.peer.finalizes==1 && h.port.leaves==1);
+    }
+    puts("Peer inner gate: 14 interrupted binds recovered, one preparation and finalization each.");
+}
+#endif
+
 static bool detachAcrossBind() {
     unsigned blocked=0, stale=0, cases=0;
     for (unsigned i=0;i<4;++i) {
@@ -980,6 +1023,9 @@ int main() {
 #endif
     if (!bindGuardCases()) return 8;
     if (!detachAcrossBind()) return 9;
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+    busyBind();
+#endif
     if (!withdrawalIdentity()) return 10;
 #if defined(ORCHARD_PEER_CHILD_ID) || defined(ORCHARD_PEER_REPLACEMENT_TEST)
     if (!bindReplacement()) return 11;

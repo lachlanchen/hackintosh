@@ -520,6 +520,10 @@ struct OrchardPeerPort: IONetworkInterface {
         if (fault==15) peer->controller->abortOffer();
     }
     bool published() const { return waiting && peer->bsd; }
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+    unsigned attemptStep=0;
+    bool replaceQueue=false;
+#endif
 #ifdef ORCHARD_PEER_RELAY
 #ifdef ORCHARD_PEER_BIND_GUARD
     bool bindRegistered(uint32_t &step,OrchardPeerBindCheck check) {
@@ -528,6 +532,13 @@ struct OrchardPeerPort: IONetworkInterface {
     bool bindRegistered(uint32_t &step) {
 #endif
         assert(!peer->controller->work.gate && parent && waiting && !accepted && !published());
+#ifdef ORCHARD_PEER_TRY_PUBLISH
+        if (attemptStep && step==attemptStep) {
+            auto &q=peer->controller->work;
+            auto inspect=[](void *ctx) { return static_cast<IO80211WorkQueue *>(ctx)->inGate(); };
+            if (!check.enter(check.turn,replaceQueue ? nullptr : &q,inspect,&q)) return false;
+        }
+#endif
         if (base && open && ++step==3) peer->bsd=true;
         return true;
     }

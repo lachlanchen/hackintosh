@@ -208,8 +208,9 @@ void OrchardPeerPump::turn() {
 #endif
 #ifdef ORCHARD_PEER_TURNS
     if (next==Advance::occupied) {
-        // No callback ran. Leave the original request, pins and deadlines
-        // alone. A measured frame keeps its one signal, never a second one.
+        // The requested operation did not enter. An outer check may have
+        // run before a busy bind gate. Preserve the original deadline and
+        // at most one measured-frame signal.
         IOLockLock(lock);
         if (drain || closing || ++collisions>7) closeLocked();
         else if (measured) urgent=true;

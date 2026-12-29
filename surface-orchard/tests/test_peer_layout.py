@@ -127,6 +127,23 @@ class PeerLayoutTests(unittest.TestCase):
         drain = {"_orchard_tx_drain"}
         version = dict(recipe, tx_receipt=True, rx_envelope=True)
         check_bind_symbols(names | entry | drain, tx_drain=True, try_entry=True, **version)
+        publish = {"__ZNK16OrchardPeerOwner8mayEnterEPKNS_5StartE"}
+        for enabled in (False, True):
+            linked = names | entry | drain | (publish if enabled else set())
+            if enabled:
+                linked = {name.replace("20OrchardPeerBindCheck", "17OrchardBindPermit") for name in linked}
+            check_bind_symbols(linked, tx_drain=True, try_entry=True, try_publish=enabled, **version)
+            with self.assertRaisesRegex(ValueError, "publication turn"):
+                check_bind_symbols(linked, tx_drain=True, try_entry=True, try_publish=not enabled, **version)
+            for old in guarded:
+                new = old.replace("20OrchardPeerBindCheck", "17OrchardBindPermit")
+                if new == old:
+                    continue
+                for other in (linked | {old, new}, linked ^ {old, new}):
+                    with self.assertRaisesRegex(ValueError, "binding callbacks"):
+                        check_bind_symbols(other, tx_drain=True, try_entry=True, try_publish=enabled, **version)
+        with self.assertRaisesRegex(ValueError, "requires TX drain"):
+            check_bind_symbols(names | entry | publish, try_entry=True, try_publish=True, **version)
         for missing, enabled in ((names | entry, True), (names | entry | drain, False)):
             with self.assertRaisesRegex(ValueError, "TX drain"):
                 check_bind_symbols(missing, tx_drain=enabled, try_entry=True, **version)
