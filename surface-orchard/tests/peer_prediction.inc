@@ -1382,6 +1382,9 @@ static void prediction_cases(t_u8 fields[77])
         card.rx_buf_list[i]=NULL;
     }
     assert(peer_tx.posted==DispatchTurns+EchoTurns+BurstTurns+OrderTurns && peer_tx.maps==peer_tx.unmaps);
+#ifdef ORCHARD_TX_DRAIN
+    assert(drain_reads==peer_tx.posted);
+#endif
     station_test_drained(peer_tx.maps,ingress.progressed,RingSize);
     // Each window receives every fault, a valid frame and a duplicate.
     // A late lead skips a window and its trail; bad witnesses skip just the trail.

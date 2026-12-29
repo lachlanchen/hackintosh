@@ -124,6 +124,14 @@ class PeerLayoutTests(unittest.TestCase):
                  "__ZN16OrchardPeerOwner7advanceEP22MarvellW8897ControllerPKNS_5StartEbP16OrchardPeerEntry"}
         names = ready | delivery | pair | {"_orchard_peer_envelope", "_orchard_pair_status"}
         check_bind_symbols(names | entry, tx_receipt=True, rx_envelope=True, try_entry=True, **recipe)
+        drain = {"_orchard_tx_drain"}
+        version = dict(recipe, tx_receipt=True, rx_envelope=True)
+        check_bind_symbols(names | entry | drain, tx_drain=True, try_entry=True, **version)
+        for missing, enabled in ((names | entry, True), (names | entry | drain, False)):
+            with self.assertRaisesRegex(ValueError, "TX drain"):
+                check_bind_symbols(missing, tx_drain=enabled, try_entry=True, **version)
+        with self.assertRaisesRegex(ValueError, "bounded admission"):
+            check_bind_symbols(names | drain, tx_drain=True, **version)
         for field in entry:
             with self.assertRaises(ValueError):
                 check_bind_symbols(names | (entry - {field}), tx_receipt=True, rx_envelope=True, try_entry=True, **recipe)

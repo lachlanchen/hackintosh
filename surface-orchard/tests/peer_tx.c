@@ -401,6 +401,9 @@ static mlan_pcie_data_buf ring[MAX_TXRX_BD];
 static t_u32 pushed, consumed;
 static t_bool mapped[2], locked, counter_lock;
 static unsigned transfers;
+#ifdef ORCHARD_TX_DRAIN
+static unsigned posts, drains;
+#endif
 
 static void write16(void *dst, t_u16 value) { __builtin_memcpy(dst,&value,2); }
 
@@ -459,12 +462,25 @@ static mlan_status publish(t_void *handle, t_u32 reg, t_u32 value)
 {
     assert(handle==ports && reg==card.reg->reg_txbd_wrptr && locked);
     assert((value&0xffff)==card.rxbd_wrptr);
+#ifdef ORCHARD_TX_DRAIN
+    assert(posts==drains);
+    ++posts;
+#endif
     pushed=value>>TXBD_RW_PTR_START;
     return MLAN_STATUS_SUCCESS;
 }
 
 static mlan_status observe(t_void *handle, t_u32 reg, t_u32 *value)
 {
+#ifdef ORCHARD_TX_DRAIN
+    if (!reg) {
+        assert(handle==ports && locked && card.txbd_pending && posts==drains+1);
+        assert(card.txbd_wrptr==pushed);
+        ++drains;
+        *value=0;
+        return MLAN_STATUS_SUCCESS;
+    }
+#endif
     assert(handle==ports && reg==card.reg->reg_txbd_rdptr);
     *value=(consumed<<TXBD_RW_PTR_START)|0x1b;
     return MLAN_STATUS_SUCCESS;
@@ -531,6 +547,17 @@ static void exercise_ring(void)
     a.callbacks.moal_read_reg=observe;
     a.callbacks.moal_spin_lock=lock;
     a.callbacks.moal_spin_unlock=unlock;
+#ifdef ORCHARD_TX_DRAIN
+    a.card_type=0;
+    assert(!orchard_tx_drain(&a));
+    a.card_type=CARD_TYPE_PCIE8897;
+    card.reg=NULL;
+    assert(!orchard_tx_drain(&a));
+    card.reg=&mlan_reg_pcie8897;
+    a.callbacks.moal_read_reg=NULL;
+    assert(!orchard_tx_drain(&a));
+    a.callbacks.moal_read_reg=observe;
+#endif
     for (unsigned n=0;n<4096;n+=2) {
         unsigned before[2]={succeeded[0],succeeded[1]};
         unsigned first=(n>>1)&1;
@@ -546,6 +573,9 @@ static void exercise_ring(void)
                 assert(dispatch(i)==MLAN_STATUS_FAILURE);
                 assert(completed[i]==done+1 && succeeded[i]==before[i]);
                 assert(!mapped[i] && !locked && card.txbd_pending==j && pushed==pointer(n+j));
+#ifdef ORCHARD_TX_DRAIN
+                assert(posts==n+j && drains==posts);
+#endif
                 assert(!card.tx_buf_list[slot] && !ring[slot].paddr);
                 assert(a.data_sent==busy && rd==card.txbd_rdptr && wr==card.txbd_wrptr);
                 if (j) assert(mapped[first] && ring[n%MAX_TXRX_BD].paddr==deviceToken[first]);
@@ -555,6 +585,9 @@ static void exercise_ring(void)
             assert(mlan_send_packet(&a,p)==MLAN_STATUS_PENDING);
             assert(dispatch(i)==MLAN_STATUS_PENDING);
             assert(pushed==pointer(n+j+1) && card.txbd_pending==j+1);
+#ifdef ORCHARD_TX_DRAIN
+            assert(posts==n+j+1 && drains==posts);
+#endif
             assert(card.tx_buf_list[slot]==p && !locked);
             assert(ring[slot].paddr==deviceToken[i] && ring[slot].len==p->data_len);
             assert(ring[slot].flags==(MLAN_BD_FLAG_SOP|MLAN_BD_FLAG_EOP));

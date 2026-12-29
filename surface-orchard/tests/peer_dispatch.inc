@@ -13,7 +13,13 @@ static struct {
 #ifdef ORCHARD_PEER_BURST
 enum { BurstTurns=10*RingSize };
 #ifdef ORCHARD_TX_RECEIPT
+#ifdef ORCHARD_TX_DRAIN
+enum { OrderTurns=20*RingSize };
+static unsigned drain_reads;
+static int drain_fault;
+#else
 enum { OrderTurns=18*RingSize };
+#endif
 #else
 enum { OrderTurns=6*RingSize };
 #endif
@@ -123,6 +129,15 @@ static mlan_status dispatch_unmap(t_void *ctx,t_u8 *bytes,t_u64 token,t_u32 len,
 
 static mlan_status dispatch_read(t_void *ctx,t_u32 reg,t_u32 *value)
 {
+#ifdef ORCHARD_TX_DRAIN
+    if (!reg) {
+        assert(ctx==&adapter && locked && peer_tx.address && card.txbd_pending==1);
+        assert(peer_tx.posted==drain_reads+1 && card.txbd_wrptr==ring_position(peer_tx.posted));
+        ++drain_reads;
+        *value=drain_fault==1 ? 0xffffffffU : 0;
+        return drain_fault==2 ? MLAN_STATUS_FAILURE : MLAN_STATUS_SUCCESS;
+    }
+#endif
     assert(ctx==&adapter && reg==card.reg->reg_txbd_rdptr);
     *value=(peer_tx.consumer<<TXBD_RW_PTR_START)|card.rxbd_rdptr;
     return MLAN_STATUS_SUCCESS;
@@ -150,6 +165,9 @@ static mlan_status dispatch_write(t_void *ctx,t_u32 reg,t_u32 value)
     assert(load16(frame+24)==peer_tx.sequence && !load16(frame+26));
     assert(!__builtin_memcmp(frame+28,peer_tx.ethernet+12,peer_tx.count-12));
     if (tx_fault==RefuseDoorbell) return MLAN_STATUS_FAILURE;
+#ifdef ORCHARD_TX_DRAIN
+    assert(peer_tx.posted==drain_reads);
+#endif
     ++peer_tx.posted;
     return MLAN_STATUS_SUCCESS;
 }

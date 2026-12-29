@@ -9,6 +9,9 @@ static mlan_status duplex_map(t_void *ctx,t_u8 *bytes,t_u64 *token,t_u32 len,t_u
 
 static mlan_status duplex_read(t_void *ctx,t_u32 reg,t_u32 *value)
 {
+#ifdef ORCHARD_TX_DRAIN
+    if (!reg) return dispatch_read(ctx,reg,value);
+#endif
     assert(ctx==&adapter && reg==card.reg->reg_txbd_rdptr && reg==card.reg->reg_rxbd_rdptr);
     *value=(peer_tx.consumer<<TXBD_RW_PTR_START)|ring_position(ingress.progressed);
     return MLAN_STATUS_SUCCESS;

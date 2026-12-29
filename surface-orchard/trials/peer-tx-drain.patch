@@ -1,0 +1,23 @@
+--- a/nxp-mwifiex/mlan/mlan_pcie.c
++++ b/nxp-mwifiex/mlan/mlan_pcie.c
+@@ -2613,1 +2613,15 @@
+-/**
++/* Read once from BAR2 after posting on 8897. A rejected read cannot
++ * return DMA ownership: the firmware already has the descriptor. */
++#define ORCHARD_TX_DRAIN 1
++static __attribute__((noinline)) t_bool orchard_tx_drain(mlan_adapter *a)
++{
++	t_u32 sample = 0xffffffffU;
++	if (a->card_type != CARD_TYPE_PCIE8897 ||
++	    a->pcard_pcie->reg != &mlan_reg_pcie8897 ||
++	    !a->callbacks.moal_read_reg)
++		return MFALSE;
++	return a->callbacks.moal_read_reg(a->pmoal_handle, 0, &sample) ==
++		       MLAN_STATUS_SUCCESS && sample != 0xffffffffU;
++}
++
++/**
+@@ -2839,1 +2853,2 @@
+-		pmadapter->orchard_tx_posted = posting_pair;
++		pmadapter->orchard_tx_posted =
++			orchard_tx_drain(pmadapter) ? posting_pair : 0;

@@ -111,6 +111,39 @@ static void check_order(orchard_probe *p,const orchard_aw_grant *g,enum order_po
 #endif
 }
 
+#ifdef ORCHARD_TX_DRAIN
+static void check_read_fault(orchard_probe *p,const orchard_aw_grant *g)
+{
+    const unsigned start=peer_tx.posted,done=peer_tx.finished,failed=peer_tx.failed;
+    t_void *lock=adapter.pmlan_tx_lock;
+    order_saved=adapter.callbacks;
+    adapter.pmlan_tx_lock=&locked;
+    adapter.callbacks.moal_recv_event=order_event;
+    assert(!card.txbd_wrptr && !card.txbd_rdptr && !peer_tx.consumer);
+    for (unsigned i=0;i<2*RingSize;++i) {
+        order_submit(p,g,i);
+        drain_fault=1+(i&1);
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && !locked && !adapter.mlan_processing);
+        drain_fault=0;
+        assert(!adapter.orchard_tx_posted && !adapter.orchard_tx_completed);
+        assert(peer_tx.posted==start+i+1 && drain_reads==peer_tx.posted);
+        assert(peer_tx.finished==done+i && card.txbd_pending==1 && peer_tx.maps==peer_tx.unmaps+1);
+        const t_u16 sequence=p->out_sequence;
+        if (i&2) order_complete();
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && !locked && !adapter.mlan_processing);
+        assert(p->outbox.state==OrchardOutEmpty && !p->outbox.pair_id && !p->outbox.posting);
+        assert(peer_tx.posted==start+i+1 && p->out_sequence==sequence);
+        if (!(i&2)) order_complete();
+        assert(peer_tx.finished==done+i+1 && !adapter.orchard_tx_completed && !card.txbd_pending);
+    }
+    adapter.pmlan_tx_lock=lock;
+    adapter.callbacks=order_saved;
+    assert(peer_tx.failed==failed && peer_tx.maps==peer_tx.unmaps);
+    assert(!card.txbd_wrptr && !card.txbd_rdptr && !peer_tx.consumer);
+    printf("Peer drain: %u bad reads preserved first DMA and stopped the second frame. Host only.\n",2*RingSize);
+}
+#endif
+
 #ifdef ORCHARD_TX_RECEIPT
 static void check_bad_order(orchard_probe *p,const orchard_aw_grant *g)
 {
@@ -217,5 +250,8 @@ static void check_burst(orchard_probe *p,const orchard_aw_grant *g)
 #ifdef ORCHARD_TX_RECEIPT
     check_order(p,g,DuringDeferral);
     check_bad_order(p,g);
+#ifdef ORCHARD_TX_DRAIN
+    check_read_fault(p,g);
+#endif
 #endif
 }

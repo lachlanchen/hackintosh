@@ -2528,6 +2528,33 @@ exact digest for deployment and recovery; do not normalize either file on disk.
 
 ## iPhone sharing
 
+### 8897 data write readback
+
+**December 30, 24G720. Private build only, not Near.** Add
+`--tx-drain` after `--try-entry`. The installed radio firmware reports
+`15.68.19.p21`. On that revision the [Linux driver](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/marvell/mwifiex/pcie.c#L1385-L1394)
+uses an additional read after advancing the TX pointer because of a
+reported interaction with PCIe power saving. Its [read helper](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/marvell/mwifiex/pcie.c#L229-L238)
+addresses [BAR2](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/marvell/mwifiex/pcie.c#L2772),
+not PCI configuration space. Support for ASPM is not proof it was
+enabled during a stall. This does not establish a cause or a live fix.
+
+The [optional MLAN overlay](../trials/peer-tx-drain.patch) reads
+BAR2 offset zero under the existing PCIe lock after a successful data
+pointer write on the exact 8897 profile. This includes station and peer
+data, not receive replenishment or command processing. A failed read or
+all-ones result invalidates only the second-frame receipt. There is no
+second write, retry, synthetic completion or early unmap. A rejected
+write never reaches this read. No power settings are changed.
+
+Two builds (thread and address/undefined sanitizers) matched, including
+1,085 kernel imports and 2,361 virtual methods. The host rings passed
+4,096 station/peer transfers, 128 wraps, 64 duplex echo replies and
+1,152 peer posts. All 64 bad reads kept the first mapping until normal
+completion and blocked the second frame. With usable reads all four
+completion timings retained 64/64 second frames each. No physical
+readback, negotiated peer clock, AirDrop file or clipboard transfer.
+
 ### First peer entry
 
 On this Surface, the last durable record before a reported freeze was
