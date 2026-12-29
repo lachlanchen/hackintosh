@@ -1,6 +1,7 @@
 import CoreWLAN
 import Foundation
 import IOKit
+import IOKit.kext
 import SystemConfiguration
 
 // Only the existing Orchard station is eligible. Never toggle power, touch
@@ -9,6 +10,25 @@ struct Station: Equatable {
     let port: String
     let entry: UInt64
     let index: UInt32
+
+    // Only these reviewed 24G720 builds include the mixed beacon parser.
+    // A port name, native marker, or station revision alone isn't enough.
+    static func supportsTransition(build: String, radio: Data?) -> Bool {
+        guard build == "24G720", let radio, radio.count == 16 else { return false }
+        return ["37be3e25816b3808af92a9ea56bd05a1", "f2fead520cf13ee3acccc95f1fd9e47f"]
+            .contains(radio.map { String(format: "%02x", $0) }.joined())
+    }
+
+    static func transitionDriver() -> Bool {
+        let id = "brainworks.driver.MarvellW8897"
+        var build = [CChar](repeating: 0, count: 32)
+        var size = build.count
+        guard sysctlbyname("kern.osversion", &build, &size, nil, 0) == 0, size > 1, size <= build.count,
+              build[size - 1] == 0,
+              let info = KextManagerCopyLoadedKextInfo([id] as CFArray, ["OSBundleUUID"] as CFArray)?
+                .takeRetainedValue() as? [String: [String: Any]] else { return false }
+        return supportsTransition(build: String(cString: build), radio: info[id]?["OSBundleUUID"] as? Data)
+    }
 
     static func read() -> (station: Station, active: Bool)? {
         var iterator: io_iterator_t = 0
@@ -60,19 +80,20 @@ struct Station: Equatable {
         return wifi
     }
 
-    func scan(for action: Action) throws -> [CWNetwork] {
+    func scan(for action: Action) throws -> [(Choice, CWNetwork)] {
         let wifi = try interface(for: action)
         // A typo or the name of a phone that is not here should not become a directed probe.
         let results = try wifi.scanForNetworks(withSSID: nil, includeHidden: false)
         _ = try interface(for: action)
         guard results.isEmpty || results.contains(where: { $0.ssidData?.isEmpty == false })
               else { throw Issue.redacted }
-        return Array(results)
+        let mixed = Self.transitionDriver()
+        return results.compactMap { site in Choice(site, mixedDriver: mixed).map { ($0, site) } }
     }
 
-    private func match(_ name: Data, for action: Action) throws -> CWNetwork {
-        let sites = try scan(for: action).compactMap { site in Choice(site).map { ($0, site) } }
-        return sites[try Choice.uniqueMatch(name, in: sites.map { $0.0 })].1
+    private func match(_ name: Data, for action: Action) throws -> (Choice, CWNetwork) {
+        let sites = try scan(for: action)
+        return sites[try Choice.uniqueMatch(name, in: sites.map { $0.0 })]
     }
 
     func backupReady() -> Bool {
@@ -98,13 +119,14 @@ struct Station: Equatable {
         let wifi = try interface(for: .browse)
         guard let origin = try connected(wifi) else { throw Issue.changed }
         guard origin.name != name else { throw Issue.already }
-        let site = try match(name, for: .browse)
+        let (choice, site) = try match(name, for: .browse)
         guard try connected(wifi) == origin else { throw Issue.changed }
-        return try HotspotSwitch(origin, AccessPoint(name, site.bssid), now: ProcessInfo.processInfo.systemUptime)
+        return try HotspotSwitch(origin, AccessPoint(name, site.bssid), now: ProcessInfo.processInfo.systemUptime,
+                                 mode: choice.mode)
     }
 
     func join(_ name: Data, password: String, switching plan: HotspotSwitch? = nil,
-              stillRequested: () -> Bool) throws {
+              stillRequested: () -> Bool) throws -> AccessPoint {
         guard Choice.validName(name) else { throw Issue.name }
         guard Choice.validPassword(password) else { throw Issue.password }
         if let plan {
@@ -115,14 +137,16 @@ struct Station: Equatable {
         }
         guard stillRequested() else { throw Issue.cancelled }
         // Never submit a network from a browse scan, even if the old link just dropped.
-        let site = try match(name, for: .join)
+        let (choice, site) = try match(name, for: .join)
+        let target = try AccessPoint(name, site.bssid)
         if let plan {
-            try plan.checkTarget(name, site.bssid)
+            try plan.checkSelection(target, mode: choice.mode)
             guard backupReady() else { throw Issue.backup }
         }
         let wifi = try interface(for: .join)
         guard stillRequested() else { throw Issue.cancelled }
         try wifi.associate(to: site, password: password)
+        return target
     }
 
     private static func usableIPv4(on port: String) -> Bool {
@@ -150,18 +174,17 @@ struct Station: Equatable {
     }
 
     // Association can finish before DHCP. Never infer a link from another adapter.
-    func verify(_ name: Data, switching plan: HotspotSwitch?) throws {
+    func verify(_ target: AccessPoint) throws {
         guard let wifi = CWWiFiClient.shared().interface(withName: port) else { throw Issue.station }
         var matched = false
         for sample in 0...12 {
             guard let now = Self.read(), now.station == self, wifi.interfaceName == port else { throw Issue.station }
             if now.active, let connected = wifi.ssidData(), !connected.isEmpty {
-                guard connected == name else { throw Issue.changed }
-                try plan?.checkTarget(connected, wifi.bssid())
+                guard try AccessPoint(connected, wifi.bssid()) == target else { throw Issue.changed }
                 matched = true
                 if Self.usableIPv4(on: port), let final = Self.read(), final.station == self,
-                   final.active, wifi.ssidData() == name {
-                    try plan?.checkTarget(name, wifi.bssid())
+                   final.active, let name = wifi.ssidData() {
+                    guard try AccessPoint(name, wifi.bssid()) == target else { throw Issue.changed }
                     return
                 }
             } else if matched { throw Issue.changed }
@@ -184,22 +207,26 @@ struct AccessPoint: Equatable {
     }
 }
 
+enum PersonalMode { case wpa2, mixed, mixedPending }
+
 // A user-confirmed switch may release only the exact link that was
 // present during the scan. Never disconnect a newly auto-joined network.
 struct HotspotSwitch {
     let origin: AccessPoint
     let target: AccessPoint
     let observed: TimeInterval
+    let mode: PersonalMode
 
-    init(_ origin: AccessPoint, _ target: AccessPoint, now: TimeInterval) throws {
+    init(_ origin: AccessPoint, _ target: AccessPoint, now: TimeInterval, mode: PersonalMode = .wpa2) throws {
         guard origin.name != target.name && origin.address != target.address else { throw Issue.changed }
         self.origin = origin
         self.target = target
         observed = now
+        self.mode = mode
     }
 
-    func checkTarget(_ name: Data, _ bssid: String?) throws {
-        guard try AccessPoint(name, bssid) == target else { throw Issue.changed }
+    func checkSelection(_ current: AccessPoint, mode: PersonalMode) throws {
+        guard current == target, self.mode == mode else { throw Issue.changed }
     }
 
     func release(to name: Data, now: () -> TimeInterval, current: () throws -> AccessPoint?,
@@ -270,22 +297,37 @@ struct Choice {
     let name: Data
     let title: String
     let eligible: Bool
-    let transition: Bool
+    let mode: PersonalMode
 
-    init?(name: Data?, wpa2: Bool, other: Bool, supportedBand: Bool, transition: Bool = false) {
+    init?(name: Data?, wpa2: Bool, other: Bool, supportedBand: Bool, transition: Bool = false,
+          mixedDriver: Bool = false, elements: Data? = nil, bssid: String? = nil) {
         guard let name, Self.validName(name) else { return nil }
         self.name = name
         title = String(decoding: name, as: UTF8.self)
-        self.transition = transition
-        eligible = wpa2 && !other && supportedBand && !transition
+        // A missing IE and a malformed one are distinct. For a named,
+        // addressed AP with both modes reported, the driver can still
+        // validate its own fresh beacon. Never rewrite the CWNetwork.
+        let identified = (try? AccessPoint(name, bssid)) != nil
+        mode = !transition ? .wpa2 : (elements == nil ? .mixedPending : .mixed)
+        eligible = wpa2 && !other && supportedBand &&
+            (!transition || (mixedDriver && identified && (elements == nil || Self.compatible(elements))))
     }
-    init?(_ site: CWNetwork) {
+    static func compatible(_ elements: Data?) -> Bool {
+        guard let elements else { return false }
+        return elements.withUnsafeBytes {
+            OrchardTransitionIE($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        }
+    }
+    init?(_ site: CWNetwork, mixedDriver: Bool) {
         let band = site.wlanChannel?.channelBand
+        let mixed = site.supportsSecurity(.wpa3Transition)
         self.init(name: site.ssidData, wpa2: site.supportsSecurity(.wpa2Personal),
                   other: site.supportsSecurity(.wpa3Personal)
-                    || site.supportsSecurity(.none) || site.supportsSecurity(.wpa2Enterprise),
+                    || site.supportsSecurity(.none) || site.supportsSecurity(.wpa2Enterprise)
+                    || site.supportsSecurity(.wpa3Enterprise),
                   supportedBand: band == .band2GHz || band == .band5GHz,
-                  transition: site.supportsSecurity(.wpa3Transition))
+                  transition: mixed, mixedDriver: mixedDriver, elements: mixed ? site.informationElementData : nil,
+                  bssid: mixed ? site.bssid : nil)
     }
     static func titles(_ choices: [Choice]) -> [String] {
         Dictionary(grouping: choices, by: { $0.title }).values.compactMap {
@@ -300,7 +342,7 @@ struct Choice {
         guard let index = hits.first else { throw Issue.missing }
         guard hits.count == 1 else { throw Issue.ambiguous }
         guard choices[index].name == name else { throw Issue.missing }
-        if choices[index].transition { throw Issue.mixed }
+        if choices[index].mode != .wpa2 && !choices[index].eligible { throw Issue.mixed }
         guard choices[index].eligible else { throw Issue.mode }
         return index
     }

@@ -132,7 +132,7 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         worker.async {
             do {
                 guard let start = Station.read() else { throw Issue.station }
-                let choices = try start.station.scan(for: .browse).compactMap(Choice.init)
+                let choices = try start.station.scan(for: .browse).map { $0.0 }
                 let current = Station.read()
                 try start.station.check(current, for: .browse)
                 DispatchQueue.main.async {
@@ -155,9 +155,14 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let typed = Data(networks.stringValue.utf8)
         if !typed.isEmpty {
             do {
-                _ = try Choice.uniqueMatch(typed, in: choices)
-                update(active ? "Matching WPA2 network found. Join will ask before switching Wi-Fi."
-                              : "Matching WPA2 network found. Not connected yet.")
+                let index = try Choice.uniqueMatch(typed, in: choices)
+                if choices[index].mode == .mixedPending {
+                    update("WPA2/WPA3 found. The driver will check compatibility during Join.")
+                    return
+                }
+                let mode = choices[index].mode == .mixed ? "WPA2/WPA3" : "WPA2"
+                update(active ? "Matching \(mode) network found. Join will ask before switching Wi-Fi."
+                              : "Matching \(mode) network found. Not connected yet.")
             } catch { update(Issue.description(error)) }
             return
         }
@@ -200,7 +205,9 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                     }
                     let alert = NSAlert()
                     alert.messageText = "Switch Wi-Fi networks?"
-                    alert.informativeText = "The Surface will leave the current Wi-Fi network to join the selected hotspot. The backup adapter will stay connected."
+                    alert.informativeText = plan.mode == .mixedPending
+                        ? "The Surface will leave Wi-Fi before the driver can confirm hotspot compatibility. Wi-Fi may stay disconnected. The backup adapter will stay connected."
+                        : "The Surface will leave the current Wi-Fi network to join the selected hotspot. The backup adapter will stay connected."
                     alert.addButton(withTitle: "Cancel")
                     alert.addButton(withTitle: "Switch")
                     self.update("Waiting for confirmation…", busy: true)
@@ -224,11 +231,11 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         update("Joining Wi-Fi…", busy: true)
         worker.async {
             do {
-                try start.join(name, password: secret, switching: plan) {
+                let target = try start.join(name, password: secret, switching: plan) {
                     DispatchQueue.main.sync { self.request == id && self.window.isVisible && self.authorized }
                 }
                 DispatchQueue.main.async { self.update("Checking the Wi-Fi link and IP address…", busy: true) }
-                try start.verify(name, switching: plan)
+                try start.verify(target)
                 DispatchQueue.main.async { self.update("Connected with IPv4. Internet access not tested.") }
             } catch { self.failure(error) }
         }
@@ -264,6 +271,13 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         precondition(networks.numberOfItems == 0 && networks.stringValue == phone.title)
         show([other, mixed], active: true)
         precondition(status.stringValue == Issue.mixed.rawValue && networks.numberOfItems == 1)
+        let pending = Choice(name: phone.name, wpa2: true, other: false, supportedBand: true,
+                             transition: true, mixedDriver: true, bssid: "02:01:02:03:04:05")!
+        show([pending], active: true)
+        precondition(status.stringValue.contains("during Join") && networks.numberOfItems == 1)
+        precondition(password.currentEditor() === editor && editor.selectedRange().location == 3)
+        show([pending, phone], active: true)
+        precondition(status.stringValue == Issue.ambiguous.rawValue && networks.numberOfItems == 0)
         show([other, mixed, phone], active: false)
         precondition(status.stringValue == Issue.ambiguous.rawValue && networks.numberOfItems == 1)
         show([phone], active: true)
@@ -297,6 +311,25 @@ testController.testFields()
 testChoices()
 print("Hotspot: editable secure fields, validation and link checks passed. No radio request.")
 #else
+if CommandLine.arguments == [CommandLine.arguments[0], "--compatibility"] {
+    do {
+        guard let first = Station.read() else { throw Issue.station }
+        let wifi = try first.station.interface(for: .browse)
+        let enabled = Station.transitionDriver()
+        let cache = wifi.cachedScanResults() ?? []
+        let mixed = cache.filter { $0.supportsSecurity(.wpa3Transition) }
+        let personal = mixed.filter { $0.supportsSecurity(.wpa2Personal) }
+        let matched = personal.filter { Choice.compatible($0.informationElementData) }
+        guard let last = Station.read(), first.station == last.station, first.active == last.active else {
+            throw Issue.changed
+        }
+        print("Mixed advertisement parser:", enabled ? "available" : "not confirmed")
+        print("Cached records:", cache.count, "mixed:", mixed.count, "also WPA2:", personal.count)
+        print("Matching elements:", matched.count, "unavailable:", personal.filter { $0.informationElementData == nil }.count)
+        print("No scan, network names, connection attempt or phone identification.")
+        exit(0)
+    } catch { print("Station not ready or changed."); exit(77) }
+}
 if CommandLine.arguments == [CommandLine.arguments[0], "--probe"] {
     guard let current = Station.read() else { print("Station unavailable"); exit(77) }
     do {

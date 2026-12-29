@@ -2242,6 +2242,26 @@ changing power or joining. Hidden-window AppKit tests exercised typing
 in both fields, refresh, clearing, ambiguous names and error reporting.
 These are not a phone association, a DHCP lease or over-the-air tests.
 
+**December 29, Wake, 24G720.** [Orchard Hotspot 9](DAILY-USE.md#iphone-hotspot)
+was built twice with matching binaries and installed on the test Mac.
+Its read-only `--compatibility` query found 17 cached records. Two
+reported both WPA2 Personal and WPA3 transition support. Neither
+exposed the advertisement elements. No phone was identified and no
+scan or link change was requested. This tests visibility, **not** a
+successful phone join or Apple's Bluetooth activation path.
+
+Build 8 excluded transition networks even with a compatible driver.
+Build 9 checks both the OS build and loaded radio UUID (Wake or Join).
+When elements are present, the [client](../hotspot/Personal.cpp) uses
+the same [transition parser](../radio/personal/StationHotspot.inc) as
+the station. Truncated or conflicting elements are refusals. When CoreWLAN
+returns **nil** instead, both security flags and a usable, non-redacted
+access point are required. The app marks that case pending and leaves
+the final advertisement check to the driver. A switch requires a fresh
+match of name, access point and mode even when the user approved the
+previous scan. No new credential storage, automatic retry or WPA3-only
+association. See the [selection and switch tests](../tests/hotspot.swift).
+
 The binding-12 advertisement parser expects exactly one RSN key
 management suite, PSK. A CCMP network advertising both PSK and SAE
 does not match that layout, even when macOS asks to use WPA2. This is

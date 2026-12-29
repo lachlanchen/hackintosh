@@ -1,14 +1,88 @@
 """The Join upgrade must keep the working Wake boot reachable."""
+from hashlib import sha256
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
+from uuid import UUID
 
+import independent_devices as devices
 import join_startup as install
+import peer_start
 import stage_join as join
+import stage_daily as daily
+import stage_wireless
 from stage_daily import fingerprint
 
 
 class Join(unittest.TestCase):
+    def test_new_automatic_radios_are_registered_outside_the_boot_tree(self):
+        profiles = daily.direct_profiles()
+        names = list(profiles)
+        # Host uses a previous station. Wake is the first automatic
+        # HS06 build with the transition network parser in the driver.
+        radios = []
+        for name in names[names.index("wake"):]:
+            key = name + ".cfg"
+            with self.subTest(profile=key):
+                self.assertIn(key, devices.DESKTOP)
+                self.assertIn(key, devices.POWER_PROFILES)
+                self.assertIn(key, peer_start.BIND_PROFILES)
+                trial, _, check = profiles[name]
+                self.assertEqual(stage_wireless.desktop(key), (trial, check))
+                radios.append(UUID(devices.DESKTOP[key]).hex)
+        station = (Path(__file__).resolve().parents[1] / "hotspot/Station.swift").read_text()
+        mixed = station.split("static func supportsTransition(", 1)[1].split("return [", 1)[1]
+        ids, _ = json.JSONDecoder().raw_decode("[" + mixed)
+        self.assertCountEqual(ids, radios)
+
+    def test_future_station_keeps_working_devices_even_with_new_profile_pin(self):
+        fixed = {str(i): "1"*64 for i in range(386)}
+        fixed.update({key: "2"*64 for key in ("config.plist", "Bluetooth", "Video", "TypeCover")})
+        pair = {join.review.WIFI_BIN: join.RADIO, join.review.GPU_BIN: join.POWER_LIMITS[1]}
+        files = fixed | pair
+        with patch.object(daily, "DAILY_DEVICES", fingerprint(fixed)):
+            for slug in ("host", "wake", "join", "future"):
+                daily.check_daily_devices(slug, files)
+                for key in ("config.plist", "Bluetooth", "Video", "TypeCover"):
+                    bad = files | {key: "9" * 64}
+                    self.assertRaisesRegex(ValueError, "Daily devices", daily.check_daily_devices, slug, bad)
+                for key in pair:
+                    changed = files.copy()
+                    del changed[key]
+                    self.assertRaises(ValueError, daily.check_daily_devices, slug, changed)
+                    daily.check_daily_devices(slug, files | {key: "9"*64})
+            wrong = files | {"Bluetooth": "7"*64}
+            profile = join.mesh.JOIN
+            with (patch.object(daily, "verify_inputs", return_value=(1, {}, None, None)),
+                  patch.object(daily, "direct_profiles", return_value={"join": (profile, fingerprint(wrong), Mock())}),
+                  patch.object(daily, "publish_verified") as publish):
+                self.assertRaisesRegex(ValueError, "Daily devices", daily.add_profile, Path("usb"), None,
+                                       profile, wrong, Mock())
+                publish.assert_not_called()
+
+    def test_shortcut_and_all_earlier_fallback_trees_checked_before_publish(self):
+        root = Path("test-only")
+        profiles = daily.direct_profiles()
+        chain = daily.automatic_chain(profiles)
+        self.assertEqual(chain["join"], "wake")
+        self.assertEqual(chain["wake"], "host")
+        self.assertEqual(chain["host"], "port")
+        self.assertEqual(daily.automatic_chain(profiles | {"future": None})["future"], "join")
+        files, shortcuts = {}, {}
+        for slug, (trial, _, verify) in list(profiles.items()):
+            files[slug + "/x"] = "1"*64
+            profiles[slug] = (trial, fingerprint({"x": "1"*64}), verify)
+            shortcuts[root / (slug + ".cfg")] = sha256(trial.shortcut).hexdigest()
+        with patch.object(daily, "check_daily_devices"):
+            daily.check_fallbacks(root, profiles, "join", files, shortcuts)
+            for name in chain.values():
+                with self.subTest(fallback=name):
+                    self.assertRaises(ValueError, daily.check_fallbacks, root, profiles, "join",
+                                      files | {name+"/x": "2"*64}, shortcuts)
+                    self.assertRaises(ValueError, daily.check_fallbacks, root, profiles, "join",
+                                      files, shortcuts | {root/(name+".cfg"): None})
+
     def test_only_two_executables_can_change(self):
         radio, gpu = join.review.WIFI_BIN, join.review.GPU_BIN
         original = {str(i): "1" * 64 for i in range(390)}

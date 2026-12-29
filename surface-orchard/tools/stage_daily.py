@@ -23,6 +23,9 @@ NAMES = ROOT/"private/experiments/wifi-names"
 SCAN = "5da5950a1c2caa024d2990ffc84d3a9eaa3a76181bd9bd165a1420cdbf00652c"
 VIDEO_TREE = "51e5eb311fb5a919acebcd15e12631340a9b5f9890561778757afbe9ffd11663"
 NAMES_TREE = "d1f6cceb09027823e1318bda3d5ce834a110c546ed1a366d57acbc46f1b576e9"
+# The 390 unchanged files shared by Host, Wake and Join. Keep this
+# independent of each candidate's whole-tree pin, including config.plist.
+DAILY_DEVICES = "c6f3a540657294a6e9ba9873ff3342b41d748ef0b50d5b0896f8cb81a8bbded0"
 
 
 def fingerprint(files):
@@ -103,6 +106,42 @@ def direct_profiles():
     )}
 
 
+def automatic_chain(profiles):
+    """HS06 profiles are additive. Each one must retain its predecessor."""
+    names = tuple(profiles)
+    first = names.index("mesh")
+    return dict(zip(names[first + 1:], names[first:]))
+
+
+def check_daily_devices(slug, files):
+    # Only call for reviewed direct entries, not a rescue or manual menu.
+    # Older profiles carry other controller mappings. New entries inherit
+    # the working baseline by default, not by adding another opt-in flag.
+    if slug in ("auto", "plus", "sync", "clock", "home", "wifi", "share", "ready",
+                "peer", "run", "visit", "steady", "relay", "mesh", "hci", "start",
+                "combo", "twin", "port"):
+        return
+    from stage_wireless import GPU_BIN
+    stable = {key: value for key, value in files.items() if key not in (WIFI_BIN, GPU_BIN)}
+    if (not files.get(WIFI_BIN) or not files.get(GPU_BIN) or len(stable) != 390
+            or fingerprint(stable) != DAILY_DEVICES):
+        raise ValueError("Daily devices changed: review the automatic station, HS06, camera and input baseline")
+
+
+def check_fallbacks(usb, profiles, slug, inventory_before, shortcuts):
+    """Use the pre-write inventory so a missing fallback stops publication."""
+    chain = automatic_chain(profiles)
+    while slug in chain:
+        slug = chain[slug]
+        trial, expected, _ = profiles[slug]
+        prefix = slug + "/"
+        files = {k[len(prefix):]: v for k, v in inventory_before.items() if k.startswith(prefix)}
+        if (shortcuts.get(usb/(slug+".cfg")) != sha256(trial.shortcut).hexdigest() or
+                fingerprint(files) != expected):
+            raise ValueError("Missing or changed fallback: " + slug)
+        check_daily_devices(slug, files)
+
+
 def add_profile(usb, installed, trial, files, verify):
     # Opt-in, additive only. Never replace a boot entry or set a default.
     part, protected, _, _ = verify_inputs(usb, installed)
@@ -119,6 +158,7 @@ def add_profile(usb, installed, trial, files, verify):
         reviewed, expected, verify = entry
         if type(trial) is not type(reviewed) or trial != reviewed or fingerprint(files) != expected:
             raise ValueError("Expected the reviewed independent policy profile: " + reviewed.slug)
+        check_daily_devices(trial.slug, files)
     elif type(trial) is not Trial or (trial.slug, trial.revision) not in (
             ("daily",""), ("station","-5"), ("lab","-2"), ("native","-12"), ("preview","-1"),
             ("compute","-1"), ("pair","-1"), ("fusion","-1"), ("all","-1"), ("work","-1")):
@@ -158,6 +198,9 @@ def add_profile(usb, installed, trial, files, verify):
     verify(trial.profile, files)
     before = inventory(kit)
     shortcuts = {p: digest(p) for p in usb.glob("*.cfg")}
+    profiles = direct_profiles()
+    if trial.slug in profiles:
+        check_fallbacks(usb, profiles, trial.slug, before, shortcuts)
     if report().get("ac_power") is not True or not route_present():
         raise ValueError("Need AC power and the independent en1 connection")
     publish_verified(usb, part, protected, trial, files)

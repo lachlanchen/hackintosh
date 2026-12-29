@@ -6,10 +6,13 @@ its [new files](#join-files) are verified on disk only. On [Host](FUSION.md#host
 on the same boot and Wi-Fi passed traffic. Check [Host startup](#host-bluetooth)
 separately from the older plain boot. On Port, native Wi-Fi was on
 before login and passed bound HTTPS. Bluetooth was off. Both enhanced
-color cameras were registered, not capture-tested. The last plain boot
-[timed out before the radio claim](NATIVE-WIFI.md#deferred-login) and
-Apple's Bluetooth service failed verification. The new waiting policy is
-installed for plain and USB Work, not tested on a new boot. Leave the
+color cameras were registered, not capture-tested. An earlier plain boot
+[timed out before the radio claim](NATIVE-WIFI.md#deferred-login).
+The last plain boot [claimed the station but stopped before firmware](#wake-files);
+Apple's Bluetooth service failed verification there. The revised snapshot
+helpers are installed for plain and USB Work, not yet cold-boot tested.
+On those two entries, sign in during the first hour on AC without sleep.
+For Join, sign in promptly and leave the
 independent adapter connected. Never remove pending directories to force
 another attempt.
 
@@ -361,14 +364,18 @@ app="$(bash scripts/build_hotspot.sh)" && open "$app"
 This builds and checks an ad hoc signed app on the logged-in Mac with
 Xcode. It does not install a driver. **Find Networks** lists visible,
 uniquely named WPA2 Personal candidates, even while you are connected.
-It will not disconnect the current network.
+It will not disconnect the current network. Build 9 also recognizes
+some WPA2/WPA3 Personal advertisements on **Wake and Join, 24G720**.
+It still uses WPA2, not WPA3. Other driver builds, including the
+original internal station, retain the WPA2-only check.
 
-1. In build 8, type the exact iPhone name from **Settings > General >
+1. In build 9, type the exact iPhone name from **Settings > General >
    About > Name**, then click **Find Networks**. No password is needed
    for this check. The app checks that name even when other Wi-Fi
-   networks appear. Missing, duplicate and mixed WPA2/WPA3 results are
-   distinct. For mixed security, try the compatibility setting above and
-   refresh. A matching entry is not a connection.
+   networks appear. A matching entry is not a connection. If the app
+   says compatibility will be checked during Join, macOS did not supply
+   the complete advertisement. The driver can still reject it. If the
+   app asks for Maximize Compatibility, use the comparison above.
 2. Enter the iPhone's **Wi-Fi Password** in the secure field and click
    **Join**. If already connected, the app checks the hotspot and
    backup adapter first. **Switch** explicitly releases the current Wi-Fi
@@ -388,9 +395,10 @@ The approval expires in 30 seconds. The app checks the original access
 point again before leaving and requires two disconnected samples.
 It never disconnects twice. A rejoin, lost backup, changed access point
 or changed station stops the switch. Sleep cancels pending confirmation.
-To confirm the new connection the app checks the selected phone's
-access point again on association and after IPv4 appears. A different
-access point with the same name cannot confirm the switch.
+The selected access point and security classification must match the
+confirmed switch on the fresh scan. For **every** join, the app checks
+the exact access point on association and after IPv4 appears. A different
+access point with the same name cannot confirm a connection.
 The backup route was observed on the live Mac. The switch and refusal
 cases were exercised with test inputs, not an actual phone join.
 

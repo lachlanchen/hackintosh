@@ -3760,6 +3760,17 @@ matrix](https://github.com/nvdriver/nvdriver/blob/master/README.md)
 also distinguishes getting a management report on a desktop `1c02`
 from creating a working CUDA context. Neither is a result on this Mac.
 
+**December 29 cross-check, nvdriver v0.5.0.** The
+[revised device table](https://github.com/nvdriver/nvdriver/blob/be3dcf1c6bfbb255380645ac77970b9ecee02262/src/nvidia/src/gpu/vbios_devinit.rs#L57-L71)
+includes Tesla P40 but still has no verified mobile 1c20 cold start.
+The [Dell mobile report](https://github.com/nvdriver/nvdriver/blob/be3dcf1c6bfbb255380645ac77970b9ecee02262/docs/FIELD-REPORT-gtx-1060-mobile-gp106m.md#L57-L66)
+measures an earlier Linux master: device enumeration succeeded but
+retaining the primary CUDA context returned 999. The [separate branch](https://github.com/nvdriver/nvdriver/blob/be3dcf1c6bfbb255380645ac77970b9ecee02262/docs/FIELD-REPORT-gtx-1060-mobile-gp106m.md#L100-L116)
+reports compute with additional signed controller and graphics firmware
+bring-up. It is not the same board, firmware state, branch or OS. Do
+not turn the Surface's PCI identity, a halt flag, a capacity check or
+a management query into a passing CUDA result.
+
 ```sh
 python3 -B tools/check_gp106_vbios.py --nvgpu "$NVGPU" --port --dmem-words
 bash scripts/build_gp106.sh cold-data
@@ -5234,6 +5245,20 @@ Surface and NVIDIA package files, Windows firmware and Ubuntu GP106
 firmware files found no literal PCIR or NPDS header with vendor
 10DE and product 1C00 or 1C20. That does not exclude compressed or
 otherwise packaged data. No independent physical cache was obtained.
+
+**December 29, installed packages only.** As a follow-up to the
+[Microsoft firmware inventory](https://www.microsoft.com/en-us/download/details.aspx?id=56261),
+read both installed Surface UEFI capsules (394.651.768 and 394.779.768)
+from the Windows volume. Parsed firmware volumes, including nested
+volumes, exposed 274 and 275 files respectively (919 and 923 sections).
+A separate in-memory check covered 300 entries of the NVIDIA add-on
+installer and 340 members of its nested Samples, NvContainer and NvCpl
+archives. Two Visual C++ redistributables were not expanded recursively.
+Neither search found the NVIDIA PCIR/NPDS vendor markers, BIT signature,
+GP106 string or the expected version string. This is limited to the
+payloads inspected; it does not exclude other encodings or firmware in
+another device. No installer was run, material published or alternate
+board identity accepted. The saved image remains a single source.
 
 #### Compare a saved Surface extension
 

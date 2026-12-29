@@ -54,6 +54,17 @@ destination. The actual readback verified the Join tree, shortcut,
 retained older profiles and 1,042 recovery files. Seven virtual boot
 cases retained the synthetic firmware variables. No internal EFI change.
 
+The [publisher](../tools/stage_daily.py) and [readback](../tools/check_defaults.py)
+check a separate digest of the 390 unchanged files on Host, Wake, Join
+and subsequent automatic builds. A new whole-profile digest alone cannot
+change the boot configuration, Bluetooth mapping, cameras or input.
+The two variable executables still have to match the profile manifest.
+Before publication, the recovery chain back through Mesh must contain
+each expected tree **and** its exact GRUB shortcut. This was checked
+read-only on the Kingston after staging Join. The [registration test](../tests/test_join.py)
+also covers the station identifiers outside the firmware tree. These
+checks do not retrofit archived manual profiles or prove a cold boot.
+
 ## Wake
 
 **First physical boot, December 29, 24G720.** The owner confirmed

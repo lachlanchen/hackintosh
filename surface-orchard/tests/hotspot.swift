@@ -14,10 +14,19 @@ private func testSwitch() throws {
     let alias = try AccessPoint(phone.name, old.address)
     precondition((try? HotspotSwitch(old, alias, now: 1)) == nil)
     let plan = try HotspotSwitch(old, phone, now: 10)
-    try plan.checkTarget(phone.name, phone.address.uppercased())
+    try plan.checkSelection(AccessPoint(phone.name, phone.address.uppercased()), mode: .wpa2)
+    let modes: [PersonalMode] = [.wpa2, .mixed, .mixedPending]
+    for mode in modes {
+        let switchPlan = try HotspotSwitch(old, phone, now: 10, mode: mode)
+        try switchPlan.checkSelection(phone, mode: mode)
+        for changed in modes where changed != mode {
+            do { try switchPlan.checkSelection(phone, mode: changed); fatalError() }
+            catch { precondition(error as? Issue == .changed) }
+        }
+    }
     for (name, id, issue) in [(phone.name, old.address as String?, Issue.changed),
                               (old.name, phone.address, .changed), (phone.name, nil, .redacted)] {
-        do { try plan.checkTarget(name, id); fatalError() }
+        do { try plan.checkSelection(AccessPoint(name, id), mode: .wpa2); fatalError() }
         catch { precondition(error as? Issue == issue) }
     }
     func run(_ links: [AccessPoint?], _ expected: Issue?, leaves: Int,
@@ -54,7 +63,65 @@ private func testSwitch() throws {
     }
 }
 
+private func testMixed() {
+    let ssid = Data("Test phone".utf8)
+    let id = "02:01:02:03:04:05"
+    let pending = Choice(name: ssid, wpa2: true, other: false, supportedBand: true, transition: true,
+                         mixedDriver: true, bssid: id)!
+    precondition(pending.mode == .mixedPending && pending.eligible)
+    for flags in 0..<32 {
+        let item = Choice(name: ssid, wpa2: flags & 1 != 0, other: flags & 2 != 0,
+                          supportedBand: flags & 4 != 0, transition: true,
+                          mixedDriver: flags & 8 != 0, bssid: flags & 16 != 0 ? id : nil)!
+        precondition(item.eligible == (flags == 29))
+    }
+    for (data, address) in [(Data?.none, "02:00:00:00:00:00"), (Data(), id), (Data([48, 2]), id)] {
+        let entry = Choice(name: ssid, wpa2: true, other: false, supportedBand: true, transition: true,
+                           mixedDriver: true, elements: data, bssid: address)!
+        precondition(!entry.eligible)
+    }
+    let psk: [UInt8] = [0, 15, 172, 2], sae: [UInt8] = [0, 15, 172, 8]
+    let prefix: [UInt8] = [1,0, 0,15,172,4, 1,0, 0,15,172,4, 2,0]
+    let endings: [[UInt8]] = [[], [0,0], [0,0,0,15,172,6]]
+    precondition(!Choice.compatible(nil) && !Choice.compatible(Data()))
+    for id in ["37BE3E25-816B-3808-AF92-A9EA56BD05A1", "F2FEAD52-0CF1-3EE3-ACCC-C95F1FD9E47F"] {
+        var raw = UUID(uuidString: id)!.uuid
+        var radio = Data(bytes: &raw, count: 16)
+        precondition(Station.supportsTransition(build: "24G720", radio: radio))
+        precondition(!Station.supportsTransition(build: "24G721", radio: radio))
+        radio[0] ^= 1
+        precondition(!Station.supportsTransition(build: "24G720", radio: radio))
+    }
+    for pair in [psk + sae, sae + psk] {
+        for end in endings {
+            let body = prefix + pair + [0x80, 0] + end
+            let rsn = Data([48, UInt8(body.count)] + body)
+            precondition(Choice.compatible(rsn))
+            precondition(Choice.compatible(Data([3, 1, 44]) + rsn + Data([0, 0])))
+            for i in 0..<rsn.count { precondition(!Choice.compatible(rsn.prefix(i))) }
+            for invalid in [rsn + rsn, rsn + Data([3]), rsn + Data([3, 1]),
+                            rsn + Data([221,4,0,80,242,1]), Data(count: 2048) + rsn] {
+                precondition(!Choice.compatible(invalid))
+            }
+            for i in Array(0...24) + Array(26..<rsn.count) {
+                var malformed = rsn
+                malformed[i] ^= (i == 24 ? 0x40 : 1)
+                precondition(!Choice.compatible(malformed))
+            }
+            for flags in 0..<16 {
+                let entry = Choice(name: ssid, wpa2: flags & 1 != 0, other: flags & 2 != 0,
+                                   supportedBand: flags & 4 != 0, transition: true,
+                                   mixedDriver: flags & 8 != 0, elements: rsn, bssid: id)!
+                precondition(entry.mode == .mixed)
+                precondition(entry.eligible == (flags == 13))
+                precondition(((try? Choice.uniqueMatch(ssid, in: [entry])) != nil) == entry.eligible)
+            }
+        }
+    }
+}
+
 func testChoices() {
+    testMixed()
     try! testSwitch()
     let station = Station(port: "en9", entry: 123, index: 10)
     let replacements = [Station(port: "en8", entry: 123, index: 10),

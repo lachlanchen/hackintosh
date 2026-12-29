@@ -18,7 +18,7 @@ from normal_front import mounted
 from orchard_postboot import report
 from prepare_live_check import disk
 from review_normal_video import LOADERS, checked_source
-from stage_daily import direct_profiles, fingerprint
+from stage_daily import automatic_chain, check_daily_devices, direct_profiles, fingerprint
 from touch_status import installed as touch
 from undo_station import AFTER
 from undo_typing import ACTIVE as GUARDED_CONFIG
@@ -122,28 +122,17 @@ def direct_entries(usb):
     """A partial direct profile must not fall back to an older recommendation."""
     from stage_front_id import PrimaryTrial
     present = []
-    for trial, expected, _ in direct_profiles().values():
+    profiles = direct_profiles()
+    fallback = automatic_chain(profiles)
+    for trial, expected, _ in profiles.values():
         shortcut, folder = usb / (trial.slug + ".cfg"), usb / "SB2" / trial.slug
         if os.path.lexists(shortcut) or os.path.lexists(folder):
-            extra = isinstance(trial, PrimaryTrial) or trial.slug in ("hci", "start", "combo", "twin", "port", "host", "wake", "join")
+            extra = isinstance(trial, PrimaryTrial) or trial.slug in fallback
             present.append((trial, 392 if extra else 391, expected))
     slugs = {trial.slug for trial, _, _ in present}
-    if "join" in slugs and "wake" not in slugs:
-        raise ValueError("Join requires the Wake fallback")
-    if "wake" in slugs and "host" not in slugs:
-        raise ValueError("Wake requires the Host fallback")
-    if "host" in slugs and "port" not in slugs:
-        raise ValueError("Host requires the Port fallback")
-    if "twin" in slugs and "combo" not in slugs:
-        raise ValueError("Twin requires the Combo fallback")
-    if "port" in slugs and "twin" not in slugs:
-        raise ValueError("Port requires the Twin fallback")
-    if "combo" in slugs and "start" not in slugs:
-        raise ValueError("Combo requires the Start fallback")
-    if "start" in slugs and "hci" not in slugs:
-        raise ValueError("Start requires the HCI fallback")
-    if "hci" in slugs and "mesh" not in slugs:
-        raise ValueError("HCI requires the Mesh fallback")
+    for name, prior in fallback.items():
+        if name in slugs and prior not in slugs:
+            raise ValueError(f"{name} requires the {prior} fallback")
     return present
 
 
@@ -237,6 +226,7 @@ def check_usb(usb, *, recommend=True, live=None):
                 raise ValueError("Changed shortcut: " + trial.slug + ".cfg")
 
     check_menus()
+    automatic = {trial.slug for trial, _, _ in direct}
     # Keep old trial bundles off the time-sensitive path. Still hash every file
     # in Work and the active profile, and recheck both menu and volume identity.
     trials = selected if live is not None else [
@@ -254,6 +244,8 @@ def check_usb(usb, *, recommend=True, live=None):
         accepted = (expected,one.STATION_TREE) if entry == one.ONE else (expected,)
         if len(files) != count or fingerprint(files) not in accepted:
             raise ValueError("Unconfirmed " + entry.slug + " files")
+        if entry.slug in automatic:
+            check_daily_devices(entry.slug, files)
     check_menus()
     if base.volume_identity(usb, internal=False) != original:
         raise ValueError("Drive changed during readback")

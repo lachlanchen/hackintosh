@@ -46,6 +46,9 @@ changed after 1,161 microseconds, not a CUDA result.
 [Camera 14](docs/CAMERA.md#independent-passive-infrared) is installed
 and active on this machine. No new IR image or call was confirmed.
 Plain boot retains the internal EFI and [separate startup safeguards](docs/DAILY-USE.md#join-files).
+The [new baseline check](docs/FUSION.md#join) rejects changes to the
+390 shared boot files even when a new trial has its own manifest. It
+does not change the older manual or recovery entries.
 
 **December 29: [Host Bluetooth powered on](docs/FUSION.md#host).**
 On the real Surface, both USB views matched. After recovery from the
@@ -127,6 +130,8 @@ One Instant Hotspot attempt
 timed out over Bluetooth before Wi-Fi authentication. The new
 [Orchard Hotspot app](docs/DAILY-USE.md#iphone-hotspot) offers a manual
 WPA2 join and an optional confirmed switch with an active backup route.
+Build 9 also checks WPA2/WPA3 transition advertisements on Wake and Join.
+It is installed on the test Mac; a phone association remains unverified.
 It does not repair Apple Continuity. No kernel driver or USB
 profile was replaced by the startup update.
 
