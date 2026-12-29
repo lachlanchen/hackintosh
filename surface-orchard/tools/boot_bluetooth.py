@@ -24,6 +24,7 @@ FIRST = "f846da1194959d46d0036cc7369f71db2014270ae857204e5e2541dbedea66d7"
 SECOND = "b2fd784791fad8663c300d26e2a39e3dd1c227b495ba450c529ec929f174c90b"
 PIN = "01a9750b1f7234b4e38840d6b3bc8003fa9237688df4a2ffd53cea429d99e8ca"
 FLOW_PIN = "50d0c0e514795edfe941548589c066ef5554073b60addd38a3e99fe8a66749cd"
+REPLY_PIN = "6541cf09c0d435bfc84c1ad44b3fa843c8a125233bc3cf9d81e3df5cd3dbe7c4"
 
 
 def job():
@@ -37,8 +38,10 @@ def files():
 
 def installed(*, join_only=False):
     expected = files()
-    if not join_only and HELPER.is_file() and not HELPER.is_symlink() and sha256(HELPER.read_bytes()).hexdigest() == FLOW_PIN:
-        expected[0] = (HELPER, FLOW_PIN, 0o755)
+    if not join_only and HELPER.is_file() and not HELPER.is_symlink():
+        pin = sha256(HELPER.read_bytes()).hexdigest()
+        if pin in (FLOW_PIN, REPLY_PIN):
+            expected[0] = (HELPER, pin, 0o755)
     for row in expected:
         verify(*row)
     subprocess.run(["/usr/bin/codesign", "--verify", "--strict", HELPER], check=True, timeout=10)

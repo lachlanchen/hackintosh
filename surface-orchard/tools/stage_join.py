@@ -40,7 +40,8 @@ def publish(original, files, *, write):
     publish_pair(original, files, write=write, startup=startup, fallback=mesh.WAKE, target=mesh.JOIN)
 
 
-def publish_pair(original, files, *, write, startup, fallback, target):
+def publish_pair(original, files, *, write, startup, fallback, target, ready=None):
+    ready = ready or startup.ready
     from stage_daily import automatic_chain, direct_profiles
     profiles = direct_profiles()
     require(automatic_chain(profiles).get(target.slug) == fallback.slug and
@@ -48,7 +49,7 @@ def publish_pair(original, files, *, write, startup, fallback, target):
             "Unexpected desktop upgrade path")
     check_target = profiles[target.slug][2]
     check_fallback = profiles[fallback.slug][2]
-    startup.ready()
+    ready()
     pair = mesh.stage_clean.paired()
     mounts = pair[0]
     usb = mounts[0]
@@ -57,7 +58,7 @@ def publish_pair(original, files, *, write, startup, fallback, target):
     lease.checked_entry(usb, fallback, original, check_fallback)
     if write:
         before = startup.live()
-        startup.ready()
+        ready()
         require(mesh.stage_clean.paired() == pair and startup.live() == before,
                 "Running profile or recovery media changed")
         add_profile(*mounts, target, files, check_target)
@@ -66,7 +67,7 @@ def publish_pair(original, files, *, write, startup, fallback, target):
     mesh.defaults.check_usb(usb, recommend=False, live=target.slug + ".cfg")
     mesh.stage_clean.verify_inputs(*mounts)
     require(mesh.stage_clean.paired() == pair, "Recovery pair changed")
-    startup.ready()
+    ready()
     print(f"{target.slug}, {fallback.slug} and recovery files verified. No boot selection, live permission or reboot.")
 
 

@@ -10,10 +10,48 @@ import gp106_board_copy as board
 import independent_devices as auto
 import peer_start
 import stage_flow as flow
+import stage_reply as reply
+from check_airdrop import binding_complete
 from stage_daily import fingerprint
 
 
 class Flow(unittest.TestCase):
+    def test_reply_changes_only_the_station_and_requires_matching_clients(self):
+        wifi, gpu = flow.review.WIFI_BIN, flow.review.GPU_BIN
+        stable = {str(i): "1"*64 for i in range(390)}
+        source = stable | {wifi: flow.RADIO, gpu: flow.POWER_LINES[1]}
+        result = source | {wifi: reply.RADIO}
+        with (patch.object(flow.mesh, "FLOW_TREE", fingerprint(source)),
+              patch.object(flow.mesh, "REPLY_TREE", fingerprint(result)),
+              patch("stage_daily.DAILY_DEVICES", fingerprint(stable))):
+            self.assertEqual(reply.project(source, result[wifi]), result)
+            self.assertRaises(ValueError, reply.project, source, source[wifi])
+            for key in ("5", wifi, gpu):
+                self.assertRaises(ValueError, reply.project, source | {key: "0"*64}, result[wifi])
+        self.assertEqual(auto.POWER_PROFILES["reply.cfg"], auto.LINES_UUID)
+        self.assertRaises(ValueError, reply.helper, "../request-peer")
+        peer_start.require_start("reply.cfg")
+        with (patch.object(flow, "helper", side_effect=AssertionError("old client")),
+              patch.object(reply, "helper", return_value="new")):
+            self.assertEqual(peer_start.reader(Path("/invalid"), "reply.cfg"), "new")
+        with (patch.object(current.defaults, "agent", return_value=True),
+              patch.object(current.defaults, "existing", return_value=(None, b"menu")),
+              patch.object(current.defaults, "FLOW_MENU", sha256(b"menu").hexdigest())):
+            self.assertTrue(current.defaults.menu(flow=True))
+            self.assertFalse(current.defaults.menu(reply=True))
+
+    def test_reply_needs_real_handoff_and_registration(self):
+        scan = {"auto_" + name: True for name in (
+            "reply", "late", "peer", "ready", "share", "wireless", "home36", "map", "policy", "passive")}
+        scan["fusion_trial"] = "auto"
+        node = dict(OrchardPeerStartHistory=11, OrchardPeerHandoff=1, OrchardPeerBindHistory=3)
+        self.assertTrue(binding_complete(scan, node))
+        for k in node:
+            self.assertFalse(binding_complete(scan, {key: v for key, v in node.items() if key != k}))
+            for v in (0, True, "1", 4):
+                self.assertFalse(binding_complete(scan, node | {k: v}))
+        self.assertFalse(binding_complete(scan | {"auto_flow": True}, node))
+
     def test_join_device_set_and_exact_new_binaries(self):
         wifi, gpu = flow.review.WIFI_BIN, flow.review.GPU_BIN
         stable = {str(i): "1"*64 for i in range(390)}
@@ -64,6 +102,15 @@ class Flow(unittest.TestCase):
             menu.assert_not_called()
 
     def test_partial_install_rolls_back_jobs_and_menu(self):
+        self.install_failures(reply=False)
+
+    def test_reply_rollback_preserves_flow(self):
+        self.install_failures(reply=True)
+
+    def install_failures(self, *, reply):
+        old_menu, new_menu = ("FLOW_MENU", "REPLY_MENU") if reply else ("JOIN_MENU", "FLOW_MENU")
+        previous = lambda job: job.FLOW_PIN if reply else job.PIN
+        target_pin = lambda job: job.REPLY_PIN if reply else job.FLOW_PIN
         power, bt = current.power, current.bt
         old, new = b"prior", b"next"
         oldpin, newpin = (sha256(b).hexdigest() for b in (old, new))
@@ -72,13 +119,13 @@ class Flow(unittest.TestCase):
                 folder = Path(tmp)
                 first, second = folder/"power", folder/"bt"
                 jobs = ((power, folder/"backup1"), (bt, folder/"backup2"))
-                active, saved = folder/"active", folder/"saved"
+                active, saved = folder/"active", folder/("OrchardWiFi.previous-" + oldpin[:16])
                 active.write_bytes(old)
                 saved.write_bytes(old)
-                first.write_text(power.PIN)
-                second.write_text(bt.PIN)
+                first.write_text(previous(power))
+                second.write_text(previous(bt))
                 for job, archive in jobs:
-                    archive.write_text(job.PIN)
+                    archive.write_text(previous(job))
                 updated = folder/"menu"
                 updated.write_bytes(new)
 
@@ -89,7 +136,7 @@ class Flow(unittest.TestCase):
                 def swap(source, prior, target_pin, *, target):
                     self.assertEqual(target.read_text(), prior)
                     target.write_text(target_pin)
-                    if target_pin not in (power.PIN, bt.PIN):
+                    if target_pin not in (previous(power), previous(bt)):
                         checkpoint("wifi" if target == first else "bt")
 
                 def install(source, *, restart):
@@ -100,22 +147,22 @@ class Flow(unittest.TestCase):
 
                 guard = Mock(side_effect=[None, ValueError("after") if failure == "after" else None])
                 with (patch.object(power, "HELPER", first), patch.object(bt, "HELPER", second),
-                      patch.object(current, "JOBS", jobs), patch.object(power, "swap", side_effect=swap),
+                      patch.object(current, "REPLY_JOBS" if reply else "JOBS", jobs), patch.object(power, "swap", side_effect=swap),
                       patch.object(current, "digest", side_effect=lambda p: p.read_text()),
                       patch.object(current, "menu_state", side_effect=lambda: (sha256(active.read_bytes()).hexdigest(), saved)),
                       patch.object(current.menu, "install", side_effect=install),
                       patch.object(current.menu, "verify", side_effect=lambda p: p.read_bytes()),
-                      patch.object(current.defaults, "JOIN_MENU", oldpin),
-                      patch.object(current.defaults, "FLOW_MENU", newpin),
-                      patch.object(current, "ready", side_effect=lambda: checkpoint("verify")),
+                      patch.object(current.defaults, old_menu, oldpin),
+                      patch.object(current.defaults, new_menu, newpin),
+                      patch.object(current, "ready", side_effect=lambda **kw: checkpoint("verify")),
                       patch.object(current.prior, "ready"), patch.object(current.station, "signed"),
                       patch.object(current.wake, "installed"), patch.object(power, "verify"),
                       patch.object(bt, "publish", side_effect=AssertionError("no live install"))):
                     args = ({power: first, bt: second}, updated, guard)
                     if failure:
-                        self.assertRaisesRegex(ValueError, failure, current.replace, *args)
+                        self.assertRaisesRegex(ValueError, failure, current.replace, *args, reply=reply)
                     else:
-                        current.replace(*args)
+                        current.replace(*args, reply=reply)
                     self.assertEqual(active.read_bytes(), old if failure else new)
                     for job, _ in jobs:
-                        self.assertEqual(job.HELPER.read_text(), job.PIN if failure else job.FLOW_PIN)
+                        self.assertEqual(job.HELPER.read_text(), previous(job) if failure else target_pin(job))

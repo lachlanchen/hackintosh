@@ -104,6 +104,7 @@ def direct_profiles():
         (mesh.WAKE, mesh.WAKE_TREE, mesh.check_wake),
         (mesh.JOIN, mesh.JOIN_TREE, mesh.check_join),
         (mesh.FLOW, mesh.FLOW_TREE, mesh.check_flow),
+        (mesh.REPLY, mesh.REPLY_TREE, mesh.check_reply),
     )}
 
 

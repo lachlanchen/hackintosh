@@ -1,5 +1,49 @@
 # One boot for three attended tests
 
+## Reply
+
+**December 29, 2026. USB only, 24G720.** No physical boot yet.
+The [peer fixes](NATIVE-WIFI.md#reply-peer-traffic-in-both-directions)
+change one of Flow's 392 files: the station executable. All 391 others,
+including its GP106 status driver, are identical. Bluetooth and Apple
+Wi-Fi startup, RGB camera availability, touch and the 400 ms typing
+guard do not depend on an AirDrop, infrared or GPU test. This does
+not retrofit obsolete manual trials or enable capture at startup.
+
+On the **original Kingston** only: `configfile /reply.cfg` at GRUB.
+No second letter. Keep AC, keyboard base and the separate network
+adapter connected. The picker waits five seconds. For ordinary boot,
+power down and remove the Kingston. No change to the internal EFI or
+to the recovery boot order. As on Flow, check `./orchard startup` and
+`./orchard check-defaults --reply --usb "$KINGSTON"` first. Stop on
+an integrity error, storage fault or blackout. The old Join peer
+request remains disabled.
+
+**Maintainers, private workspace only.** Use the Flow radio build
+with `--reply` added. Keep both independently built bundles. Neither
+client nor the startup checker accepts a Flow client as a Reply client.
+
+```sh
+python3 -B tools/stage_reply.py prepare --radios "$R1" "$R2"
+python3 -B tools/stage_reply.py private
+python3 -B tools/flow_startup.py --reply review "$POWER" "$BLUETOOTH"
+```
+
+Only on the reviewed machine: the separate `--reply upgrade` action
+takes the same paths. `--reply verify` and `--reply restore` take no
+paths. Backups retain the Flow menu and both signed helpers. A partial
+change restores the previous set; no live reload. Keep the new set
+while using Reply. `stage_reply.py publish` requires a complete
+startup set and the verified original Flow entry. `stage_reply.py check`
+rechecks media without publishing. The seven synthetic firmware cases
+preserved the stored argument record. They do not run macOS drivers.
+On the original desktop, all 919 regression tests passed. The updated
+signed helpers and previous copies were verified without service
+reload. After publishing, the entire SB2 file inventory matched the
+old tree plus Reply. All preceding shortcuts, Flow, the 1,042 recovery
+files and rollback helpers passed revalidation. This is a file result,
+not a sign-off on the running plain system's Bluetooth daemon.
+
 ## Flow
 
 **December 29, 2026, 24G720. Prepared, not yet booted.** The Kingston

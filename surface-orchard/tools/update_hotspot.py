@@ -21,6 +21,10 @@ TEN = NINE | {
     BINARY: "11e3b3dec52a5fe5dc2f994cd0f6906ed82573e4a298d67c0d99a3cb3de64032",
     "Contents/Info.plist": "2a4f186e94d78150eaa51ae4b615422cfb04aed7dbd047241129714ae195ac24",
 }
+ELEVEN = TEN | {
+    BINARY: "90c4bef1a82d2b7196807e1a7b1642e40d65ac7407a9cd77fddcba2bf3568ecb",
+    "Contents/Info.plist": "65ab5b738309a6195383d3537907c837f37b7e8efc4aa4f0ee07cdbda06244d6",
+}
 
 
 def check(path, pins):
@@ -35,9 +39,11 @@ def idle():
                            capture_output=True, timeout=5).returncode == 1, "Quit Orchard Hotspot first")
 
 
-def update(pair, *, restore=False, apply=False):
-    pending = private_folder()/"hotspot-9-rollback"
-    before, after = (TEN, NINE) if restore else (NINE, TEN)
+def update(pair, *, restore=False, apply=False, previous=False):
+    pending = private_folder() / ("hotspot-9-rollback" if previous else "hotspot-10-rollback")
+    before, after = (NINE, TEN) if previous else (TEN, ELEVEN)
+    if restore:
+        before, after = after, before
     check(TARGET, before)
     retained = os.path.lexists(pending)
     if retained:
@@ -76,6 +82,8 @@ if __name__ == "__main__":
     parser.add_argument("builds", type=Path, nargs="*")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--restore", action="store_true")
+    parser.add_argument("--previous", action="store_true", help="select the 9 to 10 pair instead")
     args = parser.parse_args()
-    update([p.absolute() for p in args.builds], restore=args.restore, apply=args.apply)
+    update([p.absolute() for p in args.builds], restore=args.restore, apply=args.apply,
+           previous=args.previous)
     print("Hotspot files verified." if not args.apply else "Hotspot app swapped and read back. No join.")

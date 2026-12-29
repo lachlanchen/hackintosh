@@ -17,6 +17,7 @@ SECOND = "f48dce7d2ba155fc0cebb4b1ab3350b12211d9c3a69265fd4716d045ae3f35be"
 THIRD = "fecedad37641294ad247ded3da8993c26d9c60a4a6405ba2ca2192facf0eeeea"
 PIN = "74369c64e103b33d6d7baed7a791b086edff21a36a6ac430d722c663c3fd7804"
 FLOW_PIN = "1f7aa61b66321cb3ef18074fda011affd84f5f93cb0cf8366593189dbe89fa26"
+REPLY_PIN = "b0fa6fb8922bf2d51639b71c836fe1ab1f094ae8ed0107fa876cf66f6f9f9bf6"
 
 
 def job():
@@ -128,8 +129,10 @@ def run(action, source=None):
                 raise
         print("Installed for next boot. No job load or power request.")
         return
-    if action == "check" and HELPER.is_file() and not HELPER.is_symlink() and sha256(HELPER.read_bytes()).hexdigest() == FLOW_PIN:
-        files[0] = (HELPER, FLOW_PIN, 0o755)
+    if action == "check" and HELPER.is_file() and not HELPER.is_symlink():
+        pin = sha256(HELPER.read_bytes()).hexdigest()
+        if pin in (FLOW_PIN, REPLY_PIN):
+            files[0] = (HELPER, pin, 0o755)
     for row in files:
         verify(*row)
     if action == "rollback":

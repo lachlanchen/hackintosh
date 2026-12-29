@@ -32,6 +32,14 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
+**December 29: [Reply](docs/FUSION.md#reply).** A [receive lock and a
+transmit handoff](docs/NATIVE-WIFI.md#reply-peer-traffic-in-both-directions)
+dropped replies even when the peer had already been discovered. Two
+full driver host tests now pass 64/64 cases each, previously 0/64.
+This USB build retains Flow's camera, Bluetooth, touch, typing guard
+and GTX status components. **Not yet tested on hardware.** AirDrop
+file delivery, Universal Clipboard and CUDA remain unconfirmed.
+
 **December 29: [Flow prepared](docs/FUSION.md#flow).** New USB-only
 code moves the peer address change outside the port lock, accepts
 full-size incoming IPv6 packets and checks two more GTX power fields

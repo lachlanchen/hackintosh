@@ -76,6 +76,20 @@ class Automatic(unittest.TestCase):
         self.assertNotIn("fusion_next", data)
         self.assertNotIn("fusion_generation", data)
 
+    def test_reply_has_its_own_station_even_if_gtx_and_camera_are_absent(self):
+        self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.REPLY_UUID)
+        for gpu in ("", auto.LIMITS_UUID, auto.LINES_UUID):
+            extra = f"{auto.GPU} (0.1.0) {gpu}\n" if gpu else ""
+            result = auto.observe(self.loaded + extra, [], [self.radio], [self.card])
+            self.assertTrue(result["auto_reply"] and result["fusion_peer"])
+            self.assertEqual(result["auto_gtx_loaded"], gpu == auto.LINES_UUID)
+            self.assertEqual(state.automatic_profile(result), "private channel observer")
+            result["auto_passive"] = True
+            self.assertEqual(state.automatic_profile(result), "reply.cfg")
+            self.assertEqual(state.automatic_profile(result | {"auto_flow": True}), "private channel observer")
+        self.card["OrchardStationRoleResult"] = 0
+        self.assertEqual(state.station_label(self.observation()), "reply.cfg driver")
+
     def test_join_station_does_not_depend_on_a_video_or_gpu_result(self):
         self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.JOIN_UUID)
         for gpu in ("", auto.SETTLE_UUID, auto.FENCED_UUID, auto.LIMITS_UUID):

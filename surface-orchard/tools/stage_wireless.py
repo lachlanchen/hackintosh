@@ -150,6 +150,9 @@ def check_relay(folder, files):
 
 
 def desktop(profile):
+    if profile == "reply.cfg":
+        from stage_mesh import REPLY, check_reply
+        return REPLY, check_reply
     if profile == "flow.cfg":
         from stage_mesh import FLOW, check_flow
         return FLOW, check_flow
