@@ -37,6 +37,11 @@ private:
     bool inspect(const Binding &,ScheduleReadback &) override;
     bool sample(const Binding &,ChannelReading &) override;
     bool perform(const Binding &,const ChannelReading &,ChannelCommand,SubmissionWindow) override;
+#ifdef ORCHARD_UPLOAD_PORT
+    TrainingPins pins_{};
+    bool pin(const TrainingPins &) override;
+    bool compareList(SubmissionWindow,const uint8_t *snapshot);
+#endif
     bool current();
     bool channelState(uint32_t &instance,uint32_t &control);
     bool timely(SubmissionWindow);

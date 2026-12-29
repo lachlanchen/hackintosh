@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "QueueControl.hpp"
+#ifdef ORCHARD_UPLOAD_PORT
+#include "TrainingPins.hpp"
+#endif
 
 namespace orchard::pascal::channel {
 
@@ -22,6 +25,9 @@ struct UserdBlock {
 class EngineOwner {
 public:
     virtual uint64_t nowUs() const = 0;
+#ifdef ORCHARD_UPLOAD_PORT
+    virtual bool pin(const TrainingPins &) { return false; }
+#endif
     virtual bool acquire(const Binding &, UserdBlock &) = 0;
     virtual bool current(const Binding &, const UserdBlock &) const = 0;
     virtual bool drainDeviceWrites(const Binding &, const UserdBlock &) = 0;

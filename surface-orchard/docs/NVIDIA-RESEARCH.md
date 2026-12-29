@@ -1759,6 +1759,32 @@ compared 2,351,104 workspace bytes, refused 55 fault cases and used
 older upload build reproduced its 15-import object exactly. These
 tests do not access VRAM, start a channel or establish CUDA support.
 
+### Scheduler mapping handoff
+
+The isolated `ports-window` object extends the synchronized upload.
+A valid-looking second mapping is not necessarily the same one the
+uploader checked. The [handoff](../gpu/gp106/TrainingPins.hpp) retains
+the mapped selector, FIFO register pages, VRAM aperture, channel, route,
+grant and task-list bytes. It requires USERD and the task list in the
+same aperture window; the scheduler cannot switch away from live USERD.
+Before binding and again before inserting the list, it compares all
+4,096 bytes through the retained aperture, including zero padding.
+The physical board owner must still keep those mappings and power valid.
+
+```sh
+bash scripts/build_gp106.sh ports-window
+python3 -B tools/gp106_imports.py ports-window "$PORTS_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$NOUVEAU" "$GP106_FIRMWARE" --ports "$GP106_HEADERS"
+```
+
+The host fixture now uses one changing aperture from upload to
+retirement. It completed 24 **host** responses, refused 55 upload
+faults, and rejected nine scheduler substitutions before a FIFO write.
+These include a changed list entry, a changed padding byte, swapped
+mappings, a replacement ticket, and a different valid route. The
+relocatable object is not linked into either normal boot or Wave.
+It supplies neither a CUDA runtime nor a working `nvidia-smi`.
+
 ### Training queue backing
 
 [QueueBacking](../gpu/gp106/QueueBacking.cpp) connects the saved-context

@@ -50,6 +50,11 @@ bool QueueWindow<Words>::startUpload(const Backing &b,const gr::Input &in) {
     t.instance=s.instanceVram;
     t.userd=s.userdPoolVram+s.channel*channel::userdBytes;
     t.list=list.offset;
+#ifdef ORCHARD_UPLOAD_PORT
+    // The scheduler cannot move the aperture away from its live USERD.
+    if (!p::window(t.userd) || p::window(t.userd)!=p::window(t.list) ||
+        t.userd/page==t.list/page || !graphics_.fifoPage().exact(channel::fifo::global)) return false;
+#endif
     t.workspace=in.reservation.offset;
     t.start=controller_.last_;
     return flush(b,UploadSync::drain);

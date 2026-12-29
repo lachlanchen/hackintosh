@@ -79,7 +79,8 @@ def records(files):
 
 
 def check(source, firmware, *, mapped=False, dma=False, controller=False, windows=False,
-          graphics=None, bound=False, queue=False, training=False, upload=False, sync=False):
+          graphics=None, bound=False, queue=False, training=False, upload=False, sync=False, ports=False):
+    sync = sync or ports
     upload = upload or sync
     training = training or upload
     queue = queue or training
@@ -162,6 +163,8 @@ def check(source, firmware, *, mapped=False, dma=False, controller=False, window
             extra += ["-DORCHARD_UPLOAD_WINDOW"]
         if sync:
             extra += ["-DORCHARD_UPLOAD_SYNC"]
+        if ports:
+            extra += ["-DORCHARD_UPLOAD_PORT"]
         if windows or dma:
             extra += [fw.ROOT/"gpu/gp106"/f for f in ("GrContext.cpp", "GrDistribution.cpp",
                       "GrWorkspace.cpp", "ChannelImage.cpp", "ChannelTrace.cpp")]
@@ -194,6 +197,8 @@ if __name__ == "__main__":
                       help="also preserve one training DMA reservation across the controller handoff")
     mode.add_argument("--training", type=Path, metavar="GP106_HEADERS",
                       help="drive the fixed training scheduler and shutdown on the same simulated mappings")
+    mode.add_argument("--ports", type=Path, metavar="GP106_HEADERS",
+                      help="hold the same GP106 mappings through FIFO and USERD handoff")
     mode.add_argument("--sync", type=Path, metavar="GP106_HEADERS",
                       help="check the GP106 flush and per-directory invalidation sequence during upload")
     mode.add_argument("--upload", type=Path, metavar="GP106_HEADERS",
@@ -201,6 +206,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma,
           controller=args.controller, windows=args.windows,
-          graphics=args.graphics or args.bound or args.queue or args.training or args.upload or args.sync,
+          graphics=args.graphics or args.bound or args.queue or args.training or args.upload or args.sync or args.ports,
           bound=args.bound is not None, queue=args.queue is not None, training=args.training is not None,
-          upload=args.upload is not None, sync=args.sync is not None)
+          upload=args.upload is not None, sync=args.sync is not None, ports=args.ports is not None)

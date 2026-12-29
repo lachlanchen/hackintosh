@@ -22,8 +22,39 @@ bool same(const ChannelReading &a,const ChannelReading &b) {
 }
 }
 
+#ifdef ORCHARD_UPLOAD_PORT
+bool FifoPort::pin(const TrainingPins &p) {
+    if (failed_ || pins_.generation || id_.generation || !p.sane()) return fail();
+    pins_=p;
+    return true;
+}
+
+// Check every word, including the zero tail, against the uploaded image.
+// A matching owner snapshot alone does not prove what the GPU can fetch.
+bool FifoPort::compareList(SubmissionWindow window,const uint8_t *snapshot) {
+    const volatile uint32_t *words=pins_.at(pins_.list);
+    for (unsigned i=0;i<page/4;++i) {
+        if (!(i%64) && !timely(window)) return fail();
+        const uint32_t expected=i<4 ? pins_.entry[i] : 0;
+        if (snapshot) {
+            uint32_t value;
+            __builtin_memcpy(&value,snapshot+4*i,sizeof(value));
+            if (value!=expected) return fail();
+        }
+        if (words[i]!=expected) return fail();
+    }
+    return timely(window) || fail();
+}
+#endif
+
 bool FifoPort::current() {
     if (failed_ || !owner_.current(id_,views_)) return fail();
+#ifdef ORCHARD_UPLOAD_PORT
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    const auto selected=pins_.selector.words[pramin::selector%page/4];
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (selected!=pramin::window(pins_.userd) || !owner_.current(id_,views_)) return fail();
+#endif
     const auto now=owner_.nowUs();
     if (now<time_) return fail();
     time_=now;
@@ -38,8 +69,15 @@ bool FifoPort::inspect(const Binding &id,ScheduleReadback &out) {
     if (failed_ || next_!=Action::refused || !id.generation || id.channel>=4096 ||
         id.group>=4096 || id.runQueue>1 || !id.instance || id.instance%page ||
         id.bindWord()==UINT32_MAX) return fail();
+#ifdef ORCHARD_UPLOAD_PORT
+    if (!pins_.generation || id.generation!=pins_.generation || id.userd!=pins_.userd ||
+        id.channel!=pins_.channel || id.target!=Target::video) return fail();
+#endif
     id_=id;
     time_=owner_.nowUs();
+#ifdef ORCHARD_UPLOAD_PORT
+    const SubmissionWindow deadline{time_,Runlist::budgetUs};
+#endif
     ScheduleReadback data{};
     if (!owner_.inspect(id_,views_,data)) return fail();
     const auto &a=data.before, &b=data.after;
@@ -53,7 +91,17 @@ bool FifoPort::inspect(const Binding &id,ScheduleReadback &out) {
         a.queues!=b.queues || (a.queues&~3u) || !(a.queues&(1u<<id.runQueue)) ||
         !a.offset || a.offset!=b.offset || a.offset%page || a.offset>=vaLimit ||
         !separate(data.page,views_.global) || !separate(data.page,views_.slot) ||
-        data.bytes!=page || !current()) return fail();
+        data.bytes!=page) return fail();
+#ifdef ORCHARD_UPLOAD_PORT
+    const auto snapshot=reinterpret_cast<uintptr_t>(data.page);
+    const auto base=reinterpret_cast<uintptr_t>(pins_.aperture);
+    if (views_.global.words!=pins_.global.words || views_.slot.words!=pins_.slot.words ||
+        views_.ticket!=pins_.ticket || a.offset!=pins_.list || a.id!=pins_.route ||
+        !separate(data.page,pins_.selector) ||
+        (snapshot<base+pramin::span && base<snapshot+page) ||
+        !compareList(deadline,data.page)) return fail();
+#endif
+    if (!current()) return fail();
     route_=a.id;
     listPage_=pageWord(id.target,a.offset);
     last_.ordinal=b.ordinal;
@@ -124,6 +172,10 @@ bool FifoPort::perform(const Binding &id,const ChannelReading &r,ChannelCommand 
             channelState(observed,control) && observed==r.instance && window.open(time_);
     };
     if (!unchanged()) return fail();
+#ifdef ORCHARD_UPLOAD_PORT
+    if ((c.action==Action::bind || c.action==Action::insert) &&
+        (!compareList(window,nullptr) || !unchanged())) return fail();
+#endif
     switch (c.action) {
     case Action::bind:
     case Action::unbind: {

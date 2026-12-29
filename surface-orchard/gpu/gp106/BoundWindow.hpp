@@ -54,6 +54,10 @@ public:
     BoundWindow &operator=(const BoundWindow &)=delete;
     State state() const { return g_.state(); }
     const gr::Input *channel() const { return g_.channel(); }
+#ifdef ORCHARD_UPLOAD_PORT
+    Page fifoPage() const { return views_.pages[1]; }
+    uint32_t fifoRoute() const { return list_; }
+#endif
 #ifdef ORCHARD_UPLOAD_WINDOW
     bool inactive(const Hold &hold) const {
         namespace fifo=channel::fifo;

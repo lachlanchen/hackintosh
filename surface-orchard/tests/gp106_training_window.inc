@@ -13,7 +13,11 @@ using channel::QueueBacking;
 using channel::Action;
 #include "gp106_queue_ports.inc"
 #include "gp106_registers.inc"
+#ifdef ORCHARD_UPLOAD_PORT
+#include "gp106_pinned.inc"
+#else
 #include "gp106_window.inc"
+#endif
 }
 
 namespace windowtest {
@@ -29,7 +33,13 @@ static void verifyTrainingWindow(const Components &c) {
 #else
     constexpr unsigned trials=14;
 #endif
-    for (unsigned fault=0;fault<trials;++fault) {
+#ifdef ORCHARD_UPLOAD_PORT
+    constexpr unsigned swaps=9;
+#else
+    constexpr unsigned swaps=0;
+#endif
+    for (unsigned trial=0;trial<trials+swaps;++trial) {
+        const unsigned fault=trial<trials ? trial : 0;
         Trial<> t(c);
         FirmwarePin pin(t.image);
         t.host.pinned=pin.view;
@@ -56,8 +66,15 @@ static void verifyTrainingWindow(const Components &c) {
         }
         assert(!fault);
 #endif
+#ifndef ORCHARD_UPLOAD_PORT
         if (!fault) trainingtest::checkWindows(*arena,usable,*in);
+#endif
         trainingtest::driven=fault;
+#ifdef ORCHARD_UPLOAD_PORT
+        orchard::pascal::route::Routes routes{};
+        assert(orchard::pascal::route::decode(model.a,model.b,routes));
+        trainingtest::driven=routes.graphics.list;
+#endif
         trainingtest::Port port(*in);
         trainingtest::Device modelFifo(*arena,usable,base,port);
 #ifdef ORCHARD_UPLOAD_WINDOW
@@ -65,10 +82,25 @@ static void verifyTrainingWindow(const Components &c) {
 #endif
         trainingtest::Registers registers(modelFifo);
         trainingtest::WindowRam ram(port,usable);
+#ifdef ORCHARD_UPLOAD_PORT
+        const unsigned swap=trial<trials ? 0 : trial-trials+1;
+        if (swap<=2) ram.fault=swap;
+        else registers.fault=34+swap;
+#endif
         chan::UserdWindow window(ram,*arena,usable,*in);
         auto driver=std::make_unique<Worker>(*q,window,registers);
         auto &run=*driver;
         assert(!run.step() && !run.cancel() && !run.releaseAfterReset() && !run.passed());
+#ifdef ORCHARD_UPLOAD_PORT
+        if (swap) {
+            assert(run.begin(backing) && run.state()==Phase::retired &&
+                   run.result()==Run::Result::binding && !run.passed());
+            assert(!modelFifo.writes && !modelFifo.samples && !port.bound &&
+                   port.stops==1 && !ap.active && !ap.control[ap.index] &&
+                   ram.switches==(swap<=2 ? 0u : 2u));
+            continue;
+        }
+#endif
         assert(run.begin(backing) && run.state()==Phase::running && !run.begin(backing));
         assert(port.bound && !port.put() && !q->retire(backing));
         Worker other(*q,window,registers);
@@ -135,6 +167,7 @@ static void verifyTrainingWindow(const Components &c) {
         assert(bus.releases==1 && bus.fifo.releases==1 && !bus.boot.releases);
     }
 #ifdef ORCHARD_UPLOAD_WINDOW
+    if (swaps) std::printf("Pinned ports: %u swapped views and changed lists refused before FIFO writes. Host only.\n",swaps);
     std::printf("Upload: %u refusals, full PRAMIN comparison before 24 host responses. No GPU execution.\n",
                 trials-1);
 #else

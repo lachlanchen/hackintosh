@@ -60,6 +60,16 @@ private:
     bool accept(const Ready &v) override {
         if (!busy_ || session_ || state_!=State::fresh || &v.queue!=&window_.queue_ ||
             !v.queue.backing() || v.queue.backing()->rootIOVA()) return false;
+#ifdef ORCHARD_UPLOAD_PORT
+        const auto &t=window_.transfer_;
+        const auto &a=t.views;
+        channel::TrainingPins pins{a.selector,window_.graphics_.fifoPage(),a.slot,a.data.words,t.userd,t.list,
+                                   a.generation,a.ticket,v.grant.channel,window_.graphics_.fifoRoute(),{}};
+        static_assert(sizeof(pins.entry)==sizeof(v.base.runlist));
+        __builtin_memcpy(pins.entry,v.base.runlist,sizeof(pins.entry));
+        if (a.generation!=v.grant.generation || a.ticket!=v.grant.ticket ||
+            !pins.sane() || !mapping_.pin(pins) || !device_.pin(pins)) return false;
+#endif
         session_=new (storage_) Session(v,mapping_,device_);
         return true;
     }

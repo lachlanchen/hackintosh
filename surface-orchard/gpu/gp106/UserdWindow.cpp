@@ -9,6 +9,17 @@ using pramin::selector;
 UserdWindow::UserdWindow(WindowProvider &o,const frame::Arena &a,frame::Grant g,const gr::Input &in)
     :owner_(o),arena_(a),grant_(g),in_(in) {}
 
+#ifdef ORCHARD_UPLOAD_PORT
+bool UserdWindow::pin(const TrainingPins &p) {
+    if (lost_ || state_!=State::fresh || pins_.generation || !p.sane() ||
+        p.ticket!=grant_.ticket || p.generation!=grant_.generation ||
+        p.channel!=grant_.channel || p.userd!=in_.slots.userdPoolVram+p.channel*userdBytes)
+        return fail();
+    pins_=p;
+    return true;
+}
+#endif
+
 bool UserdWindow::matches(const Binding &b) const {
     if (!arena_.contains(grant_,in_)) return false;
     const auto &s=in_.slots;
@@ -42,12 +53,20 @@ bool UserdWindow::acquire(const Binding &id,UserdBlock &out) {
     const SubmissionWindow deadline{nowUs(),Runlist::budgetUs};
     id_=id;
     state_=State::rejected;
+#ifdef ORCHARD_UPLOAD_PORT
+    if (lost_ || !pins_.generation || pins_.generation!=id.generation ||
+        pins_.userd!=id.userd || pins_.channel!=id.channel) return false;
+#endif
     if (!matches(id)) return false;
     state_=State::reserving;
     if (!owner_.reserve(id_,pages_) || pages_.generation!=id.generation ||
         pages_.ticket!=grant_.ticket || !pages_.selector.exact(selector&~(page-1)) ||
         !pages_.data.exact(pramin::aperturePage(id.userd)) || pages_.selector.words==pages_.data.words ||
         !matches(id) || !deadline.open(nowUs())) return false;
+#ifdef ORCHARD_UPLOAD_PORT
+    if (pages_.selector.words!=pins_.selector.words ||
+        pages_.data.words!=pins_.at(id.userd)) return false;
+#endif
     // This profile only borrows an idle, zero selector. Never restore
     // an arbitrary previous target or retry after ambiguous ownership.
     if (!change(0,window(id.userd),deadline)) return false;

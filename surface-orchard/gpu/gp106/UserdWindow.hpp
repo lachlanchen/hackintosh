@@ -43,6 +43,10 @@ private:
     void isolate(const Binding &) override;
     bool resetConfirmed(const Binding &) const override;
 
+#ifdef ORCHARD_UPLOAD_PORT
+    TrainingPins pins_{};
+    bool pin(const TrainingPins &) override;
+#endif
     bool matches(const Binding &) const;
     bool selected(uint32_t) const;
     bool change(uint32_t before,uint32_t after,SubmissionWindow);

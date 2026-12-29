@@ -21,6 +21,9 @@ struct ScheduleReadback {
 
 class SchedulerPort {
 public:
+#ifdef ORCHARD_UPLOAD_PORT
+    virtual bool pin(const TrainingPins &) { return false; }
+#endif
     virtual bool inspect(const Binding &, ScheduleReadback &) = 0;
     virtual bool sample(const Binding &, ChannelReading &) = 0;
     // Exactly one operation after the supplied drained observation. The

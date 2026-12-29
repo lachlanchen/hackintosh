@@ -5,7 +5,12 @@ struct Registers final : channel::SchedulerPort,channel::FifoOwner {
     static constexpr unsigned words=page/sizeof(uint32_t);
     static constexpr unsigned list=0x270/4, preempt=0x634/4;
     static constexpr uint32_t sentinel=0x3121;
+#ifdef ORCHARD_UPLOAD_PORT
+    uint32_t *regs=windowtest::bar[1], *slots=windowtest::ap.slot;
+    bool pin(const channel::TrainingPins &pins) override { return wire().pin(pins); }
+#else
     alignas(page) uint32_t regs[words]{},slots[words]{};
+#endif
     uint32_t want[words]{},expected[words]{};
     channel::FifoPort port;
     Device &model;
@@ -40,6 +45,15 @@ struct Registers final : channel::SchedulerPort,channel::FifoOwner {
         case 8: ++views.slot.length; break;
         case 9: r.page=reinterpret_cast<const uint8_t *>(regs)+1; break;
         case 10: r.page=reinterpret_cast<const uint8_t *>(slots); break;
+#ifdef ORCHARD_UPLOAD_PORT
+        case 37: views.global.words=windowtest::ap.control; break;
+        case 38: views.slot.words=windowtest::ap.cache; break;
+        case 39: windowtest::ap.flip(windowtest::ap.list); break;
+        case 40: windowtest::ap.flip(windowtest::ap.list+4095); break;
+        case 41: r.before.offset+=page; r.after.offset=r.before.offset; break;
+        case 42: ++views.ticket; r.before.ticket=r.after.ticket=views.ticket; break;
+        case 43: r.before.id=r.after.id=(r.before.id+1)%channel::fifo::lists; break;
+#endif
         }
         return true;
     }
@@ -70,7 +84,7 @@ struct Registers final : channel::SchedulerPort,channel::FifoOwner {
     bool inspect(const Binding &b,channel::ScheduleReadback &r) override {
         const bool ok=wire().inspect(b,r);
         assert(ok==(!fault || (fault>10 && fault<28)));
-        if (fault>=28) assert(!calls && !model.samples && !model.writes);
+        if (fault>=28 && fault<=36) assert(!calls && !model.samples && !model.writes);
         compare();
         return ok;
     }
