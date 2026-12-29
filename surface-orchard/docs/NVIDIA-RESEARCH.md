@@ -4830,6 +4830,55 @@ run. Return 77 is intentional even when the **counts** agree. These
 are two implementations reading one file, not proof of provenance or
 of correct transfer policy. No new GPU command or CUDA result.
 
+#### Nested Surface DEVINIT
+
+**December 29, macOS 24G720. Offline, not a boot driver.** The
+[new reader](../gpu/gp106/NestedBank.inc) walks both the public PCI
+extents and the internal NVIDIA chain (primary, two E0 records, type
+70, then the public EFI image). It requires the complete 512 KiB plus
+64 KiB mirrored window, direct pointers into the first E0, the same
+BIT i and B versions, separate checksums, and the observed application
+and data layout. It rejects overlaps of the two final source words
+with the next image, headers, other records and declared BIT tokens.
+The [table emitter](../gpu/gp106/DirectWords.hpp) reads both final
+words from the original source, with no unaligned integer load. It
+issues independent data-mode operations, leaving the 60-byte gap and
+40-byte tail untouched. It will not run PRE_OS. The earlier EFI-first
+and staged-copy configurations do not select this reader.
+
+From the repository with the project SDKs installed:
+
+```sh
+bash scripts/build_gp106.sh nested
+# Optional independent implementation and local read-only survey:
+bash scripts/build_gp106.sh nested-tsan --nvgpu "$NVGPU" --image "$PRIVATE_WINDOW"
+python3 -B tools/gp106_imports.py nested "$BUILD/NestedDriver.o"
+```
+
+`NVGPU` is the pinned `drivers/gpu/nvgpu` directory used above;
+`BUILD` is the separate object directory printed by the build. Neither
+the third-party source nor the artificial pin receives the private file.
+On generated input [all 9,775 operations](../tests/gp106_nested_driver.inc)
+matched the [nvgpu direct transfers](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L52-L104),
+including 5,671 data words. The fixture rejected an undersized instruction
+or data memory, 30 structural errors and 144 one-page changes, and stopped
+before launching on 36 interrupted writes. The saved-window survey found
+the same 63 program blocks and 324/365/4,982 word counts with 60 and 40
+bytes skipped. Five invalid variants were refused in memory.
+
+The kernel object matched across Address/Undefined and Thread sanitizer
+host builds. The running BootKC resolved all eight imports to libkern;
+there is no PCI or user-client entry point in this object. Its separate
+[catalog](../gpu/gp106/BankCatalog.cpp) is empty. The survey returns
+counts but the actual driver must still reject this capture. No register
+write, controller launch, GPU computation, CUDA or NVML test is implied.
+
+The previous extraction of the host-only `ProgramWords.hpp` into
+`Devinit.cpp` also stopped `cold-surface` from compiling under `KERNEL`.
+The non-nested path now uses the previously qualified staged emitter
+in both builds. `bash scripts/build_gp106.sh cold-surface` reproduced
+the existing pinned object and all 322 import names without a pin change.
+
 #### Controller status
 
 ##### Wake and Join

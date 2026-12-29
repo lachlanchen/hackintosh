@@ -1,6 +1,12 @@
 #pragma once
 #include "Firmware.hpp"
 
+#ifdef ORCHARD_GP106_NESTED
+#if !defined(ORCHARD_COLD_SURFACE) || defined(ORCHARD_EFI_CACHE_SURVEY) || defined(ORCHARD_BANK_REPLAY)
+#error "Nested GP106 records require a distinct, non-boot Surface build"
+#endif
+#endif
+
 #if defined(ORCHARD_HOST_PREOS) && !defined(ORCHARD_EFI_PACKING)
 #error "The saved PRE_OS comparison needs the isolated packing survey"
 #endif

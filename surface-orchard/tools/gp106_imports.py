@@ -94,6 +94,7 @@ COLD_OPEN_OBJECT = "e960b327ac085bde1a1084d98d6afbeef96c0a726047a8d4514fb88e383c
 COLD_WATCH_OBJECT = "340685c928ba3224c1932fabfc604318e8e624d30b3da2cfc5afd086c2c06294"
 COLD_SERVICE_OBJECT = "dd81d2d261bccca7643e24c5458c39412fd47d2e46f5ea75c675dc613861a890"
 COLD_SURFACE_OBJECT = "5ab587d7aa734f0523e01928d539c9549765f25a275c24c896a520dc0de96878"
+NESTED_OBJECT = "054e8f11f4ef32936a90e3990aef5aac22bd8254799b59a954bfe455961b8a88"
 COLD_SERVICE_ADDITIONS = "92e91b03df9b1e8e5c4fc6b32bff2cb3175c89bfb54da8b105a86be210b0a326"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
@@ -260,6 +261,13 @@ def verify_cold_service(path, *, build=False):
 
 def verify_cold_surface(path, *, build=False):
     _service(path, "Surface callback service", "ColdSurfaceDriver.o", COLD_SURFACE_OBJECT, build)
+
+
+def verify_nested(path, *, build=False):
+    names = FALCON_IMPORTS | {"_SHA256_Init", "_SHA256_Update", "_SHA256_Final"}
+    owners = {name: "com.apple.kpi.libkern" for name in names}
+    _object(path, "nested DEVINIT transcript", "NestedDriver.o", NESTED_OBJECT,
+            Counter(owners.values()), owners, build=build)
 
 
 def _service(path, label, filename, expected, build):
@@ -508,6 +516,8 @@ if __name__ == "__main__":
         verify_cold_service(args.bundle, build=args.mode=="cold-service-build")
     elif args.mode in ("cold-surface", "cold-surface-build"):
         verify_cold_surface(args.bundle, build=args.mode=="cold-surface-build")
+    elif args.mode in ("nested", "nested-build"):
+        verify_nested(args.bundle, build=args.mode=="nested-build")
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

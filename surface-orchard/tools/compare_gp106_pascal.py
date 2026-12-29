@@ -69,7 +69,7 @@ def read_counts(command, data):
     return values
 
 
-def compare(readers, path):
+def read_private(path):
     initial = path.lstat()
     owner = os.getuid()
     if (not owner or owner != os.geteuid() or initial.st_uid != owner or
@@ -79,6 +79,11 @@ def compare(readers, path):
     data = bios.read_saved(path)
     if len(data) != bios.BOARD_BYTES or not bios._unchanged(initial, path.lstat()):
         raise ValueError("Capture changed")
+    return initial, data
+
+
+def compare(readers, path):
+    initial, data = read_private(path)
     a, b = (read_counts(command, data) for command in readers)
     if not bios._unchanged(initial, path.lstat()) or a != b:
         raise ValueError("Changed capture or different readings")

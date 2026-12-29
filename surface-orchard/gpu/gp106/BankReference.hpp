@@ -14,6 +14,9 @@
 #if defined(ORCHARD_BANK_REPLAY) && defined(KERNEL)
 #error "Caller-provided reference pins are for host replay only"
 #endif
+#if defined(ORCHARD_GP106_NESTED) && (!defined(ORCHARD_COLD_BANK) || !defined(ORCHARD_COLD_SURFACE) || !defined(ORCHARD_DMEM_WORDS) || defined(ORCHARD_COLD_COPY))
+#error "Separate nested ROM consumer, never a staged-copy profile"
+#endif
 
 namespace orchard::vbios {
 // Digest covers the whole independent reference, including all unused
@@ -23,7 +26,16 @@ struct BankReference {
     uint16_t extension, banks;
     uint8_t digest[32];
 };
-#ifdef ORCHARD_COLD_SURFACE
+#ifdef ORCHARD_GP106_NESTED
+// A pin for the original EFI-first chain cannot authorize an NPDE tree.
+extern const BankReference nestedCatalog;
+#ifndef KERNEL
+struct NestedCounts {
+    uint32_t codeBlocks, initialWords, tableWords, scriptWords, skippedBytes, finalPadding;
+};
+bool nestedSurvey(firmware::Bytes, NestedCounts &);
+#endif
+#elif defined(ORCHARD_COLD_SURFACE)
 // Never interpret a generic pin as consent for a different board layout.
 extern const BankReference surfaceCatalog;
 #ifndef KERNEL

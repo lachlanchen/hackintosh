@@ -146,7 +146,7 @@ Buffer romFixture(unsigned prefix, unsigned gap, bool extend, bool both, unsigne
 }
 
 #include "gp106_devinit.inc"
-#if defined(ORCHARD_SAVED_SHADOW) || defined(ORCHARD_NVDRIVER_REFERENCE)
+#if defined(ORCHARD_SAVED_SHADOW) || defined(ORCHARD_NVDRIVER_REFERENCE) || defined(ORCHARD_GP106_NESTED)
 #include "gp106_nested.inc"
 #endif
 #if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
@@ -436,6 +436,9 @@ int savedImage(bool board) {
 }
 }
 
+#ifdef ORCHARD_GP106_NESTED
+#include "gp106_nested_driver.inc"
+#endif
 #ifdef ORCHARD_BOARD_WINDOW
 #include "gp106_board.inc"
 #endif
@@ -966,6 +969,11 @@ static void secondInterface() {
 #endif
 
 int main(int argc, char **argv) {
+#ifdef ORCHARD_GP106_NESTED
+    if (argc!=2 || std::strcmp(argv[1],"--nested")) return 77;
+    checkNestedDriver();
+    return 0;
+#endif
 #if defined(ORCHARD_COLD_SURFACE) && defined(ORCHARD_COLD_COPY)
     // Generated input for end-to-end testing of the isolated capture reader.
     if (argc==2 && !std::strcmp(argv[1],"--surface-fixture")) {

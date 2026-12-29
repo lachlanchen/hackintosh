@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#ifdef KERNEL
-#error "GP106 program comparison is host only"
+#if defined(KERNEL) && !defined(ORCHARD_GP106_NESTED)
+#error "Only the separate nested object may build the GP106 program transcript"
 #endif
 #include "DevinitLayout.hpp"
 
 namespace orchard::vbios::devinit {
-// Host transcript shared by the generated replay and the private byte
-// comparison. This covers just the app, never the BIT table/script tails.
+// Shared by the generated replay, private byte comparison and nested
+// transcript. This covers just the app, never the BIT table/script tails.
 template<class Emit>
 bool programWords(firmware::Bytes input,const Application &app,placement::Limits limits,Emit emit) {
     using placement::block;

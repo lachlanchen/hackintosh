@@ -69,7 +69,8 @@ if [[ $mode == cold-service || $mode == cold-service-tsan ]]; then
   mode=${mode/cold-service/cold-watch}
   set -- "$mode"
 fi
-if [[ $mode == one || $mode == shape-window || $mode == cold-bank || $mode == cold-bank-tsan ||
+if [[ $mode == nested || $mode == nested-tsan ||
+      $mode == one || $mode == shape-window || $mode == cold-bank || $mode == cold-bank-tsan ||
       $mode == cold-open || $mode == cold-open-tsan || $mode == cold-watch || $mode == cold-watch-tsan ]]; then
   # The public 15.2 Kernel.framework omits the libkern digest declarations.
   crypto_sdk=external/MarvellW8897/MacKernelSDK
@@ -161,6 +162,24 @@ if [[ $mode == drain || $domain == true ]]; then
   done
 fi
 case ${1:-identity} in
+  nested|nested-tsan)
+    sanitizer=address,undefined
+    if [[ $mode == nested-tsan ]]; then sanitizer=thread; fi
+    opts=(-std=c++17 -Wall -Wextra -Werror -include gpu/gp106/NestedProfile.hpp)
+    objects=()
+    for unit in Vbios Devinit BankCatalog; do
+      xcrun clang++ "${flags[@]}" "${opts[@]}" -fno-rtti -fno-exceptions -fapple-kext -fstack-protector-strong \
+        -Wframe-larger-than=1024 -Wno-deprecated-declarations -fstack-usage \
+        -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
+      objects+=("$out/$unit.o")
+    done
+    trace="$out/NestedDriver.o"
+    xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 "${objects[@]}" -o "$trace"
+    python3 -B tools/gp106_imports.py nested-build "$trace"
+    echo "Separate nested object: $out"
+    python3 -B tools/check_gp106_nested.py "$sanitizer" "${@:2}"
+    exit 0
+    ;;
   power-visit)
     python3 tools/build_pascal_launch.py
     probe_headers

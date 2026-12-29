@@ -25,6 +25,7 @@ bool matchesReference(Bytes input,const BankReference &pin) {
     return pin.span==input.size || !__builtin_memcmp(input.p,input.p+pin.span,input.size-pin.span);
 }
 
+#ifndef ORCHARD_GP106_NESTED
 // This is deliberately narrower than the diagnostic walker. Require one
 // PCIR primary, one EFI image, the reviewed number of homogeneous NVIDIA
 // E0 banks and one terminal NVIDIA image with device 0. Only E0[0] can be
@@ -74,10 +75,14 @@ Result bankImages(Reader &r,const BankReference &pin) {
     }
     return Result::layoutOnly;
 }
+#endif
 
 }
 #include "BankChecks.inc"
 
+#ifdef ORCHARD_GP106_NESTED
+#include "NestedBank.inc"
+#else
 #if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
 
 static Result readBank(Bytes input,const BankReference &pin,Layout &out,SurfaceMinimum *summary) {
@@ -169,3 +174,4 @@ bool compareSurfaceBank(Bytes input,const BankReference &pin,SurfaceMinimum &out
     return readBank(input,pin,empty,&out)==Result::ambiguous && out.imem && out.dmem;
 }
 #endif
+#endif // ORCHARD_GP106_NESTED

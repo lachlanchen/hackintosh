@@ -150,7 +150,7 @@ bool efiDevice(const uint8_t *head, const uint8_t *data, uint32_t bytes,
 }
 #endif
 
-#if defined(ORCHARD_EFI_CACHE_SURVEY) && defined(ORCHARD_HOST_PREOS)
+#if (defined(ORCHARD_EFI_CACHE_SURVEY) && defined(ORCHARD_HOST_PREOS)) || defined(ORCHARD_GP106_NESTED)
 bool privateSpan(Bytes file,uint32_t start,uint32_t bytes,uint32_t ext) {
     return ext>=start && ext+20<=start+bytes && file.has(start,bytes) &&
         file.is(ext,0x4544504e) && le16(file.p+ext+4)==0x101 &&
@@ -650,7 +650,9 @@ Result inspectBoard(Bytes file, Layout &output,const char *&reason) {
 #endif
 #elif defined(ORCHARD_COLD_BANK)
 Result inspect(Bytes file, Layout &output) {
-#ifdef ORCHARD_COLD_SURFACE
+#ifdef ORCHARD_GP106_NESTED
+    return reviewBank(file,nestedCatalog,output);
+#elif defined(ORCHARD_COLD_SURFACE)
     return reviewBank(file,surfaceCatalog,output);
 #else
     return reviewBank(file,catalog,output);

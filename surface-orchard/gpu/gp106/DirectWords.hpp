@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#if defined(KERNEL) || (!defined(ORCHARD_HOST_PREOS) && !defined(ORCHARD_NVDRIVER_REFERENCE))
+#if !defined(ORCHARD_GP106_NESTED) && (defined(KERNEL) || (!defined(ORCHARD_HOST_PREOS) && !defined(ORCHARD_NVDRIVER_REFERENCE)))
 #error "Host-only GP106 direct-word comparison"
 #endif
 #include "DevinitLayout.hpp"

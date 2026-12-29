@@ -64,9 +64,12 @@ bool samePointers(const Reader &r) {
             return false;
     }
     // The nested Surface chain has no address correction: the unadjusted
-    // lookup is exactly the successful one. No such case in the loader.
+    // lookup is exactly the successful one. Never relax the EFI-first path.
 #if defined(ORCHARD_EFI_CACHE_SURVEY) && defined(ORCHARD_HOST_PREOS)
     const bool direct=r.nested && bias==0;
+#elif defined(ORCHARD_GP106_NESTED)
+    if (!r.reviewed || bias) return false;
+    constexpr bool direct=true;
 #else
     constexpr bool direct=false;
 #endif

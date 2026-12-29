@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Exercise the nested GP106M driver without a controller or a real-image pin."""
+import argparse
+from pathlib import Path
+import resource
+import subprocess
+import tempfile
+
+import check_gp106_vbios as bios
+from compare_gp106_pascal import read_private
+
+
+def build(work, sanitizer, nvgpu):
+    flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize="+sanitizer, "-fno-sanitize-recover=all"]
+    cxx = ["/usr/bin/clang++", "-std=c++17", *flags, "-include", "gpu/gp106/NestedProfile.hpp"]
+    reference = bios.nvgpu_reference(nvgpu, work, flags) if nvgpu else []
+    test = work/"fixture"
+    subprocess.run([*cxx, *reference, "tests/gp106_vbios.cpp", "gpu/gp106/Vbios.cpp",
+                    "gpu/gp106/Devinit.cpp", "-Wl,-dead_strip", "-o", test],
+                   check=True, timeout=600, cwd=bios.ROOT)
+    subprocess.run([test, "--nested"], check=True, timeout=300)
+    # The real input must not reach a test pin, reference code or a recorder.
+    reader = work/"survey"
+    subprocess.run([*cxx, "tools/gp106_nested.cpp", "gpu/gp106/Vbios.cpp",
+                    "gpu/gp106/BankCatalog.cpp", "-o", reader],
+                   check=True, timeout=600, cwd=bios.ROOT)
+    return reader
+
+
+def check(reader, data, *, matched):
+    result = subprocess.run([reader], input=data, capture_output=True, timeout=30)
+    # Even a complete survey must refuse to supply a programming layout.
+    expected = b"[63,324,365,4982,60,40]\n" if matched else b""
+    if result.returncode != 77 or result.stderr or result.stdout != expected:
+        raise ValueError("Unexpected survey result")
+
+
+def survey(reader, path):
+    initial, data = read_private(path)
+    check(reader, data, matched=True)
+    for invalid in (data[:-1], data+b"\x00", data[:0x40000]*2+data[:0x10000],
+                    data[:-1]+bytes([data[-1]^1]), bytes([data[0]^1])+data[1:]):
+        check(reader, invalid, matched=False)
+    if not bios._unchanged(initial, path.lstat()):
+        raise ValueError("Capture changed")
+    print("Saved window: 63 code blocks; data, table and script: 324, 365 and 4982 words; "
+          "60 and 40 bytes untouched. Five invalid windows refused. No trusted image.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sanitizer", choices=("address,undefined", "thread"))
+    parser.add_argument("--nvgpu", type=Path, help="Pinned drivers/gpu/nvgpu source (generated data only)")
+    parser.add_argument("--image", type=Path, help="Optional private 576 KiB capture for a counts-only survey")
+    args = parser.parse_args()
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    with tempfile.TemporaryDirectory() as tmp:
+        reader = build(Path(tmp), args.sanitizer, args.nvgpu)
+        check(reader, bytes(bios.BOARD_BYTES), matched=False)
+        if args.image:
+            try:
+                survey(reader, args.image)
+            except (ValueError, OSError, subprocess.SubprocessError):
+                print("Saved capture not verified. No controller request.")
+                return 77
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
