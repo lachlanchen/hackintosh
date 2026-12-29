@@ -6,6 +6,10 @@ static const orchard_peer_frame_copy *inputFrame;
 static void (*onCopy)();
 static constexpr unsigned MBUF_DONTWAIT=5,IFF_UP=1;
 
+#ifdef ORCHARD_PEER_PASS
+extern "C" void peer_echo(const uint8_t *input,unsigned n,uint8_t *output);
+#endif
+
 mbuf_t MarvellW8897Controller::allocatePacket(unsigned n) {
     assert(!work.gate && n==inputFrame->count && !allocatedPackets);
     if (inputFault==1) return nullptr;
@@ -42,6 +46,17 @@ unsigned OrchardPeerPort::inputPacket(mbuf_t b,unsigned n,unsigned flags) {
     assert(b->bytes!=inputFrame->bytes && !memcmp(b->bytes,inputFrame->bytes,n));
     static const uint8_t mdns[]={0x33,0x33,0,0,0,251};
     assert(!memcmp(b->bytes,inputFault==16 ? mdns : peer->binding.local[1],6) && b->bytes[14]==0x60);
+#ifdef ORCHARD_PEER_PASS
+    if (inputFault==22) {
+        // The stack is allowed to reply while the input frame is borrowed.
+        TestMbuf reply;
+        reply.n=n;
+        assert(online(getIfnet()) && n<=sizeof(reply.bytes));
+        peer_echo(b->bytes,n,reply.bytes);
+        assert(peer->ops.output(peer->ops.host,peer->binding,&reply));
+        memset(reply.bytes,0xcd,n);
+    }
+#endif
     ++submittedPackets;
     delete b;
     return inputFault==3 ? 0 : 1;

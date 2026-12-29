@@ -20,13 +20,15 @@ static int delivery_sink(void *ctx,const orchard_peer_registration *first,
                          const orchard_peer_frame_copy *f,int (*current)(void *),void *arg)
 {
     assert(ctx==&adapter && !locked && input_probe && input_probe->receiving && current(arg));
-    assert(f->count==(input_case==15 ? OrchardInMax : OrchardOutMin) && f->bytes[14]==0x60);
+    assert(f->count==(input_case==15 ? OrchardInMax : input_case==22 ? peer_tx.count : OrchardOutMin)
+           && f->bytes[14]==0x60);
     assert(!orchard_host_delivery(input_probe,ctx,ctx,ingress.detached,delivery_sink));
-    ++input_visits;
+    if (input_case!=22) ++input_visits;
     const int rc=peer_handoff_input(now,input_case,first,f,current,arg,delivery_interrupt);
     adapter.scan_processing=MFALSE;
     if (input_case==12) --input_probe->prediction.target.grant.slot.end_ns;
-    input_passed+=rc;
+    if (input_case==22) assert(rc);
+    else input_passed+=rc;
     return rc;
 }
 
@@ -82,3 +84,7 @@ static void check_delivery(orchard_probe *p,const orchard_aw_grant *g)
     assert(input_passed==3 && input_visits==20);
     puts("Peer input: 22 PCIe receipts, 2 unicast and 1 multicast handoffs, 19 refusals. No real ifnet.");
 }
+
+#ifdef ORCHARD_PEER_PASS
+#include "peer_duplex.inc"
+#endif

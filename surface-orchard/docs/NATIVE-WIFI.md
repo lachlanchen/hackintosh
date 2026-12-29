@@ -2557,6 +2557,12 @@ refused. Both instrumented runs (ThreadSanitizer and Address/Undefined
 Behavior sanitizers) produced the same linked driver. These are host
 fixtures, not radio throughput, Apple service or screen stability tests.
 
+The [duplex test](../tests/peer_duplex.inc) combines those paths. A simulated
+Apple input handler answers 64 synthetic IPv6 echo requests before returning.
+The actual MLAN receive, transmit and completion code shares the 8897 ring
+registers. The test checks every reply byte, DMA ownership and both index
+wraps. It does not send a ping over the air or test an Apple peer.
+
 ### Flow peer registration
 
 **USB only, 24G720.** After the [Join stall](references/STALLS.md#join-desktop),

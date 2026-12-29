@@ -693,7 +693,7 @@ extern "C" int peer_handoff_input(t_u64 stamp,unsigned kind,const orchard_peer_r
     auto request=*first;
     if (kind==14) ++request.sampled_ns;
     const bool received=card.owner.input(&ctx,request,f->bytes,f->count,check,arg);
-    assert(received==(kind==0 || kind==15 || kind==16));
+    assert(received==(kind==0 || kind==15 || kind==16 || kind==22));
     assert(allocatedPackets==freedPackets+submittedPackets && submittedPackets==(received || kind==3));
     assert(allocatedPackets==(kind!=1 && kind!=4 && kind!=5 && kind!=14 && kind!=18));
     assert(port.busy==(kind==5));
@@ -709,7 +709,7 @@ extern "C" int peer_handoff_input(t_u64 stamp,unsigned kind,const orchard_peer_r
     card.work.gate=true;
     onCopy=nullptr;
     inputFrame=nullptr;
-    path->leave(0);
+    path->leave(kind==22);
     return received;
 }
 

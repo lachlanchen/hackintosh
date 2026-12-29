@@ -1381,14 +1381,14 @@ static void prediction_cases(t_u8 fields[77])
         assert(station_test_unmap(p->pbuf+p->data_offset,p->buf_pa,RxBytes,PCI_DMA_FROMDEVICE));
         card.rx_buf_list[i]=NULL;
     }
-    assert(peer_tx.posted==DispatchTurns && peer_tx.maps==peer_tx.unmaps);
+    assert(peer_tx.posted==DispatchTurns+EchoTurns && peer_tx.maps==peer_tx.unmaps);
     station_test_drained(peer_tx.maps,ingress.progressed,RingSize);
     // Each window receives every fault, a valid frame and a duplicate.
     // A late lead skips a window and its trail; bad witnesses skip just the trail.
     const unsigned packets=BrokenFCS-CorruptAction+1+2;
     const unsigned windows=2*(PredictEnd+LastInstant-2)-1;
     const unsigned bracket_frames=4*(6+AnchorOverlap-AnchorLeadLate)-1-(AnchorLostEra-AnchorCopied+1);
-    assert(projected_frames==windows*packets+22+bracket_frames);
+    assert(projected_frames==windows*packets+22+EchoTurns+bracket_frames);
     assert(measured_frames==projected_frames+56*packets);
     // These trials take the automatic path, including a frame while
     // each lead and trail clock request is in progress.

@@ -12,8 +12,11 @@ static struct {
 
 #ifdef ORCHARD_PEER_PASS
 enum { DispatchTurns=4*RingSize };
+enum { EchoTurns=2*RingSize };
+static void check_duplex(orchard_probe *,const orchard_aw_grant *);
 #else
 enum { DispatchTurns=2*RingSize };
+enum { EchoTurns=0 };
 #endif
 
 enum dispatch_fault {
@@ -400,6 +403,9 @@ static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
         assert(!peer->media_connected && !peer->port_open && station.media_connected && station.port_open);
     }
     assert(!card.txbd_wrptr && !card.txbd_rdptr && !locked);
+#ifdef ORCHARD_PEER_PASS
+    check_duplex(p,g);
+#endif
     check_groups(p);
     for (unsigned i=0;i<RingSize;++i) {
         assert(!card.tx_buf_list[i] && !peer_tx.ring[i].paddr);
@@ -414,8 +420,8 @@ static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
     printf("Peer whole pass: %u held frames lost after republication. Host only.\n",2*RingSize);
 #endif
 #ifdef ORCHARD_PEER_TX_YIELD
-    printf("Peer TX yield: %u resumed, 7 stale or blocked frames discarded. Host only.\n",peer_tx.posted);
+    printf("Peer TX yield: %u resumed, 7 stale or blocked frames discarded. Host only.\n",peer_tx.posted-EchoTurns);
 #endif
     printf("Peer dispatch: WMM drop reproduced, %u refusals, %u posted, %u wraps. No card.\n",
-           failed-1+Copied,peer_tx.posted,DispatchTurns/RingSize);
+           failed-1+Copied,peer_tx.posted,(DispatchTurns+EchoTurns)/RingSize);
 }
