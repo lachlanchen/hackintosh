@@ -18,6 +18,18 @@ static void verifyPostRoutes(const Buffer &image,unsigned writes) {
     const route::Assignment expected{{2,1,3,1},4096,{1u<<21,1u<<9,1u<<6}};
     const Words parked{0x400,0x402,0x400,0};
     unsigned firstMap=0,lastMap=0,middle=0;
+#ifdef ORCHARD_NESTED_ROUTES
+    unsigned withoutGrant=0,withGrant=0;
+    {
+        ColdRig r(image);
+        routeTable(r);
+        auto job=r.make();
+        assert(job.run().state==PP::completed && !job.worker.candidates());
+        assert(r.p.bar.calls==151 && !r.checks[3] && r.transitions==parked && r.p.ops==writes);
+        withoutGrant=r.p.pci.searches;
+        assert(withoutGrant==79);
+    }
+#endif
     for (unsigned mode=0;mode<7;++mode) {
         ColdRig r(image);
         routeTable(r);
@@ -53,6 +65,10 @@ static void verifyPostRoutes(const Buffer &image,unsigned writes) {
         if (!mode) {
             firstMap=r.checks[3];
             lastMap=r.checks[5];
+#ifdef ORCHARD_NESTED_ROUTES
+            withGrant=r.p.pci.searches;
+            assert(withGrant>withoutGrant);
+#endif
             assert(firstMap && lastMap>firstMap);
             middle=lastMap+(r.p.pci.checks-lastMap)/2;
             ++fifoLease;
@@ -142,4 +158,20 @@ static void verifyPostRoutes(const Buffer &image,unsigned writes) {
     }
     assert(blocked==72);
     std::printf("GP106 route survey: one candidate, six exclusions, four refusals, %u interruptions. No bus lead. Host only.\n",blocked);
+#ifdef ORCHARD_NESTED_ROUTES
+    // The unleased inventory ends in two PCI transitions (four power
+    // checks). Fail every extra search, then each side of both edges.
+    for (unsigned n=withoutGrant-3;n<=withGrant;++n) {
+        ColdRig r(image);
+        routeTable(r);
+        r.p.pci.badSearch=n;
+        reject(r);
+        const unsigned count=n<=withGrant-4 ? 2 : (n+8-withGrant)/2;
+        assert(r.transitions==Words(parked.begin(),parked.begin()+count));
+        assert(r.p.pci.searches==n && !r.p.locked);
+    }
+    assert(blocked==72+withGrant-withoutGrant+4);
+    std::printf("Nested routes: %u additional power checks and 4 park checks. No stale candidate.\n",
+                withGrant-withoutGrant);
+#endif
 }

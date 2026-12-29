@@ -5068,6 +5068,32 @@ interruptions after size or control produced no subsequent MMIO. There
 is still no approved board image, live upload, service or CUDA kernel
 in this build. It is not a driver in a boot profile.
 
+##### Nested copy route survey
+
+**December 30, 24G720.** The optional, offline `nested-routes` object
+connects the single-word loader to the [queue reader](#finding-a-copy-route-after-initialization).
+Without a separate idle FIFO lease the four-capability case retains
+383,210 PCI reads and 151 maps, with no FIFO access. With the lease,
+the [decoder](../gpu/gp106/PmuDecode.hpp) keeps the same blocked bus
+master, power capability, device generation and mapper through three
+additional read-only mappings. It reports historical candidates only
+after PCI command restoration. It cannot reserve or use a queue.
+
+```sh
+bash scripts/build_gp106.sh nested-routes --nvgpu "$NVGPU"
+bash scripts/build_gp106.sh nested-routes-tsan --nvgpu "$NVGPU" --image "$PRIVATE_WINDOW"
+python3 -B tools/gp106_imports.py nested-routes "$BUILD/NestedRoutes.o"
+```
+
+Both sanitizer runs found one candidate on the generated table, six
+valid exclusions, four refusals before entry and 72 interruptions.
+The [lease tests](../tests/gp106_post_routes.inc) also failed all 31
+extra power searches and the four final command checks individually.
+No interrupted attempt published a candidate. Both objects matched;
+27 imports resolved in the BootKC, with an 840-byte largest static
+frame. The real window remained a separate, untrusted input. No GPU
+hardware request, DMA or CUDA execution.
+
 #### Controller status
 
 ##### Wake and Join

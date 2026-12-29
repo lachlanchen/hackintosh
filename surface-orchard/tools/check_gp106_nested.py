@@ -11,7 +11,8 @@ import check_gp106_vbios as bios
 from compare_gp106_pascal import read_private
 
 
-def build(work, sanitizer, nvgpu, port_headers=None, *, poll=False, decode=False, post=False, load=False):
+def build(work, sanitizer, nvgpu, port_headers=None, *, poll=False,
+          decode=False, post=False, load=False, routes=False):
     flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize="+sanitizer, "-fno-sanitize-recover=all"]
     cxx = ["/usr/bin/clang++", "-std=c++17", *flags, "-include", "gpu/gp106/NestedProfile.hpp"]
     reference = bios.nvgpu_reference(nvgpu, work, flags) if nvgpu else []
@@ -39,6 +40,11 @@ def build(work, sanitizer, nvgpu, port_headers=None, *, poll=False, decode=False
         if not post:
             raise ValueError("Load receipts require the fenced post inventory")
         port.append("-DORCHARD_NESTED_LOAD")
+    if routes:
+        if not load:
+            raise ValueError("The read-only queue survey needs the stopped load receipt")
+        port.extend(["-DORCHARD_NESTED_ROUTES", "-DORCHARD_PMU_ROUTES", "-DORCHARD_ROUTE_PROBE"])
+        survey_sources.append("gpu/gp106/EngineRoute.cpp")
     subprocess.run([*cxx, *reference, *port, "-DORCHARD_PMU_SEQUENCE", "tests/gp106_vbios.cpp",
                     "gpu/gp106/Vbios.cpp", "gpu/gp106/Devinit.cpp", "gpu/gp106/PmuSequence.cpp",
                     *survey_sources, "-Wl,-dead_strip", "-o", test],
@@ -82,13 +88,14 @@ def main():
     parser.add_argument("--decode", action="store_true", help="Exercise four PCI command changes on the fixture")
     parser.add_argument("--post", action="store_true", help="Read back engine inventory and capacity on the fixture")
     parser.add_argument("--load", action="store_true", help="Check one-word loading and readback")
+    parser.add_argument("--routes", action="store_true", help="Check the optional idle queue lease")
     parser.add_argument("--nvgpu", type=Path, help="Pinned drivers/gpu/nvgpu source (generated data only)")
     parser.add_argument("--image", type=Path, help="Optional private 576 KiB capture for a counts-only survey")
     args = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     with tempfile.TemporaryDirectory() as tmp:
         reader = build(Path(tmp), args.sanitizer, args.nvgpu, args.port_headers,
-                       poll=args.poll, decode=args.decode, post=args.post, load=args.load)
+                       poll=args.poll, decode=args.decode, post=args.post, load=args.load, routes=args.routes)
         check(reader, bytes(bios.BOARD_BYTES), matched=False)
         if args.image:
             try:

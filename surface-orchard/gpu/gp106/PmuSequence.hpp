@@ -21,11 +21,16 @@
     (defined(ORCHARD_PMU_PORT) && !defined(ORCHARD_NESTED_POST)))
 #error "The stopped load receipt is for the isolated nested post path only"
 #endif
+#if defined(ORCHARD_NESTED_ROUTES) && (!defined(ORCHARD_NESTED_PORT) || !defined(ORCHARD_NESTED_LOAD))
+#error "The nested route survey requires the stopped load receipt"
+#endif
 #if defined(ORCHARD_NESTED_PORT)
 #if !defined(ORCHARD_GP106_NESTED) || !defined(ORCHARD_PMU_PORT) || defined(ORCHARD_COLD_COPY) || \
     defined(ORCHARD_PMU_HOST) || (defined(ORCHARD_PMU_POLL) != defined(ORCHARD_NESTED_POLL)) || \
-    (defined(ORCHARD_PMU_DECODE) != defined(ORCHARD_NESTED_DECODE)) || defined(ORCHARD_ROUTE_PROBE) || \
-    (defined(ORCHARD_PMU_POST) != defined(ORCHARD_NESTED_POST)) || defined(ORCHARD_PMU_ROUTES) || \
+    (defined(ORCHARD_PMU_DECODE) != defined(ORCHARD_NESTED_DECODE)) || \
+    (defined(ORCHARD_PMU_POST) != defined(ORCHARD_NESTED_POST)) || \
+    (defined(ORCHARD_ROUTE_PROBE) != defined(ORCHARD_NESTED_ROUTES)) || \
+    (defined(ORCHARD_PMU_ROUTES) != defined(ORCHARD_NESTED_ROUTES)) || \
     defined(ORCHARD_COPY_CARD)
 #error "Separate nested port only; no generic writer, controller or copy path"
 #endif

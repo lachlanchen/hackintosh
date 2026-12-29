@@ -207,7 +207,12 @@ class Decode final {
             return intact() && probe.take(local,owner.work.lease,measured) &&
                    (measured.state==frame::Observation::Complete ||
                     measured.state==frame::Observation::UnknownTable) &&
-#ifdef ORCHARD_PMU_ROUTES
+#ifdef ORCHARD_NESTED_ROUTES
+                   // No FIFO grant: retain the inventory-only sequence,
+                   // including its final check, without a second PCI walk.
+                   (!owner.work.discovery.fifo_ ||
+                    (intact() && owner.work.discovery.observe(local,owner.work.lease,measured))) &&
+#elif defined(ORCHARD_PMU_ROUTES)
                    intact() && owner.work.discovery.observe(local,owner.work.lease,measured) &&
 #endif
                    intact();

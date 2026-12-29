@@ -70,14 +70,15 @@ if [[ $mode == cold-service || $mode == cold-service-tsan ]]; then
   set -- "$mode"
 fi
 nested_load=false
-if [[ $mode == nested-load || $mode == nested-load-tsan ]]; then
-  nested_load=true
-  mode=${mode/nested-load/nested-post}
-fi
 nested_post=false
-if [[ $mode == nested-post || $mode == nested-post-tsan ]]; then
-  nested_post=true
-  mode=${mode/nested-post/nested-decode}
+nested_routes=false
+case ${mode%-tsan} in
+  nested-routes) nested_routes=true; nested_load=true; nested_post=true ;;
+  nested-load) nested_load=true; nested_post=true ;;
+  nested-post) nested_post=true ;;
+esac
+if $nested_post; then
+  if [[ $mode == *-tsan ]]; then mode=nested-decode-tsan; else mode=nested-decode; fi
 fi
 if [[ $mode == nested || $mode == nested-tsan || $mode == nested-port || $mode == nested-port-tsan ||
       $mode == nested-poll || $mode == nested-poll-tsan || $mode == nested-decode || $mode == nested-decode-tsan ||
@@ -173,7 +174,7 @@ if [[ $mode == drain || $domain == true ]]; then
   done
 fi
 case ${1:-identity} in
-  nested|nested-tsan|nested-port|nested-port-tsan|nested-poll|nested-poll-tsan|nested-decode|nested-decode-tsan|nested-post|nested-post-tsan|nested-load|nested-load-tsan)
+  nested|nested-tsan|nested-port|nested-port-tsan|nested-poll|nested-poll-tsan|nested-decode|nested-decode-tsan|nested-post|nested-post-tsan|nested-load|nested-load-tsan|nested-routes|nested-routes-tsan)
     sanitizer=address,undefined
     if [[ $mode == *-tsan ]]; then sanitizer=thread; fi
     opts=(-std=c++17 -Wall -Wextra -Werror -include gpu/gp106/NestedProfile.hpp)
@@ -221,6 +222,12 @@ case ${1:-identity} in
         trace="$out/NestedLoad.o"
         opts+=(-DORCHARD_NESTED_LOAD)
         extra+=(--load)
+        if $nested_routes; then
+          trace="$out/NestedRoutes.o"
+          units+=(EngineRoute)
+          opts+=(-DORCHARD_NESTED_ROUTES -DORCHARD_PMU_ROUTES -DORCHARD_ROUTE_PROBE)
+          extra+=(--routes)
+        fi
         xcrun clang++ "${flags[@]}" "${opts[@]}" -DORCHARD_PMU_SEQUENCE -DORCHARD_PMU_PORT \
           -DORCHARD_NESTED_PORT -Werror=shadow -fno-rtti -fno-exceptions -fapple-kext \
           -fstack-protector-strong -Wframe-larger-than=1024 -fstack-usage \
@@ -857,7 +864,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|capture|power-state|power-fenced|power-settle|power-limits|power-lines|power-visit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|nested|nested-tsan|nested-port|nested-port-tsan|nested-poll|nested-poll-tsan|nested-decode|nested-decode-tsan|nested-post|nested-post-tsan|nested-load|nested-load-tsan|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|capture|power-state|power-fenced|power-settle|power-limits|power-lines|power-visit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|nested|nested-tsan|nested-port|nested-port-tsan|nested-poll|nested-poll-tsan|nested-decode|nested-decode-tsan|nested-post|nested-post-tsan|nested-load|nested-load-tsan|nested-routes|nested-routes-tsan|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
