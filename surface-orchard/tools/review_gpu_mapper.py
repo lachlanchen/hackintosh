@@ -120,10 +120,15 @@ def validate_shapes(schema, source, trial):
         raise ValueError("Unexpected changes outside the manual GPU trial")
 
 
-def configure_variables(out):
+HOST_OVERRIDE = "bt-transport-override=0"
+
+
+def configure_variables(out, *, daily_host=False):
     """Change a private copy or the synthetic VM fixture, never system variables."""
     nv = out["NVRAM"]
     args = nv["Add"][APPLE]["boot-args"].split()
+    if daily_host and any(s.startswith("bt-transport") for s in args):
+        raise ValueError("Unexpected existing Bluetooth override")
     if (any(nv["Delete"].values()) or nv["LegacySchema"] or nv["LegacyOverwrite"] is not False
             or nv["WriteFlash"] is not True or [s for s in args if s.startswith("dart=")] != ["dart=0"]):
         raise ValueError("Unrecognized boot arguments or variable settings")
@@ -144,7 +149,9 @@ def configure_variables(out):
     # No imports. A stale nvram.plist or nvram.fallback is processed before
     # Add, so allowing boot-args to load can silently restore dart=0.
     nv["LegacySchema"] = {}
-    nv["Add"][APPLE]["boot-args"] = " ".join(s for s in args if s != "dart=0")
+    # A binding-12 host is not a mapper trial. Preserve its original DMA policy.
+    nv["Add"][APPLE]["boot-args"] = (" ".join([*args, HOST_OVERRIDE]) if daily_host else
+                                    " ".join(s for s in args if s != "dart=0"))
     drivers[runtime[0]]["LoadEarly"] = True
     drivers.insert(runtime[0], dict(Path=VARIABLE, Arguments="", Enabled=True, LoadEarly=True,
                                     Comment="Private review only: in-memory variables"))

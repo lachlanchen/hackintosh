@@ -282,6 +282,46 @@ and Host, never the legacy normal plugin. On plain boot the changes
 target timely station and USB publication; they do not certify Apple
 Bluetooth integrity or power.
 
+### Plain host rehearsal
+
+**December 29, 24G720. Not installed.** The latest ordinary
+login fallback published the radio at 183 seconds of uptime. The USB
+Host assistant normally begins checking at 52 seconds and waits 16
+three-second intervals. The legacy internal boot loads BlueToolFixup
+instead. A delayed station and the Apple service signature problem are
+separate issues.
+
+The [internal rehearsal](../tools/review_daily_host.py) keeps the
+binding-12 radio, RGB cameras, Intel display and ACPI unchanged. It
+uses the prepared typing guard, omits selection of BlueToolFixup, and
+uses the exact Host HS06 personality. The temporary guest policy
+retains `dart=0`, adds the USB transport setting and uses the reviewed
+OpenCore variable driver. See [OpenCore NVRAM configuration](https://github.com/acidanthera/OpenCorePkg/blob/1.0.6/Docs/Configuration.tex#L4581-L4587).
+Unlike the internal loader, the **copy** does not register a launcher
+or allow setting a new default. These are reasons to test independently,
+not instructions to replace the internal boot manager. No variable was
+written to the Surface.
+
+The selected files passed the same OpenCore validation comparison as
+the original (no new findings). In a private scratch directory 409 OC
+files were read back, then the original 401 and both loaders were
+verified after reversal. In seven **synthetic** firmware boots with
+`tools/check_mapper_vm.py --daily-host` (no GRUB arguments), the
+candidate kept both intended arguments in RAM, ignored stale variable
+files, and the control saw the original stored value. The old allowlist
+controls still exposed the saved arguments, as expected.
+
+Build the separate candidate with
+`bash scripts/build_boot_bluetooth.sh daily-host`. Its
+[read-only observer](../radio/DailyBluetooth.swift) waits for the
+specific internal radio until 240 seconds of uptime. A changed owner,
+wake, clock reversal or unverified Apple executable prevents recovery.
+The original USB deadline and first-failure checks are not relaxed.
+Two builds matched. The observer matched the published plain
+controller twice and refused changed or duplicated inputs. No change
+was made to the installed service. These checks do not establish
+pairing, reconnect, an early power-on, or a repair of Apple files.
+
 ### Host Bluetooth
 
 **December 29, 24G720.** On the [Host boot](FUSION.md#host), both USB

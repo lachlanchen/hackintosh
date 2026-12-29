@@ -77,7 +77,7 @@ def driver(path, early):
     return dict(Arguments="", Comment="Virtual fixture", Enabled=True, LoadEarly=early, Path=path)
 
 
-def profile(sample, emulate):
+def profile(sample, emulate, *, daily_host=False):
     """No machine EFI, identifiers, ACPI tables, hardware drivers or installed OS."""
     p = plistlib.loads(sample)
     # Omit three vendor-only sample keys unknown to stock ocvalidate.
@@ -98,7 +98,7 @@ def profile(sample, emulate):
     p["UEFI"]["Drivers"] = [driver("OpenRuntime.efi", False)]
     p["NVRAM"] = dict(Add={mapper.APPLE: {"boot-args": INITIAL}}, Delete={}, LegacySchema={},
                       LegacyOverwrite=False, WriteFlash=True)
-    mapper.configure_variables(p)
+    mapper.configure_variables(p, daily_host=daily_host)
     drivers = p["UEFI"]["Drivers"]
     if not emulate:
         drivers[:] = [d for d in drivers if d["Path"] != mapper.VARIABLE]
@@ -122,7 +122,8 @@ def observer(work, llvm, *, alternate=False):
 def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False,
           all_devices=False, choice=False, work_profile=False, clock=None, home=None, wireless=False, share=False,
           ready=False, peer=False, desktop=False, visit=False, steady=False, relay=False, mesh=False, hci=False,
-          start=False, combo=False, twin=False, port=False, host=False, wake=False, join=False, flow=False):
+          start=False, combo=False, twin=False, port=False, host=False, wake=False, join=False, flow=False,
+          daily_host=False):
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
 
@@ -141,7 +142,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
     files = {}
 
     def install(base, variables, marker):
-        config = profile(archive.read("Docs/Sample.plist"), variables)
+        config = profile(archive.read("Docs/Sample.plist"), variables, daily_host=daily_host)
         if variables and old_policy:
             p = plistlib.loads(config)
             p["NVRAM"]["LegacySchema"] = {mapper.APPLE: ["boot-args"]}
@@ -322,12 +323,15 @@ def archive_data(archive):
 
 def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False, choice=False,
         work_profile=False, desktop=False, visit=False, steady=False, relay=False, mesh=False, hci=False,
-        start=False, combo=False, twin=False, port=False, host=False, wake=False, join=False, flow=False):
+        start=False, combo=False, twin=False, port=False, host=False, wake=False, join=False, flow=False,
+        daily_host=False):
     selected=sum((fusion,all_devices,bool(choice),work_profile,desktop,visit,steady,relay,mesh,hci,start,combo,twin,port,host,wake,join,flow))
     if choice not in (False,True,"next",*WORK_MENUS):
         raise ValueError("Unexpected timed menu")
     if selected>1 or (selected and grub_dir is None):
         raise ValueError("Choose one combined profile with the reviewed GRUB loaders")
+    if daily_host and (selected or grub_dir is not None):
+        raise ValueError("The plain host variable test never uses GRUB or a GPU trial")
     if os.getuid() == 0:
         raise ValueError("Do not use root")
     data = archive_data(archive)
@@ -355,7 +359,10 @@ def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=F
                 disk = media(work, z, probe, emulate, saved, legacy, grub=grub, trial=trial,
                              fusion=fusion, all_devices=all_devices, choice=choice, work_profile=work_profile,
                              desktop=desktop, visit=visit, steady=steady, relay=relay, mesh=mesh, hci=hci,
-                             start=start, combo=combo, twin=twin, port=port, host=host, wake=wake, join=join, flow=flow)
+                             start=start, combo=combo, twin=twin, port=port, host=host, wake=wake, join=join,
+                             flow=flow, daily_host=daily_host)
+                if daily_host:
+                    expected = expected.replace(b":new:", b":host:")
                 if work_profile:
                     # The two daily loaders must both ignore stale trial variable files.
                     expected=b"after:old:nv\n"
@@ -389,6 +396,7 @@ if __name__ == "__main__":
     parser.add_argument("llvm", type=Path)
     parser.add_argument("--grub-dir", type=Path, help="Use the two pinned Ubuntu EFI loaders in the VM")
     choice=parser.add_mutually_exclusive_group()
+    choice.add_argument("--daily-host", action="store_true", help="Preserve plain DMA policy and test volatile Bluetooth selection")
     choice.add_argument("--fusion", action="store_true", help="Check the exact fusion.cfg path with GRUB")
     choice.add_argument("--work", action="store_true", help="Check direct work.cfg and native.cfg without manual selection")
     choice.add_argument("--desktop", action="store_true", help="Check direct run.cfg on a synthetic Kingston")
@@ -433,6 +441,6 @@ if __name__ == "__main__":
                         help="Test span.cfg with automatic work or manual board and station checks")
     args = parser.parse_args()
     run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm,
-        grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices, choice=args.choice,
+        grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices, choice=args.choice, daily_host=args.daily_host,
         work_profile=args.work, desktop=args.desktop, visit=args.visit, steady=args.steady, relay=args.relay,
         mesh=args.mesh, hci=args.hci, start=args.start, combo=args.combo, twin=args.twin, port=args.port, host=args.host, wake=args.wake, join=args.join, flow=args.flow)

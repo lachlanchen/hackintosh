@@ -1,0 +1,93 @@
+--- a/radio/BootBluetooth.swift
++++ b/radio/BootBluetooth.swift
+@@ -28,7 +28,7 @@
+         return String(cString: bytes)
+     }
+-
++
+-    static func platform() -> Bool {
++    static func platform(_ daily: Bool = false) -> Bool {
+         var safe: Int32 = 1
+         var size = MemoryLayout.size(ofValue: safe)
+         let radio = "brainworks.driver.MarvellW8897"
+@@ -43,13 +43,17 @@
+               info[fixup] == nil, info[lilu]?["OSBundleUUID"] is Data,
+               let id = info[radio]?["OSBundleUUID"] as? Data else { return false }
+         let station = id.map { String(format: "%02x", $0) }.joined()
+-        return hostStations.contains(station)
++        if daily {
++            return station == DailyBluetooth.station &&
++                text("kern.bootargs")?.split(separator: " ").filter({ $0.hasPrefix("dart=") }) == ["dart=0"]
++        }
++        return hostStations.contains(station)
+     }
+-
++
+-    static func duringBoot() -> Bool {
++    static func duringBoot(_ daily: Bool = false) -> Bool {
+         var wake = timeval()
+         var size = MemoryLayout.size(ofValue: wake)
+-        return ProcessInfo.processInfo.systemUptime < 175 &&
++        return ProcessInfo.processInfo.systemUptime < (daily ? 300 : 175) &&
+             sysctlbyname("kern.waketime", &wake, &size, nil, 0) == 0 &&
+             size == MemoryLayout<timeval>.size && wake.tv_sec == 0 && wake.tv_usec == 0
+     }
+@@ -144,10 +148,16 @@
+         guard try status(), try device() == pair, try service() == pid, valid() else { throw Stop.changed }
+     }
+-
++
+-    static func recover(_ pair: HostBluetooth.Pair, pid: pid_t) throws {
++    static func recover(_ pair: HostBluetooth.Pair, pid: pid_t, owner: DailyBluetooth.Identity?) throws {
++        let daily = owner != nil
++        func current() -> Bool {
++            guard platform(daily), duringBoot(daily) else { return false }
++            guard let owner = owner else { return true }
++            return (try? DailyBluetooth.snapshot()) == owner
++        }
+         try verifyApple()
+         try confirm(pair, pid: pid, status: off, service: failedInstance, device: views,
+-                    wait: { Thread.sleep(forTimeInterval: 1) }, valid: { platform() && duringBoot() })
++                    wait: { Thread.sleep(forTimeInterval: 1) }, valid: current)
+         // The first BlueTool exited before opening HCI. Let launchd replace
+         // just that first, powered-off instance after both interfaces exist.
+         var ignore = sigaction()
+@@ -157,7 +167,7 @@
+         try temporaryFlag(in: directory) {
+             var name = [CChar](repeating: 0, count: 256)
+             guard proc_name(pid, &name, UInt32(name.count)) > 0, String(cString: name) == "bluetoothd",
+-                  duringBoot(), kill(pid, SIGTERM) == 0 else { throw Stop.changed }
++                  duringBoot(daily), kill(pid, SIGTERM) == 0 else { throw Stop.changed }
+             report("released unpowered first service")
+             Thread.sleep(forTimeInterval: 15)
+         }
+@@ -179,16 +189,25 @@
+                       "USB power off:", try off(), "No service or file change.")
+                 return
+             }
+-            guard platform() else { return }
++            let daily = platform(true)
++            guard daily || platform() else { return }
++            if daily { alarm(315) }
+             report("waiting for first Bluetooth startup")
+             // This Mac normally starts BlueTool around 17 s after power-on.
+             // Do not race its initial 31 s boot script or poll a healthy stack.
+             let delay = 52 - ProcessInfo.processInfo.systemUptime
+             if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+-            for _ in 0..<16 {
++            var owner: DailyBluetooth.Identity?
++            if daily {
++                try verifyApple()
++                owner = try DailyBluetooth.published(now: { ProcessInfo.processInfo.systemUptime },
++                    awake: { duringBoot(true) }, observe: DailyBluetooth.snapshot,
++                    pause: { Thread.sleep(forTimeInterval: 2) })
++            }
++            for _ in 0..<16 {
+-                if !duringBoot() { return }
++                if !duringBoot(daily) { return }
+                 if let pid = try failedInstance(), let pair = try views() {
+-                    try recover(pair, pid: pid)
++                    try recover(pair, pid: pid, owner: owner)
+                     return
+                 }
+                 Thread.sleep(forTimeInterval: 3)

@@ -49,6 +49,7 @@ Status observe(void *image, System *system) {
     static const Guid apple = {0x7c436110, 0xab2a, 0x4bbb, {0xa8,0x80,0xfe,0x41,0x99,0x5c,0x9f,0x82}};
     static const uint16_t name[] = {'b','o','o','t','-','a','r','g','s',0};
     static const char initial[] = "orchard-vm-test=1 dart=0", changed[] = "orchard-vm-test=1";
+    static const char host[] = "orchard-vm-test=1 dart=0 bt-transport-override=0";
     static const char saved[] = "orchard-vm-test=2 dart=0";
     uint8_t buf[64] = {0};
     uint64_t size = sizeof(buf);
@@ -63,6 +64,7 @@ Status observe(void *image, System *system) {
     else if (result) emit("error");
     else if (matches(buf, size, initial, sizeof(initial))) emit("old");
     else if (matches(buf, size, changed, sizeof(changed))) emit("new");
+    else if (matches(buf, size, host, sizeof(host))) emit("host");
     else if (matches(buf, size, saved, sizeof(saved))) emit("saved");
     else emit("other");
     emit(result ? "\n" : flags == 7 ? ":nv\n" : flags == 6 ? ":ram\n" : ":unexpected\n");

@@ -15,6 +15,7 @@ import check_mapper_vm as vm
 import stage_compute as compute
 import stage_daily as daily
 import stage_pair as pair
+import review_daily_host as host
 
 
 class MapperReviewTests(unittest.TestCase):
@@ -396,6 +397,60 @@ class MapperReviewTests(unittest.TestCase):
             drivers = [(d["Path"], d["LoadEarly"]) for d in result["UEFI"]["Drivers"]]
             self.assertEqual(drivers, ([(review.VARIABLE, True)] if emulate else []) +
                              [("OpenRuntime.efi", emulate), ("After.efi", False)])
+            host = plistlib.loads(vm.profile(plistlib.dumps(sample), emulate, daily_host=True))
+            nv["Add"][review.APPLE]["boot-args"] = vm.INITIAL + " bt-transport-override=0"
+            self.assertEqual(host, result)
+
+    def test_binding_12_host_preserves_dma_and_refuses_imports_and_overrides(self):
+        for suffix in (" bt-transport-override=0", " bt-transport-override=1", " dart=0", " dart=1"):
+            target = copy.deepcopy(self.config)
+            target["NVRAM"]["Add"][review.APPLE]["boot-args"] += suffix
+            before = copy.deepcopy(target)
+            with self.assertRaises(ValueError):
+                review.configure_variables(target, daily_host=True)
+            self.assertEqual(target, before)
+        for key in ("Delete", "LegacySchema"):
+            target = copy.deepcopy(self.config)
+            target["NVRAM"][key] = {review.APPLE: ["boot-args"]}
+            with self.assertRaises(ValueError):
+                review.configure_variables(target, daily_host=True)
+        with self.assertRaises(ValueError):
+            vm.run(None, None, None, None, grub_dir=Path("not-used"), daily_host=True)
+
+    def test_daily_host_configuration_scope(self):
+        cfg = copy.deepcopy(self.config)
+        cfg["Misc"]["Boot"]["LauncherOption"] = "Full"
+        cfg["Misc"]["Security"]["AllowSetDefault"] = True
+        cfg["Kernel"] = {"Add": [
+            dict(BundlePath="USBPorts.kext", Enabled=True),
+            dict(BundlePath="BlueToolFixup.kext", Enabled=True, Comment="V2.6.9")], "Force":[]}
+        before = {host.CONFIG:"old", host.RUNTIME:"runtime", "camera":"keep", "wifi":"keep"}
+        flow = {f"other{n}":str(n) for n in range(389)}
+        flow.update({host.VARIABLE:"volatile", host.RUNTIME:"runtime",
+                     host.bt.PLIST:hashlib.sha256(host.bt.payload(composite=True, host=True)).hexdigest()})
+        guarded = before | {f"payload{n}":str(n) for n in range(403)}
+        with (patch.object(host.mesh, "FLOW_TREE", host.work.fingerprint(flow)),
+              patch.object(host.typing, "candidate") as typing):
+            typing.return_value = (guarded, plistlib.dumps(cfg))
+            self.assertRaises(ValueError, host.candidate, b"", before, flow)
+            expected = copy.deepcopy(cfg)
+            expected["Misc"]["Boot"]["LauncherOption"] = "Disabled"
+            expected["Misc"]["Security"]["AllowSetDefault"] = False
+            expected["Kernel"]["Add"][1]["Enabled"] = False
+            expected = plistlib.loads(plistlib.dumps(expected))
+            review.configure_variables(expected, daily_host=True)
+            data = host.bt.extend(plistlib.dumps(expected, sort_keys=False), mesh=True)
+            files = guarded | {host.CONFIG:hashlib.sha256(data).hexdigest(),
+                               host.VARIABLE:flow[host.VARIABLE], host.bt.PLIST:flow[host.bt.PLIST]}
+            with patch.object(host, "TREE", host.work.fingerprint(files)):
+                result, encoded = host.candidate(b"", before, flow)
+                self.assertEqual((result, encoded), (files, data))
+                for extra in ({host.VARIABLE:"duplicate"}, {host.RUNTIME:"mixed"}, {host.bt.PLIST:"old"}):
+                    self.assertRaises(ValueError, host.candidate, b"", before | extra, flow)
+                self.assertRaises(ValueError, host.candidate, b"", before, flow | {host.VARIABLE:"new"})
+                cfg["Kernel"]["Add"].append(cfg["Kernel"]["Add"][-1])
+                typing.return_value = (guarded, plistlib.dumps(cfg))
+                self.assertRaises(ValueError, host.candidate, b"", before, flow)
 
     def test_only_the_blank_template_accepts_the_synthetic_record(self):
         with self.assertRaises(ValueError):
