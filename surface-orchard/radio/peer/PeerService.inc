@@ -49,7 +49,12 @@ OrchardPeerOwner::Advance OrchardPeerOwner::servicePort(MarvellW8897Controller *
         if (task.controller!=c || task.context!=ctx || task.token || task.infra!=c->wifi ||
             task.wifi!=c->getWorkQueue() || task.net!=c->getWorkLoop() || task.irq!=c->fMlanWorkLoop)
             return Advance::rejected;
+#ifdef ORCHARD_PEER_TRY_SESSION
+        const auto result=advance(c,nullptr,false,entry);
+        if ((result==Advance::parked || result==Advance::occupied) && !stopping()) return result;
+#else
         if (advance(c,nullptr)==Advance::parked && !stopping()) return Advance::parked;
+#endif
         endAdmission();
         return Advance::draining;
     }
@@ -129,7 +134,12 @@ OrchardPeerOwner::Advance OrchardPeerOwner::servicePort(MarvellW8897Controller *
     }
     const Start start{token,&task.call,ownsCreation};
 #ifdef ORCHARD_PEER_TRY_PUBLISH
+#ifdef ORCHARD_PEER_TRY_SESSION
+    const bool continuing=!first && entry && !drain &&
+        (task.last==Advance::waiting || task.last==Advance::parked);
+#else
     const bool continuing=!first && entry && !drain && task.last==Advance::waiting;
+#endif
 #endif
 #ifdef ORCHARD_PEER_ADMISSION
     const auto result=first && entry && drain ? Advance::done :
@@ -141,7 +151,11 @@ OrchardPeerOwner::Advance OrchardPeerOwner::servicePort(MarvellW8897Controller *
         !standby &&
 #endif
         !drain ? &start : nullptr,drain
-#ifdef ORCHARD_PEER_TRY_PUBLISH
+#ifdef ORCHARD_PEER_TRY_SESSION
+        // Even a loss of pairing on this turn can start shutdown. A busy
+        // gate means retry cleanup, never abandon the retained controller.
+        ,entry
+#elif defined(ORCHARD_PEER_TRY_PUBLISH)
         ,(first && !drain) || continuing ? entry : nullptr
 #elif defined(ORCHARD_PEER_ADMISSION)
         ,first && !drain ? entry : nullptr
@@ -202,8 +216,23 @@ OrchardPeerOwner::Refresh OrchardPeerOwner::refreshCapabilities(MarvellW8897Cont
     return waiting ? Refresh::waiting : Refresh::claimed;
 }
 
+#ifdef ORCHARD_PEER_TRY_SESSION
+OrchardPeerOwner::Refresh OrchardPeerOwner::admittedDispatch(MarvellW8897Controller *c,
+        MarvellW8897MlanHost::Context *ctx,uint64_t token,OrchardPeerEntry &entry,bool measured) {
+    bool occupied=false,waiting=false;
+    if (!dispatch(c,ctx,token,measured ? nullptr : &waiting,&entry,&occupied))
+        return occupied ? Refresh::occupied : Refresh::refused;
+    return waiting ? Refresh::waiting : Refresh::claimed;
+}
+
+bool OrchardPeerOwner::dispatch(MarvellW8897Controller *c,
+        MarvellW8897MlanHost::Context *ctx,uint64_t token,bool *waiting,
+        OrchardPeerEntry *entry,bool *occupied) {
+    if (!!entry!=!!occupied) return false;
+#else
 bool OrchardPeerOwner::dispatch(MarvellW8897Controller *c,
         MarvellW8897MlanHost::Context *ctx,uint64_t token,bool *waiting) {
+#endif
 #ifdef ORCHARD_PEER_TURNS
     // Only service() changes the pins. The family can finish its own
     // typed request under the gate before our callback gets that gate.
@@ -216,6 +245,9 @@ bool OrchardPeerOwner::dispatch(MarvellW8897Controller *c,
         task.token!=token || task.last!=Advance::renewing) return false;
     auto available=[&] {
         return !stopping() && task.wifi && task.net && task.irq &&
+#ifdef ORCHARD_PEER_TRY_SESSION
+            (!entry || entry->holds(c,task.wifi,timeNS())) &&
+#endif
             task.wifi==c->getWorkQueue() && task.net==c->getWorkLoop() && task.irq==c->fMlanWorkLoop &&
             c->fMlanContext==ctx && c->wifi==task.infra && !c->isInactive() &&
             !c->isCommandProhibited(0) && !task.wifi->onThread() && !task.net->onThread() &&
@@ -243,6 +275,13 @@ bool OrchardPeerOwner::dispatch(MarvellW8897Controller *c,
         t.delivered=t.waiting ? o.publishCapabilities(*t.waiting) : o.management();
         return t.delivered ? kIOReturnSuccess : kIOReturnNotReady;
     };
+#ifdef ORCHARD_PEER_TRY_SESSION
+    if (entry) {
+        const auto rc=entry->attempt(gated,&turn);
+        *occupied=rc==kIOReturnCannotLock && !turn.entered && available() && !task.wifi->inGate();
+        return rc==kIOReturnSuccess && turn.entered && turn.delivered && available() && !task.wifi->inGate();
+    }
+#endif
     return task.wifi->runAction(gated,c,&turn,nullptr,nullptr,nullptr)==kIOReturnSuccess &&
         turn.entered && turn.delivered && available() && !task.wifi->inGate();
 }

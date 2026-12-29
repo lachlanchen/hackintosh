@@ -37,6 +37,16 @@ public:
         requested=stamp;
         return true;
     }
+#ifdef ORCHARD_PEER_TRY_SESSION
+    // The worker already holds the registered port. Only its original
+    // gate may be used for liveness checks; never issue another Start.
+    bool attached(OSObject *card,IO80211WorkQueue *wifi) const {
+        return requested && card==owner && queue==wifi && available();
+    }
+    bool holds(OSObject *card,IO80211WorkQueue *wifi,uint64_t now) const {
+        return now>=requested && attached(card,wifi);
+    }
+#endif
     bool current(OSObject *card,IO80211WorkQueue *wifi,uint64_t now) const {
         return requested && now>=requested && now-requested<5000000000ULL &&
                card==owner && queue==wifi && available();

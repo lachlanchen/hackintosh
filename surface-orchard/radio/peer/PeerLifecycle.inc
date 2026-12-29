@@ -3,6 +3,9 @@
 // Only the pinned worker can continue a partially published port.
 // Never let a retry repeat Start or run an idle/renewal call on this grant.
 bool OrchardPeerOwner::mayEnter(const Start *start) const {
+#ifdef ORCHARD_PEER_TRY_SESSION
+    if (task.last==Advance::parked) return !start;
+#endif
     if (task.last==Advance::waiting) return !start;
     return task.last==Advance::rejected && task.token==(start ? start->token : 0);
 }
@@ -53,6 +56,13 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
         OrchardPeerEntry *permit=nullptr;
 #ifdef ORCHARD_PEER_TRY_PUBLISH
         bool missed=false;
+#ifdef ORCHARD_PEER_TRY_SESSION
+        bool parked=false;
+        bool authorized() const {
+            if (shutdown) return permit->attached(controller,wifi);
+            return parked ? permit->holds(controller,wifi,timeNS()) : permit->current(controller,wifi,timeNS());
+        }
+#endif
 #endif
 #endif
     } turn{controller,wifi,net,irq,start,shutdown};
@@ -65,7 +75,12 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
             t.net->inGate() || t.net->onThread() || t.irq->inGate() || t.irq->onThread())
             return kIOReturnNotReady;
 #ifdef ORCHARD_PEER_ADMISSION
+#ifdef ORCHARD_PEER_TRY_SESSION
+        if (t.permit && !t.authorized()) return kIOReturnNotReady;
+        if (t.permit && !t.shutdown && (c->peerOwner.stopping() ||
+#else
         if (t.permit && (!t.permit->current(c,t.wifi,timeNS()) || c->peerOwner.stopping() ||
+#endif
                          c->isInactive() || c->isCommandProhibited(0))) return kIOReturnNotReady;
 #endif
         t.entered=true;
@@ -75,6 +90,9 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
             Guard guard(o.busy);
             if (!guard || (o.card && (o.card!=c || o.queue!=t.wifi))) return kIOReturnNotReady;
             currentStage=o.stage;
+#ifdef ORCHARD_PEER_TRY_SESSION
+            if (t.parked && currentStage!=Stage::parked) return kIOReturnNotReady;
+#endif
             if (t.shutdown) {
                 if (currentStage==Stage::idle || currentStage==Stage::retired) t.next=Step::done;
                 else if (currentStage==Stage::stopped) t.next=Step::detach;
@@ -140,18 +158,29 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
         return kIOReturnSuccess;
     };
 #ifdef ORCHARD_PEER_ADMISSION
-#ifdef ORCHARD_PEER_TRY_PUBLISH
+#ifdef ORCHARD_PEER_TRY_SESSION
+    turn.permit=entry;
+    turn.parked=entry && !shutdown && task.last==Advance::parked;
+    if (entry && (task.controller!=controller || (!shutdown && !mayEnter(start)) ||
+                  !turn.authorized())) return Advance::unentered;
+#elif defined(ORCHARD_PEER_TRY_PUBLISH)
     if (entry && (shutdown || task.controller!=controller || !mayEnter(start) ||
                   !entry->current(controller,wifi,timeNS()))) return Advance::unentered;
 #else
     if (entry && (shutdown || task.controller!=controller || task.token!=(start ? start->token : 0) ||
                   task.last!=Advance::rejected || !entry->current(controller,wifi,timeNS()))) return Advance::unentered;
 #endif
+#ifndef ORCHARD_PEER_TRY_SESSION
     turn.permit=entry;
+#endif
     const auto status=entry ? entry->attempt(gated,&turn) :
                               wifi->runAction(gated,controller,&turn,nullptr,nullptr,nullptr);
     if (entry && status==kIOReturnCannotLock && !turn.entered && outside() && !stopping() &&
+#ifdef ORCHARD_PEER_TRY_SESSION
+        !controller->isInactive() && !controller->isCommandProhibited(0) && turn.authorized()) return Advance::occupied;
+#else
         !controller->isInactive() && entry->current(controller,wifi,timeNS())) return Advance::occupied;
+#endif
     if (entry && !turn.entered) return Advance::unentered;
     if (status!=kIOReturnSuccess ||
 #else

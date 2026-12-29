@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerTarget.h"
+#if defined(ORCHARD_PEER_TRY_SESSION) && !defined(ORCHARD_PEER_TRY_PUBLISH)
+#error "Established turns require bounded peer publication"
+#endif
 #if defined(ORCHARD_PEER_TRY_PUBLISH) && (!defined(ORCHARD_PEER_ADMISSION) || \
     !defined(ORCHARD_PEER_STEADY) || !defined(ORCHARD_PEER_TURNS) || !defined(ORCHARD_PEER_RELAY) || \
     !defined(ORCHARD_PEER_BIND_GUARD) || !defined(ORCHARD_PEER_EARLY_MAC))
@@ -94,7 +97,13 @@ public:
     bool management();
     // Synchronous trampoline from the retained, off-gate peer worker.
     bool dispatchManagement(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t);
+#ifdef ORCHARD_PEER_TRY_SESSION
+    enum class Refresh { refused, waiting, claimed, occupied };
+    Refresh admittedDispatch(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,
+                             uint64_t,OrchardPeerEntry &,bool);
+#else
     enum class Refresh { refused, waiting, claimed };
+#endif
     Refresh refreshCapabilities(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t);
     // Only in the isolated controller. Does not create an interface,
     // authorize a request, start a dwell or change station capabilities.
@@ -229,7 +238,12 @@ private:
 #endif
     bool publishCapabilities(bool &waiting);
     bool withdrawCapabilities();
+#ifdef ORCHARD_PEER_TRY_SESSION
+    bool dispatch(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t,bool *,
+                  OrchardPeerEntry *entry=nullptr,bool *occupied=nullptr);
+#else
     bool dispatch(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t,bool *);
+#endif
     enum class Stage { idle, staged, failed, waiting, observed, checking, stopped, detached, retired, parked };
 #ifdef ORCHARD_PEER_STANDBY
     struct {

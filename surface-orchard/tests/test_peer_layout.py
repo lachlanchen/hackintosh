@@ -133,6 +133,21 @@ class PeerLayoutTests(unittest.TestCase):
             if enabled:
                 linked = {name.replace("20OrchardPeerBindCheck", "17OrchardBindPermit") for name in linked}
             check_bind_symbols(linked, tx_drain=True, try_entry=True, try_publish=enabled, **version)
+            session = {"__ZN16OrchardPeerOwner16admittedDispatchEP22MarvellW8897ControllerPN20MarvellW8897MlanHost7ContextEyR16OrchardPeerEntryb",
+                       "__ZN16OrchardPeerOwner8dispatchEP22MarvellW8897ControllerPN20MarvellW8897MlanHost7ContextEyPbP16OrchardPeerEntryS5_"}
+            step = dict(version, tx_drain=True, try_entry=True, try_publish=enabled)
+            if enabled:
+                check_bind_symbols(linked | session, try_session=True, **step)
+                for missing in session:
+                    with self.assertRaisesRegex(ValueError, "session callbacks"):
+                        check_bind_symbols(linked | (session - {missing}), try_session=True, **step)
+                with self.assertRaisesRegex(ValueError, "Mixed session callbacks"):
+                    check_bind_symbols(linked | session | {"__ZN16OrchardPeerOwner8dispatchEP22MarvellW8897ControllerPN20MarvellW8897MlanHost7ContextEyPb"}, try_session=True, **step)
+            else:
+                with self.assertRaisesRegex(ValueError, "requires bounded publication"):
+                    check_bind_symbols(linked | session, try_session=True, **step)
+            with self.assertRaisesRegex(ValueError, "session callbacks"):
+                check_bind_symbols(linked | session, **step)
             with self.assertRaisesRegex(ValueError, "publication turn"):
                 check_bind_symbols(linked, tx_drain=True, try_entry=True, try_publish=not enabled, **version)
             for old in guarded:

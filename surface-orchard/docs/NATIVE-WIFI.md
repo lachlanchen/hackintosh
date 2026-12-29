@@ -2555,6 +2555,33 @@ completion and blocked the second frame. With usable reads all four
 completion timings retained 64/64 second frames each. No physical
 readback, negotiated peer clock, AirDrop file or clipboard transfer.
 
+### Peer session gate
+
+The private `--try-session` build extends `--try-publish`. A parked
+interface still checked for a live controller every 250 ms, and could
+wait on the Wi-Fi gate after publication. The
+[worker](../radio/peer/PeerPump.inc) now also tries that gate without
+waiting for idle checks, promotion from standby, capability refresh,
+management delivery and shutdown. A successful pin check alone cannot
+reset the retry budget for a second, busy callback. Keep one pending
+management signal; never replay an operation which has entered.
+
+The initial five-second deadline does not become a renewable grant.
+Once parked, check the original queue, controller and binding; promotion
+still requires a fresh registration. Seven delayed retries can take
+127 ms, longer than the 100 ms registration. That case exposed a
+second wait during teardown in the [host test](../tests/peer_admission.inc).
+Do not give expired work more time. Keep the references for cleanup
+and retry only shutdown, with delays capped at 250 ms. A permanently
+unavailable gate can still prevent detachment; this is not a timeout on
+macOS code executing inside the gate.
+
+On 24G720 the host fixture resumed five delayed turns, interrupted
+twenty and tested two busy cleanup turns per case. No duplicate claim,
+delivery or termination was observed. The Thread and Address/Undefined
+sanitizer builds produced identical private bundles. This does not
+diagnose the earlier freeze or demonstrate a peer transfer.
+
 ### Peer publication without waiting for a busy gate
 
 The private `--try-publish` build extends `--tx-drain`. **Not in Near

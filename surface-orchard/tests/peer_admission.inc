@@ -74,7 +74,12 @@ static void boundedPublication() {
             }
         }
         assert(!scheduled->pending && p->notifications==1 && c.terminations==unsigned(network));
-        assert(c.work.attempts==tries && c.refs==1 && s.station.refs==1 && !blocks && !s.host.accepted);
+#ifdef ORCHARD_PEER_TRY_SESSION
+        assert(c.work.attempts>tries);
+#else
+        assert(c.work.attempts==tries);
+#endif
+        assert(c.refs==1 && s.station.refs==1 && !blocks && !s.host.accepted);
         p->detach(&c);
         p->release();
         assert(!pumpLocks && !scheduled && !c.work.source && c.work.refs==1 && objects==retained);
@@ -83,7 +88,114 @@ static void boundedPublication() {
 }
 #endif
 
+#ifdef ORCHARD_PEER_TRY_SESSION
+static void boundedSession() {
+    enum { idle, promote, notify, refresh, deliver };
+    for (unsigned phase=idle;phase<=deliver;++phase) for (unsigned mode=0;mode<5;++mode) {
+        Scenario s;
+        auto &c=s.c;
+        auto &h=s.host;
+        const auto retained=objects;
+        c.work.gate=false;
+        auto *p=installedPump(&c);
+        assert(p && p->prime(&c,&h));
+        for (unsigned n=1;n<=7;++n) {
+            fire();
+            if (n==3) s.client()->open=s.client()->base=true;
+        }
+        now+=88000000000ULL;
+        assert(c.cache.loads==1 && c.bindReport==3 && c.startReport==11);
+        auto *port=s.client();
+        if (phase!=idle) {
+            h.first.sampled_ns=now;
+            h.first.requested_ns=now-1000;
+            assert(p->arm(&c,&h,21));
+        }
+        if (phase>=refresh) {
+            fire();
+            assert(h.second.probe==24 && !s.owner.stopping());
+            h.ready=h.paired=true;
+            fire();
+            c.work.gate=c.work.thread=true;
+            assert(s.station.setVIRTUAL_IF_CREATE(&s.request)==kIOReturnSuccess);
+            c.work.gate=c.work.thread=false;
+            assert(port->accepted && h.accepted==1);
+        }
+        dispatches=0;
+        acceptManagement=true;
+        if (phase==deliver) assert(p->measured(&c,&h,21));
+        const auto pins=objects;
+        const auto tries=c.work.attempts,calls=c.work.calls;
+        const unsigned misses=mode==0 ? 5 : mode==1 ? 8 : 1;
+        if (phase==notify) {
+            // Let the join cross once, then miss the first notification.
+            c.work.gateContext=&c.work;
+            c.work.beforeEntry=[](void *ctx) { static_cast<IO80211WorkQueue *>(ctx)->blocked=1; };
+        }
+        for (unsigned i=0;i<misses;++i) {
+            if (phase!=notify || i) c.work.blocked=1;
+            fire();
+            const unsigned joined=phase==notify;
+            assert(c.work.attempts==tries+i+1+joined && c.work.calls==calls+joined);
+            assert(c.client==port && !dispatches && objects==pins && !c.terminations);
+            assert(h.accepted==unsigned(phase>=refresh));
+            // On the eighth notification slot the original registration
+            // expired at 100 ms. The busy gate now belongs to cleanup.
+            const bool expired=phase==notify && i==7;
+            const auto delay=expired ? 4u : i==7 ? 1u : 1u<<i;
+            assert(scheduled->pending && scheduled->due-now==delay*1000000ULL);
+        }
+        if (mode!=1) {
+            if (mode==2) c.work.disabled=true;
+            if (mode==3) c.work.interrupt=4;
+            if (mode==4) {
+                if (phase==promote) now+=100000001;
+                else if (phase==idle) ++h.start.epoch[0];
+                else if (phase==notify) now+=5000000001ULL;
+                else h.paired=false;
+            }
+            fire();
+            c.work.disabled=false;
+            c.work.interrupt=0;
+        }
+        assert(s.owner.stopping()==bool(mode));
+        assert(dispatches==unsigned(phase==deliver && !mode));
+        if (!mode) {
+            assert(c.work.calls==calls+1+(phase==promote || phase==notify));
+            if (phase==promote || phase==notify) assert(h.second.probe==24 && !port->accepted);
+        }
+        bool defer=false;
+        assert(p->requestTerminate(&c,33) && p->willTerminate(&c,33) && p->didTerminate(&c,33,&defer) && defer);
+        const auto attempts=c.work.attempts, prior=c.work.calls;
+        const auto detached=c.terminations;
+        assert(detached==unsigned(mode==4 && phase>=notify));
+        c.work.blocked=2;
+        for (unsigned n=0;n<2;++n) {
+            fire();
+            assert(c.work.attempts==attempts+n+1 && c.work.calls==prior && !p->notifications);
+            assert(c.refs==3 && c.work.refs==3 && scheduled->pending && c.terminations==detached);
+        }
+        for (unsigned n=0;n<6 && scheduled->pending;++n) {
+            fire();
+            if (c.terminations && scheduled->pending) {
+                port->inactive=true;
+                port->base=port->open=port->parent=false;
+            }
+        }
+        assert(!scheduled->pending && c.terminations==1 && p->notifications==1);
+        assert(c.refs==1 && s.station.refs==1 && !blocks);
+        p->detach(&c);
+        p->release();
+        assert(!pumpLocks && !scheduled && !c.work.source && c.work.refs==1 && objects==retained);
+    }
+    puts("Peer session gate: 5 delayed turns resumed and 20 interrupted; no duplicate claim or delivery.");
+}
+#endif
+
 static void boundedAdmission() {
+#ifdef ORCHARD_PEER_TRY_SESSION
+    boundedSession();
+#endif
 #ifdef ORCHARD_PEER_TRY_PUBLISH
     boundedPublication();
 #endif
@@ -119,7 +231,12 @@ static void boundedAdmission() {
             assert(p->requestTerminate(&c,33) && p->willTerminate(&c,33) &&
                    p->didTerminate(&c,33,&defer) && defer);
             for (unsigned i=0;i<6 && scheduled->pending;++i) fire();
-            assert(!scheduled->pending && p->notifications==1 && c.work.attempts==collisions+1);
+            assert(!scheduled->pending && p->notifications==1);
+#ifdef ORCHARD_PEER_TRY_SESSION
+            assert(c.work.attempts>collisions+1);
+#else
+            assert(c.work.attempts==collisions+1);
+#endif
         }
         assert(c.refs==1 && !c.client && !c.cache.loads && !s.host.accepted && !blocks);
         p->detach(&c);

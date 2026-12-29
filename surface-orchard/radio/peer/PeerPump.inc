@@ -207,7 +207,16 @@ void OrchardPeerPump::turn() {
         controller->peerOwner.service(controller,context,token,drain);
 #endif
 #ifdef ORCHARD_PEER_TURNS
+#ifdef ORCHARD_PEER_TRY_SESSION
+    // Preserve the collision count across the service and callback halves.
+    // A successful pin check alone cannot reset the callback's retry budget.
+    using Refresh=OrchardPeerOwner::Refresh;
+    const auto claim=next==Advance::renewing ?
+        controller->peerOwner.admittedDispatch(controller,context,token,entry,measured) : Refresh::refused;
+    if (next==Advance::occupied || claim==Refresh::occupied) {
+#else
     if (next==Advance::occupied) {
+#endif
         // The requested operation did not enter. An outer check may have
         // run before a busy bind gate. Preserve the original deadline and
         // at most one measured-frame signal.
@@ -239,12 +248,20 @@ void OrchardPeerPump::turn() {
     // done permits dropping the pins; a refused callback is not a stop.
     if (next==Advance::done || (last==Advance::rejected && next==Advance::rejected))
         return finish();
+#ifndef ORCHARD_PEER_TRY_SESSION
     using Refresh=OrchardPeerOwner::Refresh;
+#endif
     bool waiting=false,failed=false,listening=false;
     if (measured) {
+#ifdef ORCHARD_PEER_TRY_SESSION
+        failed=claim!=Refresh::claimed;
+    } else if (next==Advance::renewing) {
+        const auto caps=claim;
+#else
         failed=next!=Advance::renewing || !controller->peerOwner.dispatchManagement(controller,context,token);
     } else if (next==Advance::renewing) {
         const auto caps=controller->peerOwner.refreshCapabilities(controller,context,token);
+#endif
         waiting=caps==Refresh::waiting;
         failed=caps==Refresh::refused;
         if (caps==Refresh::claimed) {
