@@ -529,9 +529,20 @@ driver-compatible advertisement. WPA3-only, malformed, enterprise,
 open and ambiguous matches do not qualify. This does not change
 Instant Hotspot activation over Bluetooth or add WPA3 support.
 
+Build 16 repeats the scan **before** releasing a working connection.
+After the confirmation sheet closes, the phone must still advertise
+the same network and address, the original network must still be active
+and the separate adapter must still have a usable primary route. A
+newly verified mixed advertisement must stay verified on the final
+disconnected scan. Neither browse scan supplies the network object
+for association. Both the confirmation and subsequent handoff have
+30-second limits that include time asleep. Losing the phone after
+release can still leave the station disconnected.
+
 The [local updater](../tools/update_hotspot.py) checks two separate
-matching builds and the exact prior installation. Use `--from-version 14`
-for 14 to 15, `--from-version 13` for 13 to 14 (same option on restore), `--send` for
+matching builds and the exact prior installation. Use `--from-version 15`
+for 15 to 16, `--from-version 14` for 14 to 15, `--from-version 13`
+for 13 to 14 (same option on restore), `--send` for
 the 12 to 13 pair, `--burst` for 11 to 12, no release switch for 10
 to 11 or `--previous` for
 9 to 10. Its default is a dry run. With both builds supplied and
@@ -549,6 +560,8 @@ copy passed 13 to 14, restore, then 13 to 14 again. The installed
 build 14 and its build 13 rollback passed readback on the original Mac.
 The 14 to 15 pair passed the same two-build and round-trip checks.
 The installed build 15 and retained build 14 were also verified.
+Two independent builds of 16 matched. The installed build 16 and its
+build 15 rollback passed readback and a dry-run restore on the same Mac.
 This did not disconnect Wi-Fi or test an iPhone join.
 These hashes are for this Mac, not a public installer.
 Neither updating nor the app's compatibility check proves a tethered

@@ -51,11 +51,12 @@ private func testSwitch() throws {
              step: Double = 0.25, target: Data? = nil) {
         var ticks = 0, calls = 0
         do {
-            try plan.release(to: target ?? phone.name, now: { begin + Double(ticks) * step },
+            _ = try plan.release(to: target ?? phone.name, now: { begin + Double(ticks) * step },
                              current: {
                                  if ticks == lostAt { throw Issue.backup }
                                  return links[min(ticks, links.count - 1)]
                              }, requested: { ticks != cancelAt },
+                             confirm: { (pick(.wpa2, phone), phone) },
                              leave: { calls += 1 }, pause: { ticks += 1 })
             precondition(expected == nil && ticks >= 2)
         } catch { precondition(error as? Issue == expected && expected != nil) }
@@ -78,6 +79,55 @@ private func testSwitch() throws {
     for joined in [old, new, phone] {
         run([old, nil, joined], .changed, leaves: 1)
     }
+
+    // A missing hotspot, changed BSSID, fresh ambiguity or expired sheet
+    // must not interrupt the currently usable connection.
+    let errors: [Issue] = [.missing, .ambiguous, .backup, .changed, .changed, .changed, .changed,
+                           .cancelled, .cancelled, .cancelled, .redacted]
+    for (test, expected) in errors.enumerated() {
+        var time = 12.0, scans = 0, leaves = 0
+        do {
+            _ = try plan.release(to: phone.name, now: { time }, current: {
+                if scans == 1 && test == 2 { throw Issue.backup }
+                return scans == 1 && test == 3 ? new : old
+            }, requested: { test != 7 || scans == 0 }, confirm: {
+                scans += 1
+                switch test {
+                case 0: throw Issue.missing
+                case 1: throw Issue.ambiguous
+                case 4: return (pick(.wpa2, phone), alias)
+                case 5: return (pick(.mixed, phone), phone)
+                case 6: return (pick(.wpa2, old), phone)
+                case 8: time = 40
+                case 9: time = 11
+                case 10: throw Issue.redacted
+                default: break
+                }
+                return (pick(.wpa2, phone), phone)
+            }, leave: { leaves += 1 }, pause: { fatalError() })
+            fatalError()
+        } catch { precondition(error as? Issue == expected) }
+        precondition(scans == 1 && leaves == 0)
+    }
+    let pending = try HotspotSwitch(old, phone, now: 10, mode: .mixedPending)
+    var time = 12.0, leaves = 0
+    let confirmed = try pending.release(to: phone.name, now: { time },
+        current: { leaves == 0 ? old : nil }, requested: { true }, confirm: {
+            time += 1
+            return (pick(.mixed, phone), phone)
+        }, leave: { leaves += 1 }, pause: { time += 0.25 })
+    precondition(leaves == 1 && confirmed.mode == .mixed && confirmed.observed == 13)
+    try confirmed.checkSelection(phone, choice: pick(.mixed, phone))
+    do { try confirmed.checkSelection(phone, choice: pick(.mixedPending, phone)); fatalError() }
+    catch { precondition(error as? Issue == .changed) }
+    try confirmed.checkTime(42.99)
+    for stale in [12.99, 43.0, Double.infinity, Double.nan] {
+        do { try confirmed.checkTime(stale); fatalError() }
+        catch { precondition(error as? Issue == .cancelled) }
+    }
+    let tick = HotspotSwitch.now()
+    precondition(tick >= 0 && HotspotSwitch.now() >= tick)
+    print("Hotspot switch: 11 interruptions before release, stronger confirmation and expiry verified.")
 }
 
 private func testMixed() {

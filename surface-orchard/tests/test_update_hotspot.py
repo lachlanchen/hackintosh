@@ -23,6 +23,22 @@ class HotspotSwap(unittest.TestCase):
         self.idle = self.enterContext(patch.object(app, "idle"))
         self.verify = self.enterContext(patch.object(app.subprocess, "run"))
 
+    def test_switch_recheck_preserves_near_rollback(self):
+        prior = self.target.parent / "hotspot-14-rollback"
+        prior.mkdir()
+        pending = self.target.parent / "hotspot-15-rollback"
+        with patch.multiple(app, FIFTEEN=app.TEN, SIXTEEN=app.ELEVEN):
+            app.update(self.pair, from_version=15)
+            self.assertFalse(pending.exists())
+            app.update(self.pair, from_version=15, apply=True)
+            self.assertEqual(app.inventory(self.target), app.SIXTEEN)
+            app.update([], from_version=15, restore=True)
+            self.assertEqual(app.inventory(pending), app.FIFTEEN)
+            app.update([], from_version=15, restore=True, apply=True)
+            self.assertEqual(app.inventory(self.target), app.FIFTEEN)
+            self.assertEqual(app.inventory(pending), app.SIXTEEN)
+        self.assertEqual(list(prior.iterdir()), [])
+
     def test_near_uses_its_own_numbered_rollback(self):
         prior = self.target.parent / "hotspot-13-rollback"
         prior.mkdir()
@@ -40,7 +56,7 @@ class HotspotSwap(unittest.TestCase):
         retained = self.target.parent / "hotspot-12-rollback"
         retained.mkdir()
         with patch.multiple(app, THIRTEEN=app.TEN, FOURTEEN=app.ELEVEN):
-            for version in (8, 15, 16, 13.0, "13"):
+            for version in (8, 16, 17, 13.0, "13"):
                 with self.assertRaises(ValueError):
                     app.update(self.pair, from_version=version)
             with self.assertRaises(ValueError):

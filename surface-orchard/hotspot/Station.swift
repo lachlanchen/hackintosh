@@ -121,7 +121,7 @@ struct Station: Equatable {
         guard origin.name != name else { throw Issue.already }
         let (choice, site) = try match(name, for: .browse)
         guard try connected(wifi) == origin else { throw Issue.changed }
-        return try HotspotSwitch(origin, AccessPoint(name, site.bssid), now: ProcessInfo.processInfo.systemUptime,
+        return try HotspotSwitch(origin, AccessPoint(name, site.bssid), now: HotspotSwitch.now(),
                                  mode: choice.mode)
     }
 
@@ -129,22 +129,29 @@ struct Station: Equatable {
               stillRequested: () -> Bool) throws -> AccessPoint {
         guard Choice.validName(name) else { throw Issue.name }
         guard Choice.validPassword(password) else { throw Issue.password }
+        let confirmed: HotspotSwitch?
         if let plan {
             let wifi = try interface(for: .browse)
-            try plan.release(to: name, now: { ProcessInfo.processInfo.systemUptime },
-                             current: { try connected(wifi) }, requested: stillRequested,
-                             leave: { wifi.disassociate() }, pause: { Thread.sleep(forTimeInterval: 0.25) })
+            confirmed = try plan.release(to: name, now: HotspotSwitch.now,
+                current: { try connected(wifi) }, requested: stillRequested,
+                confirm: {
+                    let (choice, site) = try match(name, for: .browse)
+                    return (choice, try AccessPoint(name, site.bssid))
+                }, leave: { wifi.disassociate() }, pause: { Thread.sleep(forTimeInterval: 0.25) })
+        } else {
+            confirmed = nil
         }
         guard stillRequested() else { throw Issue.cancelled }
         // Never submit a network from a browse scan, even if the old link just dropped.
         let (choice, site) = try match(name, for: .join)
         let target = try AccessPoint(name, site.bssid)
-        if let plan {
-            try plan.checkSelection(target, choice: choice)
+        let wifi = try interface(for: .join)
+        if let confirmed {
+            try confirmed.checkSelection(target, choice: choice)
             guard backupReady() else { throw Issue.backup }
         }
-        let wifi = try interface(for: .join)
         guard stillRequested() else { throw Issue.cancelled }
+        try confirmed?.checkTime(HotspotSwitch.now())
         try wifi.associate(to: site, password: password)
         return target
     }
@@ -233,11 +240,33 @@ struct HotspotSwitch {
               else { throw Issue.changed }
     }
 
+    // Count time asleep too. A sheet that survives sleep is not fresh consent.
+    private static let epoch = ContinuousClock.now
+    static func now() -> TimeInterval {
+        let elapsed = epoch.duration(to: .now).components
+        return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+    }
+
+    func checkTime(_ time: TimeInterval) throws {
+        guard time >= observed, time - observed < 30 else { throw Issue.cancelled }
+    }
+
     func release(to name: Data, now: () -> TimeInterval, current: () throws -> AccessPoint?,
-                 requested: () -> Bool, leave: () -> Void, pause: () -> Void) throws {
+                 requested: () -> Bool, confirm: () throws -> (Choice, AccessPoint),
+                 leave: () -> Void, pause: () -> Void) throws -> Self {
         guard target.name == name, requested(), try current() == origin else { throw Issue.changed }
+        let before = now()
+        try checkTime(before)
+        // The phone may have stopped advertising while the confirmation
+        // sheet was up. Check the destination before releasing the source.
+        let (choice, ap) = try confirm()
+        try checkSelection(ap, choice: choice)
+        guard requested() else { throw Issue.cancelled }
+        guard try current() == origin else { throw Issue.changed }
         let start = now()
-        guard start >= observed, start - observed < 30, requested() else { throw Issue.cancelled }
+        try checkTime(start)
+        guard start >= before, requested() else { throw Issue.cancelled }
+        let verified = try Self(origin, ap, now: start, mode: choice.mode)
         leave()
         var down = false, previous = start
         for _ in 0..<16 {
@@ -249,7 +278,7 @@ struct HotspotSwitch {
             if let link {
                 guard !down, link == origin else { throw Issue.changed }
             } else if down {
-                return
+                return verified
             } else {
                 down = true
             }
