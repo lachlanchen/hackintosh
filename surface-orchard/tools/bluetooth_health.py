@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import stat
 import subprocess
 from uuid import UUID
 
@@ -23,57 +24,81 @@ def signature():
     return "invalid" if b"invalid signature" in result.stderr else "unverified"
 
 
-def crash_count(boot, folder=REPORTS):
-    """Only count distinct, current-boot reports. Do not print paths, stacks or identities."""
-    crashes, pageins, mismatches = set(), set(), set()
-    paths = sorted(folder.glob("bluetoothd-*.ips"), reverse=True)[:64]
-    for path in paths:
+def _recent(boot, folder, pattern):
+    # Sort by modification time, not the process-name prefix. Reports may
+    # move while ReportCrash is still finishing a batch.
+    files = []
+    for path in folder.glob(pattern):
         try:
-            if path.is_symlink() or not path.is_file():
-                continue
-            with path.open("rb") as src:
+            st = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(st.st_mode) and 0 < st.st_size <= 2_097_152:
+            files.append((st.st_mtime_ns, path))
+    for _, path in sorted(files, reverse=True)[:64]:
+        try:
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
+                if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+                    continue
                 raw = src.read(2_097_153)
             if len(raw) > 2_097_152:
                 continue
             record = json.loads(raw.split(b"\n", 1)[1])
-            if (not isinstance(record, dict) or record.get("procPath") != SERVICE or
-                    UUID(str(record.get("bootSessionUUID"))) != boot):
-                continue
-            exception = record.get("exception")
-            info = record.get("ktriageinfo")
-            if not isinstance(exception, dict) or exception.get("signal") != "SIGBUS":
+            if not isinstance(record, dict) or UUID(str(record.get("bootSessionUUID"))) != boot:
                 continue
             ident = UUID(str(record.get("incident")))
-            crashes.add(ident)
-            if isinstance(info, str) and "APFS -" in info:
-                if "Pagein of compressed inode failed" in info:
-                    pageins.add(ident)
-                if "compressed data hash mismatch" in info:
-                    mismatches.add(ident)
+            info = record.get("ktriageinfo")
+            sig = record.get("exception")
+            if isinstance(sig, dict) and sig.get("signal") == "SIGBUS":
+                yield ident, record.get("procPath"), info if isinstance(info, str) else ""
         except (OSError, ValueError, IndexError, RecursionError):
             continue
+
+
+def other_pageins(boot, folder=REPORTS):
+    """APFS errors can affect unrelated processes before bluetoothd crashes."""
+    return len({ident for ident, path, info in _recent(boot, folder, "*.ips")
+                if path != SERVICE and "APFS -" in info and
+                ("Pagein of compressed inode failed" in info or "compressed data hash mismatch" in info)})
+
+
+def crash_count(boot, folder=REPORTS):
+    """Only count distinct, current-boot reports. Do not print paths, stacks or identities."""
+    crashes, pageins, mismatches = set(), set(), set()
+    for ident, path, info in _recent(boot, folder, "bluetoothd-*.ips"):
+        if path != SERVICE:
+            continue
+        crashes.add(ident)
+        if "APFS -" in info:
+            if "Pagein of compressed inode failed" in info:
+                pageins.add(ident)
+            if "compressed data hash mismatch" in info:
+                mismatches.add(ident)
     return len(crashes), len(pageins), len(mismatches)
 
 
 def check(boot=None):
     status = signature()
     print("Apple bluetoothd signature:", status)
-    crashes = pageins = mismatches = 0
+    crashes = pageins = mismatches = others = 0
     if boot is not None:
         try:
-            crashes, pageins, mismatches = crash_count(UUID(str(boot)))
+            session = UUID(str(boot))
+            crashes, pageins, mismatches = crash_count(session)
+            others = other_pageins(session)
         except (OSError, ValueError):
             print("Bluetooth crash history not available.")
             return False
-        print(f"This boot, recent reports: SIGBUS={crashes}, APFS compressed page-in failures={pageins}, "
+        print(f"This boot, recent Bluetooth reports: SIGBUS={crashes}, APFS compressed page-in failures={pageins}, "
               f"data mismatches={mismatches}.")
+        print(f"Other recent APFS bus errors on this boot: {others}.")
     if status != "valid":
         print(UNVERIFIED)
-    if pageins or mismatches:
+    if pageins or mismatches or others:
         print("APFS read failure reported on this boot. Do not retry firmware or run hardware trials.")
     elif crashes:
         print("Bluetooth bus error on this boot. No APFS cause confirmed. Pause hardware trials.")
-    return status == "valid" and not (crashes or pageins or mismatches)
+    return status == "valid" and not (crashes or pageins or mismatches or others)
 
 
 def profiler_ready():
@@ -83,7 +108,7 @@ def profiler_ready():
     try:
         boot = UUID(subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"],
                                             text=True, timeout=4).strip())
-        return bool(boot.int) and not any(crash_count(boot))
+        return bool(boot.int) and not any(crash_count(boot)) and not other_pageins(boot)
     except (ValueError, OSError, subprocess.SubprocessError):
         return False
 

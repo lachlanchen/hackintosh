@@ -14,6 +14,34 @@ import bluetooth_health as health
 
 
 class ServiceHealth(unittest.TestCase):
+    def test_system_pagein_stops_this_boot_even_with_signed_bluetooth(self):
+        boot, older = UUID(int=1), UUID(int=2)
+        record = dict(procPath="/private/example", incident=str(UUID(int=3)), bootSessionUUID=str(boot),
+                      exception=dict(signal="SIGBUS"), ktriageinfo="APFS - Pagein of compressed inode failed")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for i, change in enumerate(({}, {}, dict(exception=dict(signal="SIGSEGV")),
+                                        dict(incident=str(UUID(int=4)), procPath=health.SERVICE),
+                                        dict(incident=str(UUID(int=5)), ktriageinfo="VM - unrelated"),
+                                        dict(incident=str(UUID(int=6)), bootSessionUUID=str(older)),
+                                        dict(incident=str(UUID(int=7)), ktriageinfo=None))):
+                (folder / f"other-{i}.ips").write_text("{}\n" + json.dumps(record | change))
+            (folder / "loop.ips").symlink_to("loop.ips")
+            health.os.mkfifo(folder / "pipe.ips")
+            self.assertEqual(health.other_pageins(boot, folder), 1)
+            self.assertEqual(health.other_pageins(older, folder), 1)
+            self.assertEqual(health.other_pageins(UUID(int=9), folder), 0)
+            self.assertEqual(health.crash_count(boot, folder), (0, 0, 0))
+        with (patch.object(health, "signature", return_value="valid"),
+              patch.object(health, "crash_count", return_value=(0, 0, 0)),
+              patch.object(health, "other_pageins", return_value=1),
+              patch.object(subprocess, "check_output", return_value=str(boot)),
+              contextlib.redirect_stdout(io.StringIO()) as out):
+            self.assertFalse(health.check(boot))
+            self.assertFalse(health.profiler_ready())
+            self.assertIn("Other recent APFS bus errors on this boot: 1", out.getvalue())
+            self.assertNotIn("/private/example", out.getvalue())
+
     def test_incidents_are_unique_current_boot_and_exact_service(self):
         boot = UUID(int=1)
         sample = dict(procPath=health.SERVICE, incident=str(UUID(int=2)), bootSessionUUID=str(boot),

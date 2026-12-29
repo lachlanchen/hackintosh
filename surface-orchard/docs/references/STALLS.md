@@ -1,5 +1,34 @@
 # Intermittent stalls on Surface Book 2
 
+## Plain desktop, December 29
+
+Two ordinary starts published native Marvell Wi-Fi at uptime 182 and
+183 seconds. Both passed an interface-bound Apple HTTPS check on
+channel 36 with the independent default route intact. The Marvell USB
+controller and Apple HCI were present. The owner reported working
+Wi-Fi and Bluetooth. The live Apple bluetoothd executable failed
+strict verification on both starts with BlueToolFixup loaded.
+Do not infer a powered-off controller from this failure.
+
+During the first desktop, the system reported display off at 18:42
+and on at 19:06. These are not physical visibility measurements.
+At 19:27 a read-only comparison against the base System volume
+overlapped a gamecontrollerd SIGBUS report with an APFS compressed
+inode page-in failure. The snapshot was busy. Several unrelated
+utilities including umount and mount failed with SIGBUS as well.
+The comparison is inconclusive. Do not repeat this mount or attribute
+the storage failure to a specific plugin. Neither a GPU nor an AirDrop
+request was being run. The system restarted.
+
+The [startup gate](../../tools/bluetooth_health.py) now checks other
+recent crash reports for explicit APFS page-in or data mismatch evidence
+on the same boot, separately from the Bluetooth-only count. Replaying the
+saved reports found one additional incident on the affected boot and
+none on the next boot. The Bluetooth-only counts were zero on both.
+Missing reports do not establish disk health. Back up important files;
+do not run hardware tests on a boot with this evidence or failed
+system verification.
+
 ## Join desktop
 
 **December 29, 2026, local time, 24G720.** The first Join desktop

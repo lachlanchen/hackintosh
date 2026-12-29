@@ -80,9 +80,11 @@ def station_files():
 def integrity(boot):
     signature = bluetooth_health.signature()
     crashes, failures, mismatches = bluetooth_health.crash_count(boot)
+    other = bluetooth_health.other_pageins(boot)
     print(f"Apple bluetoothd: {signature}. This boot, recent SIGBUS: {crashes}; "
           f"APFS page-in failures: {failures}; data mismatches: {mismatches}.")
-    return signature == "valid" and not any((crashes, failures, mismatches))
+    print(f"Other recent APFS bus errors on this boot: {other}.")
+    return signature == "valid" and not any((crashes, failures, mismatches, other))
 
 
 def check(*, prepare=False, checkpoint=None):
