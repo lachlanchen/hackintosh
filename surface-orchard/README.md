@@ -32,7 +32,17 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
-**December 29: [Port results and Host trial](docs/FUSION.md#host).**
+**December 29: [Host Bluetooth powered on](docs/FUSION.md#host).**
+On the real Surface, both USB views matched. After recovery from the
+first BlueTool timeout, macOS selected the USB controller and reported
+power on. The Apple service still verified. Native Marvell Wi-Fi passed
+HTTPS on channel 36 and both enhanced camera formats were registered.
+The [one-shot startup helper](docs/DAILY-USE.md#host-bluetooth)
+is installed for the next Host boot, not yet proven at cold start.
+The normal EFI has not been changed. Local Handoff checks passed,
+but no clipboard or AirDrop transfer follows from these results.
+
+**December 29: [Port results](docs/FUSION.md#port).**
 Native Wi-Fi was on before login. After a later [traffic interruption](docs/NATIVE-WIFI.md#association-without-traffic),
 a rejoin restored six of six Marvell-bound HTTPS samples. Both
 enhanced camera formats were available on demand. The internal Bluetooth

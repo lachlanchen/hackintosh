@@ -1,0 +1,121 @@
+"""Stage the Host-only Bluetooth launch helper, never replay it from the installer."""
+import argparse
+from hashlib import sha256
+import os
+from pathlib import Path
+import plistlib
+import stat
+import subprocess
+import tempfile
+from uuid import uuid4
+
+import bluetooth_health
+from boot_power import admin, verify
+from check_airdrop import powered_controller
+from check_bluetooth import sample
+from fusion_state import require
+from orchard_postboot import registry
+from surface_bluetooth import legacy_label, port_identity
+
+LABEL = "art.lazying.surface-orchard.boot-bluetooth"
+HELPER = Path("/Library/Application Support/SurfaceOrchard/boot-bluetooth")
+JOB = Path("/Library/LaunchDaemons") / (LABEL + ".plist")
+PIN = "f846da1194959d46d0036cc7369f71db2014270ae857204e5e2541dbedea66d7"
+
+
+def job():
+    return plistlib.dumps(dict(Label=LABEL, ProgramArguments=[str(HELPER)], RunAtLoad=True,
+                               LaunchOnlyOnce=True, ExitTimeOut=20))
+
+
+def files():
+    return [(HELPER, PIN, 0o755), (JOB, sha256(job()).hexdigest(), 0o644)]
+
+
+def installed():
+    for row in files():
+        verify(*row)
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", HELPER], check=True, timeout=10)
+    return True
+
+
+def confirmed():
+    boot, _, visible, daemon = sample()
+    require(visible and daemon.running and daemon.pid > 1 and not daemon.failed and
+            bluetooth_health.check(boot) and not os.path.lexists("/private/etc/bluetool"),
+            "Need a healthy service and no temporary Bluetooth settings")
+    ports = registry("-c", "AppleUSBHostPort", 3)
+    require(legacy_label(ports, registry("-c", "IOUSBDevice", 1)) == "host-compatible",
+            "Need the physical Host desktop, not a legacy-only alias")
+    pair, power = port_identity(ports), powered_controller()
+    require(pair and power, "Verify powered USB before installation")
+    return boot, daemon, pair, power
+
+
+def publish(source, row):
+    target, pin, mode = row
+    stage = target.with_name(".orchard-bt-" + uuid4().hex)
+    try:
+        admin("/usr/bin/install", "-o", "root", "-g", "wheel", "-m", format(mode, "o"), source, stage)
+        verify(stage, pin, mode)
+        require(not os.path.lexists(target), "Another file appeared")
+        admin("/bin/mv", "-n", stage, target)
+        require(not os.path.lexists(stage), "Refusing to replace a startup file")
+    finally:
+        if os.path.lexists(stage):
+            admin("/bin/rm", stage)
+
+
+def run(action, source=None):
+    require(os.getuid() == os.geteuid() != 0 and action in ("check", "enable", "rollback") and
+            (source is not None) == (action == "enable"), "Use the logged-in account; only enable takes a file")
+    for path, _, _ in files():
+        for folder in path.parents:
+            st = folder.lstat()
+            require(stat.S_ISDIR(st.st_mode) and not st.st_uid and not st.st_mode & 0o022,
+                    "Untrusted startup folder")
+    if action != "enable":
+        installed()
+        if action == "rollback":
+            for row in reversed(files()):
+                verify(*row)
+                admin("/bin/rm", row[0])
+            print("Removed only the two matching startup files. No service restart.")
+        else:
+            print("Host Bluetooth next-boot files verified. No power or cold-boot result.")
+        return
+    require(source.name == "boot-bluetooth" and source.is_file() and not source.is_symlink() and
+            sha256(source.read_bytes()).hexdigest() == PIN and
+            not any(os.path.lexists(p) for p, _, _ in files()), "Need the reviewed build and empty targets")
+    before = confirmed()
+    with tempfile.TemporaryDirectory() as tmp:
+        plist = Path(tmp) / JOB.name
+        plist.write_bytes(job())
+        subprocess.run(["/usr/bin/plutil", "-lint", plist], check=True, timeout=5)
+        created = []
+        try:
+            for src, row in zip((source.resolve(strict=True), plist), files()):
+                publish(src, row)
+                created.append(row)
+                verify(*row)
+                if row[0] == HELPER:
+                    subprocess.run([HELPER, "--inspect"], check=True, timeout=20)
+            installed()
+            require(confirmed() == before, "Controller or service changed during installation")
+        except BaseException:
+            for row in reversed(created):
+                verify(*row)
+                admin("/bin/rm", row[0])
+            raise
+    print("Host Bluetooth helper installed for next boot. No activation, power change or reboot.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("action", choices=("check", "enable", "rollback"))
+    parser.add_argument("helper", nargs="?", type=Path)
+    args = parser.parse_args()
+    try:
+        run(args.action, args.helper)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise SystemExit("Stopped: " + str(exc))

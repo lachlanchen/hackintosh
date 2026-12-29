@@ -1,6 +1,8 @@
 # Surface Orchard daily-use checkpoint
 
-**December 29 update:** On [Port](FUSION.md#host), native Wi-Fi was on
+**December 29 update:** On [Host](FUSION.md#host), Bluetooth recovered
+on the same boot and Wi-Fi passed traffic. Check [Host startup](#host-bluetooth)
+separately from the older plain boot. On Port, native Wi-Fi was on
 before login and passed bound HTTPS. Bluetooth was off. Both enhanced
 color cameras were registered, not capture-tested. The last plain boot
 [timed out before the radio claim](NATIVE-WIFI.md#deferred-login) and
@@ -134,6 +136,56 @@ and HTTPS. To remove the two reviewed files for the next boot, use
 `python3 -B tools/boot_power.py rollback`. The login menu stays installed.
 
 ## Bluetooth at boot
+
+### Host Bluetooth
+
+**December 29, 24G720.** On the [Host boot](FUSION.md#host), both USB
+views, not just the legacy view, need the matching HS06 compatibility
+properties. Port still failed the external selection test. The separate
+[helper](../radio/BootBluetooth.swift) is installed as a one-shot
+LaunchDaemon for the next Host startup. It is not a login requirement,
+a pairing repair or a driver for arbitrary adapters. The live operation
+worked. The automatic launch still needs a cold-boot observation.
+
+The helper requires the recorded OS, model, USB boot argument, loaded
+station UUID, no BlueToolFixup, no wake and the exact reciprocal device
+IDs and interface layout. It waits through the original boot script,
+then accepts only the first failed BlueTool exit (1) with the original
+Apple daemon still running. Both signed binaries must verify. Two USB
+power-off samples, unchanged job state and the same registry pair are
+required before releasing just that daemon once with SIGTERM. No
+forced power-on preference or pairing changes. An already powered
+controller, unknown result, existing settings directory or changed
+identity blocks intervention. No action on ordinary boot or legacy USB.
+
+The [upstream helper](https://github.com/acidanthera/BrcmPatchRAM/blob/master/BrcmPatchRAM/BlueToolFixup.cpp)
+identifies the automatic firmware-update opt-out path. Orchard does
+not patch an Apple executable. During the one recovery window it
+creates an empty `/private/etc/bluetool/SkipBluetoothAutomaticFirmwareUpdate`
+for at most 15 seconds of waiting, then removes only its own unchanged
+file and directory. If power is lost during this interval, check for a
+leftover before testing again. Never delete a pre-existing setting.
+
+Maintainer on this original Surface only:
+
+```sh
+bash scripts/build_boot_bluetooth.sh
+python3 -B tools/boot_bluetooth.py check
+./orchard bluetooth --health
+./orchard bluetooth --controller
+./orchard bluetooth --seconds 45
+./orchard audio
+```
+
+The build tests the identity, service state and cleanup on disposable
+files, then compares two signed builds. For a first install, pass the
+printed binary path to `python3 -B tools/boot_bluetooth.py enable PATH`
+on a verified, already powered Host desktop. Use `rollback` instead of
+`check` to remove just the two matching installed files for the next
+boot. Neither operation reloads a job. Use `./orchard startup` to verify
+the files and distinguish actual power from the presence of USB.
+
+### Earlier Bluetooth results
 
 **December 29, Port.** Both HS06 interfaces appeared. The Apple service
 passed verification, but still rejected the Marvell device after seeing

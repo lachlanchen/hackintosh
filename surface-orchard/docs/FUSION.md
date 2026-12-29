@@ -2,6 +2,31 @@
 
 ## Host
 
+**Physical Host result, December 29, 24G720.** The controller matched
+`host` and `host-compatible`. Both interfaces were configured. The
+first BlueTool instance timed out after 31 s and Apple reported USB
+power off. A temporary automatic firmware-update opt-out during one
+graceful exit of the first, unpowered service allowed both scripts to
+finish. Unlike Port, the external USB selector saw 0x0a12:204c, found
+the interfaces, returned true and selected the third-party controller.
+Apple reported power on about 0.34 s after the successful boot script.
+The temporary setting was removed. Power remained on, with no new
+service launch in 45 seconds. Apple signature verification passed and
+no current-boot SIGBUS or compressed page-in errors were found.
+This was a live recovery, not a cold-start result. See the
+[installed Host helper and rollback](DAILY-USE.md#host-bluetooth).
+
+The pre-login observer recorded station publication at 25.2 s and
+power already on at 31.1 s. These are observations, not proof that
+the observer initiated power or selected the network.
+Marvell-bound HTTPS succeeded before and after Bluetooth recovery with
+the independent interface primary. Front and rear Enhanced formats,
+the touchscreen client and 400 ms Type Cover guard were registered.
+No physical input or frame tested. Local Handoff listeners were active.
+The first minute of this boot recorded AWDL creation failure for a
+missing capability. Bluetooth advertising and the presence of the local
+peer worker do not prove that the Mac can receive a file.
+
 **December 29, 2026, physical Port boot, 24G720.** The pre-login
 helper found native Wi-Fi already on at about 26 s. A single station
 association on channel 36 passed HTTPS with the source address bound
@@ -36,7 +61,7 @@ or internal EFI edit. This does not establish controller power.
 
 Seven virtual firmware cases passed. The Kingston shortcut, 392 Host
 files, previous profiles, rollback helpers and 1,042 recovery files
-passed readback. No physical Host boot yet. For this workstation only:
+passed readback. For this workstation only:
 save work, shut down fully, keep the Kingston, base, AC and independent
 adapter connected. Hold Volume Down at power-on, press `c` in GRUB,
 enter `configfile /host.cfg`, select macOS and sign in with Camera

@@ -375,6 +375,9 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         "System Bluetooth file and current boot read errors": (
             lambda: bool(data.get("boot_session")) and bluetooth_health.check(data["boot_session"])),
     }
+    import boot_bluetooth
+    if any(os.path.lexists(p) for p, _, _ in boot_bluetooth.files()):
+        checks["Host Bluetooth next-boot helper and one-shot job"] = boot_bluetooth.installed
     if esp is not None:
         checks["Internal EFI, five-second picker, native station, Bluetooth support and dual video"] = (
             lambda: verify_efi(esp))
