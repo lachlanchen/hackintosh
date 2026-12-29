@@ -76,6 +76,8 @@ def main(argv=None):
     review = commands.add_parser("gpu-review", allow_abbrev=False,
                                  help="compare a saved 576 KiB GP106 window offline, without USB or GPU access")
     review.add_argument("image", type=Path, metavar="PRIVATE_ROM")
+    review.add_argument("--cached-power", action="store_true",
+                        help="also compare the released controller sample on this boot; no GPU request")
     rom = commands.add_parser("gpu-rom", allow_abbrev=False, help="inspect the optional Peer USB result")
     rom.add_argument("--usb", type=Path, metavar="MOUNT", required=True)
     slot = rom.add_mutually_exclusive_group()
@@ -323,6 +325,9 @@ def main(argv=None):
         return check()
     if args.action == "gpu-review":
         from check_gp106_vbios import review_window
+        if args.cached_power:
+            from gp106_released import snapshot
+            return review_window(args.image, sample=snapshot)
         return review_window(args.image)
     if args.action == "gpu-state":
         if args.observe != (args.usb is not None) or (args.local and not args.observe):

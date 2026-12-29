@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 import subprocess
 import tempfile
 
@@ -301,8 +302,8 @@ def window_reader(work):
     return exe
 
 
-def review_window(path):
-    """A private copy only. No device, trial, transfer worker or upstream code."""
+def review_window(path, *, sample=None):
+    """A private copy and optionally a cached sample. Never submit a request."""
     info = path.lstat()
     if (not os.getuid() or os.getuid() != os.geteuid() or not stat.S_ISREG(info.st_mode)
             or info.st_uid != os.getuid() or info.st_nlink != 1 or info.st_mode & 0o077
@@ -313,11 +314,21 @@ def review_window(path):
         data = read_saved(path)
         if not _unchanged(info, path.lstat()) or len(data) != BOARD_BYTES:
             raise ValueError("Board file changed before review")
-        result = subprocess.run([reader], input=data, timeout=20)
+        if sample is None:
+            result = subprocess.run([reader], input=data, timeout=20)
+        else:
+            original = sample()
+            report = struct.pack("<II", *original[2])
+            result = subprocess.run([reader, "--cached-power"], input=data+report, stdout=subprocess.PIPE, timeout=20)
+            if original != sample():
+                raise ValueError("GP106 result changed during comparison. No new request.")
         if result.returncode not in (0, 77):
             result.check_returncode()
         if not _unchanged(info, path.lstat()):
             raise ValueError("Board file changed during review. Disregard the report.")
+        if sample is not None:
+            print(result.stdout.decode("ascii"), end="")
+            return 77  # a comparison is never a programming grant
         return result.returncode
 
 

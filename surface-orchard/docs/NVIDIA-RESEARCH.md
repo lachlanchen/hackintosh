@@ -4839,6 +4839,28 @@ Local preflight accepted the sm_61 cubin but found no macOS CUDA driver
 library. No CUDA runtime enumeration, GPU computation, training or
 NVML result. Do not repeat this measurement to look for execution.
 
+##### Compare with a released sample
+
+On the original 24G720 desktop **after** the one attended limits
+transaction has released PCI, use an existing private 576 KiB window:
+
+```sh
+./orchard gpu-review "$SAVED_BOARD" --cached-power
+```
+
+This is an optional comparison, not a reason to repeat a hardware
+request. With no option, review remains entirely offline. With the
+option, the [observer](../tools/gp106_released.py) reads the loaded
+driver list and IORegistry twice, requiring the same boot, service,
+build, released PCI state and status words. The [host reader](../tools/gp106_cached.hpp)
+checks the old and final observations with the driver's trace decoder
+and compares the two memory fields separately. On Join, the remaining
+space above the combined estimate was **193 IMEM and 167 DMEM blocks**.
+No raw sample or image is installed as a reference. The file could be
+from another board. This option always returns 77 and cannot produce
+an upload grant, even if both fields fit. Tests cover all 262,144
+size combinations, missing or changed publishers, and mismatched traces.
+
 ##### Original status reader
 
 [Relay](FUSION.md#relay) replaces the capture payload with

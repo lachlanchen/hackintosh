@@ -42,7 +42,9 @@ Join peer request; the launcher now blocks it. An independent
 returned 64 KiB each for instruction and data storage. The station
 still passed HTTPS afterwards. This is **not** a CUDA run. Join and
 Wake remain USB trials on the original private media, not replacements
-for the internal loader.
+for the internal loader. On a desktop with a released limits
+sample, [compare the private board window](docs/NVIDIA-RESEARCH.md#compare-with-a-released-sample)
+without powering the GTX again.
 
 **[Wake, physical boot](docs/FUSION.md#wake).** The owner confirmed
 Wi-Fi and Bluetooth working after startup. Bound HTTPS passed. Apple

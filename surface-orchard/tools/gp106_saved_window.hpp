@@ -31,8 +31,9 @@ inline bool record(firmware::Bytes b,CacheGeometry &geometry,bool window=false) 
            surfaceCacheRecord({b.p,span},&geometry);
 }
 
-inline int report(firmware::Bytes b,bool window,bool review) {
+inline int report(firmware::Bytes b,bool window,bool review,CacheGeometry *summary=nullptr) {
     CacheGeometry g{};
+    if (summary) *summary={};
     if (!record(b,g,window)) {
         std::puts("No full matching Surface record chain. No firmware approval.");
         return 77;
@@ -40,7 +41,8 @@ inline int report(firmware::Bytes b,bool window,bool review) {
     if (window) std::puts(!std::memcmp(b.p,b.p+0x80000,0x10000) ?
         "Window: 512 KiB followed by its exact first 64 KiB." : "Window: no 512 KiB repeat.");
     std::puts("Surface metadata only: 1C20 / 1C00, zero BIT i product, 86.06.62.00.01, tails 2/1.");
-    std::puts("No programming layout, measured capacity, firmware approval or CUDA result.");
+    if (summary) *summary=g;
+    std::puts("ROM alone supplies no programming layout, measured capacity, firmware approval or CUDA result.");
     if (!g.banks) {
         std::puts("Not a full bank or board window. No bank count or placement estimate.");
         return 77;
