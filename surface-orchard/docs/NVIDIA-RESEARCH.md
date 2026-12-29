@@ -5043,6 +5043,31 @@ and 75 interrupted inventory cases withheld the result. The independent
 reader still denied the saved window programming authority. No device
 service, copy channel, user client, GPU request or CUDA runtime here.
 
+##### Single-word load receipts
+
+**December 30, 24G720, host only.** The optional
+[load port](../gpu/gp106/PmuPort.hpp) uses the end of each successful
+write and the next complete guard to enclose **one** size and control
+check on the stopped Falcon. It checks ownership, command, power, BAR,
+identity, shadow and marker again between the two reads. The final
+guard supplies the TOP scratch check. No receipt covers another word.
+This does not relax the launch, poll, cleanup or post-inventory paths.
+
+```sh
+bash scripts/build_gp106.sh nested-load --nvgpu "$NVGPU"
+bash scripts/build_gp106.sh nested-load-tsan --nvgpu "$NVGPU" --image "$PRIVATE_WINDOW"
+python3 -B tools/gp106_imports.py nested-load "$BUILD/NestedLoad.o"
+```
+
+On the generated four-capability case, the two builds issue the same
+9,792 PPWR writes in the same order. Reusing checks within each of the
+4,032 IMEM and 5,671 DMEM words saves ten PCI configuration reads per
+word: 383,210 instead of 480,240, a 20.2% reduction. This is a count,
+not a latency measurement. At the first word of either type, 48 injected
+interruptions after size or control produced no subsequent MMIO. There
+is still no approved board image, live upload, service or CUDA kernel
+in this build. It is not a driver in a boot profile.
+
 #### Controller status
 
 ##### Wake and Join

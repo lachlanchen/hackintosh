@@ -461,6 +461,9 @@ public:
     unsigned status=16,header=0,head=0x60,inspect=0,disturb=0;
 #ifdef ORCHARD_NESTED_POLL
     unsigned reads=0,searches=0,badSearch=0;
+#ifdef ORCHARD_NESTED_LOAD
+    uint32_t observedBar=0xe0000000;
+#endif
 #endif
 #ifdef ORCHARD_PMU_DECODE
     void *decodeOwner=nullptr;
@@ -620,7 +623,11 @@ public:
         switch (reg) {
         case 0: return 0x1c2010de;
         case 8: return revision;
+#ifdef ORCHARD_NESTED_LOAD
+        case 16: return observedBar;
+#else
         case 16: return 0xe0000000;
+#endif
         case 44: return 0x00241414;
         default: assert(false); return 0;
         }

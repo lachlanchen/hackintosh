@@ -100,6 +100,7 @@ NESTED_PORT_OBJECT = "f1414a789b076d5c376484395031ae46dc26a7081bfdf4eb69210e01b1
 NESTED_POLL_OBJECT = "4d048979dfce66e0e4d5bbfa9ae28a849ddb85d8de08976bddeffd92cccf3903"
 NESTED_DECODE_OBJECT = "0c0376fe744eaecbf0a60a44d02ec5e51f0814f0c630e9a3867a062322059312"
 NESTED_POST_OBJECT = "3225588f10c07ba83e0ab7acfd699c7a13009c6f432611335aaa3211e7d8dd33"
+NESTED_LOAD_OBJECT = "556450b39f3e2e97683e3efb1e2932b7eb4e100e854debd65de84c7be40d7c28"
 COLD_SERVICE_ADDITIONS = "92e91b03df9b1e8e5c4fc6b32bff2cb3175c89bfb54da8b105a86be210b0a326"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
@@ -268,10 +269,13 @@ def verify_cold_surface(path, *, build=False):
     _service(path, "Surface callback service", "ColdSurfaceDriver.o", COLD_SURFACE_OBJECT, build)
 
 
-def verify_nested(path, *, build=False, power=False, port=False, poll=False, decode=False, post=False):
+def verify_nested(path, *, build=False, power=False, port=False, poll=False, decode=False, post=False, load=False):
     names = FALCON_IMPORTS | {"_SHA256_Init", "_SHA256_Update", "_SHA256_Final"}
     owners = {name: "com.apple.kpi.libkern" for name in names}
-    if post:
+    if load:
+        owners.update(PMU_POST_IMPORTS)
+        role, name, pin = "nested single-word load", "NestedLoad.o", NESTED_LOAD_OBJECT
+    elif post:
         owners.update(PMU_POST_IMPORTS)
         role, name, pin = "nested post inventory", "NestedPost.o", NESTED_POST_OBJECT
     elif decode:
@@ -549,6 +553,8 @@ if __name__ == "__main__":
         verify_nested(args.bundle, decode=True, build=args.mode=="nested-decode-build")
     elif args.mode in ("nested-post", "nested-post-build"):
         verify_nested(args.bundle, post=True, build=args.mode=="nested-post-build")
+    elif args.mode in ("nested-load", "nested-load-build"):
+        verify_nested(args.bundle, load=True, build=args.mode=="nested-load-build")
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

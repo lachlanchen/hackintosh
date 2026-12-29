@@ -17,6 +17,10 @@
     defined(ORCHARD_PMU_FENCED) || defined(ORCHARD_POWER_VISIT))
 #error "Only the nested decoder can own the isolated post inventory"
 #endif
+#if defined(ORCHARD_NESTED_LOAD) && (!defined(ORCHARD_GP106_NESTED) || \
+    (defined(ORCHARD_PMU_PORT) && !defined(ORCHARD_NESTED_POST)))
+#error "The stopped load receipt is for the isolated nested post path only"
+#endif
 #if defined(ORCHARD_NESTED_PORT)
 #if !defined(ORCHARD_GP106_NESTED) || !defined(ORCHARD_PMU_PORT) || defined(ORCHARD_COLD_COPY) || \
     defined(ORCHARD_PMU_HOST) || (defined(ORCHARD_PMU_POLL) != defined(ORCHARD_NESTED_POLL)) || \
@@ -73,6 +77,10 @@ public:
     virtual uint64_t now(uint64_t generation)=0;
     virtual bool read(Input,uint32_t &)=0;
     virtual bool write(Output,uint32_t)=0;
+#ifdef ORCHARD_NESTED_LOAD
+    // One word, one receipt. There is no retry on an uncertain store.
+    virtual bool load(Output,uint32_t,uint32_t hwcfg,uint32_t marker)=0;
+#endif
     // Snapshot only while the IRQ handler is installed and both leases
     // are live. Route changes the selected restore word and writes only
     // pmuUnit to the MC set/clear alias under the same exclusive lock.

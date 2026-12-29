@@ -189,6 +189,9 @@ private:
     bool route(Route,uint32_t,uint32_t) override;
     bool read(Input,uint32_t &) override;
     bool write(Output,uint32_t) override;
+#ifdef ORCHARD_NESTED_LOAD
+    bool load(Output,uint32_t,uint32_t,uint32_t) override;
+#endif
     bool delay(unsigned) override;
 };
 
@@ -346,6 +349,35 @@ bool Port<Bus>::write(Output reg,uint32_t value) {
         return true;
     });
 }
+
+#ifdef ORCHARD_NESTED_LOAD
+template<class Bus>
+bool Port<Bus>::load(Output reg,uint32_t value,uint32_t hwcfg,uint32_t scratch) {
+    if ((reg!=Output::instruction && reg!=Output::data) || !issued || launched || completed ||
+        !permit.stoppedDevinitOnly || permit.preos || hwcfg!=permit.hwcfg || scratch!=initial ||
+        !write(reg,value)) return fail();
+    // write() just took a full PCI + MC snapshot. Read size directly,
+    // recheck decode, D0, BAR and marker before control, then use the
+    // final full guard's TOP read for scratch. No cached register values.
+    auto owned=[&]() {
+        return alive() && owner.intact(permit) && now(lease.generation) &&
+               !d.owner.isInactive() && !d.pci.isInactive() && !d.mapper.isInactive() &&
+               d.owner.getProvider()==&d.pci && alive();
+    };
+    if (!owned() || Bus::read(words[program]+(uint32_t(Input::size)-page)/4)!=hwcfg ||
+        !owned()) return fail();
+    const uint32_t pair=d.pci.configRead32(kIOPCIConfigCommand);
+    return (uint16_t(pair)==lease.command && ((pair>>16)&0xf918)==0x10 &&
+            alive() && d.pci.configRead32(powerOffset)==powerHeader &&
+            alive() && !(d.pci.configRead16(uint8_t(powerOffset+4))&0x8003) &&
+            alive() && d.pci.configRead32(kIOPCIConfigBaseAddress0)==lease.base && owned() &&
+            Bus::read(words[mc])==0x136000a1 && alive() &&
+            Bus::read(words[shadow]+0x50/4)==0 && alive() &&
+            Bus::read(words[marker]+0x40c/4)==scratch && owned() &&
+            Bus::read(words[program]+(uint32_t(Input::control)-page)/4)==0 &&
+            owned() && guards(true)) || fail();
+}
+#endif
 
 template<class Bus>
 bool Port<Bus>::enabled(uint32_t a,uint32_t b) const {

@@ -14,6 +14,9 @@ class Session final : public di::Recorder {
     uint64_t last;
     unsigned starts=0,finishes=0;
     bool modified=false;
+#ifdef ORCHARD_NESTED_LOAD
+    bool stoppedLoad=false;
+#endif
     Controls owner{};
 
     bool live() {
@@ -190,6 +193,18 @@ class Session final : public di::Recorder {
         return false;
     }
     bool record(di::Operation op,di::Sample &next) override {
+#ifdef ORCHARD_NESTED_LOAD
+        using S=di::Step;
+        if (stoppedLoad && (op.step==S::instruction || op.step==S::data)) {
+            if (starts || finishes || !live()) return false;
+            modified=true;
+            const auto dest=op.step==S::instruction ? Output::instruction : Output::data;
+            if (!port.load(dest,op.value,job.hwcfg,originalScratch) || !live()) return false;
+            // load compared all three observed words for exact equality.
+            next={job.generation,last,job.hwcfg,0,originalScratch};
+            return true;
+        }
+#endif
         return perform(op) && sample(next);
     }
 public:
@@ -214,6 +229,9 @@ public:
                 !reset() || !sample(initial) || initial.control || initial.scratch!=originalScratch)
                 return {modified ? Progress::isolated : Progress::refused,di::Result::stale};
             origin=Entry::confirmed;
+#ifdef ORCHARD_NESTED_LOAD
+            stoppedLoad=!job.preos;
+#endif
         } else
 #endif
         if (!job.issuedUs || !job.generation || !claimed() || !equals(Input::mask,0) ||

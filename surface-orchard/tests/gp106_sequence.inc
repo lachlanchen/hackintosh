@@ -46,6 +46,14 @@ struct Chip final : pp::Transport {
         assert(generation==first.generation);
         return lost ? 0 : time;
     }
+#ifdef ORCHARD_NESTED_LOAD
+    bool load(PO reg,uint32_t value,uint32_t hwcfg,uint32_t marker) override {
+        assert((reg==PO::instruction || reg==PO::data) && !starts && !clears);
+        uint32_t sample=0;
+        return write(reg,value) && read(PI::size,sample) && sample==hwcfg &&
+               read(PI::control,sample) && !sample && read(PI::scratch,sample) && sample==marker;
+    }
+#endif
     bool read(PI reg,uint32_t &out) override {
         if (!edge()) return false;
         switch (reg) {

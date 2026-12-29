@@ -163,6 +163,19 @@ static void checkPowerDecode() {
         powerChecks=r.p.pci.searches;
 #ifdef ORCHARD_NESTED_POST
         assert(powerChecks==79 && r.p.bar.calls==151);
+#ifdef ORCHARD_NESTED_LOAD
+        // The generated Surface layout has 63 blocks of IMEM and three
+        // distinct DMEM payloads. Save ten config reads per data word.
+        unsigned code=0,data=0;
+        for (size_t n=0;n<r.p.trace.size();n+=2) {
+            if (r.p.trace[n]==uint32_t(PO::instruction)) ++code;
+            if (r.p.trace[n]==uint32_t(PO::data)) ++data;
+        }
+        assert(code==63*64 && data==324+365+4982 && r.p.ops==9792);
+        if (!kind) assert(r.p.pci.reads+10*(code+data)==480240);
+#else
+        if (!kind) assert(r.p.pci.reads==480240);
+#endif
 #else
         assert(powerChecks==10 && r.p.bar.calls==148);
 #endif

@@ -37,6 +37,30 @@ struct PowerRig : pp::Authority {
     bool claimed=false,deny=false,locked=false;
     unsigned fault=0,checks=0,locks=0,stopAt=0,ops=0;
     unsigned markerReads=0;
+#ifdef ORCHARD_NESTED_LOAD
+    unsigned watchLoad=0,cutInput=0,cutKind=0,cutStore=0;
+    bool interrupted=false;
+    void changeLoad(unsigned off,uint32_t &value) {
+        if (!cutStore || off!=cutInput) return;
+        assert(!interrupted && !locked && ops==cutStore);
+        interrupted=true;
+        switch (cutKind) {
+        case 0: value^=4; break;
+        case 1: value=UINT32_MAX; break;
+        case 2: ++epoch; break;
+        case 3: pci.command|=4; break;
+        case 4: pci.power=3; break;
+        case 5: pci.power=0x8000; break;
+        case 6: pci.capabilities[0x60/2]^=0x100; break;
+        case 7: pci.observedBar+=0x1000000; break;
+        case 8: pci.active=false; break;
+        case 9: owner.provider=nullptr; break;
+        case 10: mapper.active=false; break;
+        case 11: board_clock::origin+=5000000000ULL; break;
+        default: std::abort();
+        }
+    }
+#endif
     Words trace,writeLocks;
 #ifdef ORCHARD_PMU_POLL
     Words writeChecks;
@@ -146,10 +170,16 @@ unsigned PowerBus::offset(const volatile uint32_t *p) {
 
 uint32_t PowerBus::read(const volatile uint32_t *p) {
     const auto off=offset(p);
+#ifdef ORCHARD_NESTED_LOAD
+    assert(!rig->interrupted);
+#endif
     uint32_t value=0;
     if (off>=pp::page && off<pp::page+4096) {
 #ifdef ORCHARD_PMU_POLL
         assert(rig->chip.read(PI(off),value));
+#ifdef ORCHARD_NESTED_LOAD
+        rig->changeLoad(off,value);
+#endif
 #else
         assert(!rig->locked && rig->chip.read(PI(off),value));
 #endif
@@ -178,6 +208,10 @@ void PowerBus::write(volatile uint32_t *p,uint32_t value) {
     const auto off=offset(p);
     auto &r=*rig;
     ++r.ops;
+#ifdef ORCHARD_NESTED_LOAD
+    assert(!r.interrupted && !r.cutStore);
+    if (off==r.watchLoad) r.cutStore=r.ops;
+#endif
     assert(r.locked && (r.writeLocks.empty() || r.writeLocks.back()<r.locks));
     r.writeLocks.push_back(r.locks);
 #ifdef ORCHARD_PMU_POLL

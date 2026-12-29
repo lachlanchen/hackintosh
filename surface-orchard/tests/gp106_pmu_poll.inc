@@ -141,6 +141,25 @@ static void checkNestedPoll(const Buffer &image) {
         assert(r.pci.searches==2 && r.pci.reads<517412);
         writes+=r.ops;
     }
+#ifdef ORCHARD_NESTED_LOAD
+    unsigned stopped=0;
+    for (auto reg:{PO::instruction,PO::data}) {
+        for (auto input:{PI::size,PI::control}) {
+            for (unsigned kind=0;kind<12;++kind) {
+                PollRig r(image);
+                r.watchLoad=uint32_t(reg);
+                r.cutInput=uint32_t(input);
+                r.cutKind=kind;
+                auto worker=r.make();
+                assert(worker.run().state==PP::isolated && !r.locked);
+                assert(r.interrupted && r.ops==r.cutStore && !r.chip.starts);
+                assert(worker.run().state==PP::refused && r.ops==r.cutStore);
+                ++stopped;
+            }
+        }
+    }
+    std::printf("Nested load: %u interrupted single-word receipts, no later MMIO.\n",stopped);
+#endif
     for (unsigned fault=0;fault<6;++fault) {
         PollRig r(image);
         switch (fault) {
