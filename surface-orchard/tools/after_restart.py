@@ -68,7 +68,9 @@ def station_files():
         return False
     for usb, name in ((False, "normal-boot"), (True, "native-boot")):
         pins = startup.early_files(usb=usb)
-        version = ("deferred login" if pins.get(name) == startup.LOGIN_PINS[name] else
+        version = ("direct ownership" if pins.get(name) == startup.DIRECT_PINS[name] else
+                   "registry snapshot" if pins.get(name) == startup.SNAPSHOT_PINS[name] else
+                   "deferred login" if pins.get(name) == startup.LOGIN_PINS[name] else
                    "registry resampling" if pins.get(name) == startup.RESAMPLE_PINS[name] else
                    "one-pass registry" if pins.get(name) == startup.REGISTRY_PINS[name] else
                    "settled" if pins.get(name) == startup.SETTLED_PINS[name] else

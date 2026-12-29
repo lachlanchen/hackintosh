@@ -31,7 +31,9 @@ extension NativeBoot {
             ipv4: SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? Node,
             link: SCDynamicStoreCopyValue(store, "State:/Network/Interface/en1/Link" as CFString) as? Node)
             else { return .route }
+#if !ORCHARD_DIRECT
         guard try nodes("-k", "orchard,normal-station").isEmpty else { return .profile }
+#endif
 #else
         _ = store
 #endif
@@ -49,7 +51,12 @@ extension NativeBoot {
 #endif
         guard try rows("IntelAccelerator").count == 1 else { return .accelerator }
         guard try rows("IOMapper").isEmpty else { return .mapper }
+#if ORCHARD_DIRECT
+        guard !sample.lab, sample.normal == (StationBoot.marker == "orchard,normal-station")
+            else { return .profile }
+#else
         guard try nodes("-k", "orchard,lab-trial").isEmpty else { return .profile }
+#endif
         guard try rows("OrchardFrontVideoClient").isEmpty else { return .cameraClient }
         guard try StationBoot.cameraIdle(rows("OrchardFrontVideo")) else { return .cameraState }
         guard try StationBoot.media(rows("IOUSBHostDevice")) else { return .media }
@@ -61,9 +68,14 @@ extension NativeBoot {
         var probe = EarlyStation.Preclaim()
         return try StationWindow.preclaim(deadline: deadline, now: { now }, pause: { sleep(1) },
             ready: { try readiness(early, beforeClaim: true) }, owner: {
+#if ORCHARD_DIRECT
+                let views = try StationOwner()
+                return try probe.observe(pci: views.pci, gates: views.gates, controllers: views.controllers)
+#else
                 try probe.observe(pci: nodes("-k", "orchard,native-wifi-trial", 2),
                                   gates: nodes("-c", "OrchardNativeGate"),
                                   controllers: nodes("-c", "MarvellW8897Controller"))
+#endif
             }, note: { EarlyStation.log("waiting before claim: " + $0.rawValue) })
     }
 

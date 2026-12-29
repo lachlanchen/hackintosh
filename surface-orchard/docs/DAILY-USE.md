@@ -199,6 +199,46 @@ verified Wake menu, boot-power-v3 and boot-bluetooth-v2 backups. Do not
 restore the helpers while intending to use Join. Neither operation selects
 a firmware entry.
 
+### Direct station checks
+
+**December 29, 24G720.** The internal and Work binding-12 launch
+helpers now use [one retained traversal](../radio/StationOwner.swift)
+per ownership check instead of three separate `ioreg` processes.
+The PCI children and independent controller and gate views still have
+to agree. A stale iterator may be discarded up to twice **before**
+classification. A change seen during classification is not retried
+by the owner reader. Neither path repeats a claim, attach or firmware
+command. The role markers are read alongside the readiness classes.
+No change to the separate Flow station driver, launch conditions,
+pending guards, camera service or network preferences.
+
+With the internal station published, the two builds each ran three
+read-only comparisons. Owner queries took 34-37 ms directly vs
+306-318 ms in three CLI queries. Six readiness classes and two
+markers took 180-216 ms vs 957-1,003 ms in eight CLI queries.
+The latter baseline is **not** the previous snapshot helper, which
+already read the six classes directly. This is a comparison on a
+running system, not a cold-start timing or pre-login guarantee.
+
+The two independent builds per target matched; the exact earlier
+`snapshot` and `snapshot-usb` builds also reproduced. On the original
+Mac only, use `bash scripts/build_native_boot.sh direct` twice and
+`direct-usb` twice. In each output folder `compare-owner` and
+`compare-registry` are read-only. The file transaction uses:
+
+```sh
+python3 -B tools/flow_startup.py review-direct "$NORMAL1" "$NORMAL2" "$USB1" "$USB2"
+python3 -B tools/flow_startup.py install-direct "$NORMAL1" "$NORMAL2" "$USB1" "$USB2"
+python3 -B tools/flow_startup.py verify
+```
+
+The installed pair and root-owned `normal-boot-v6` and `native-boot-v6`
+backups were verified on disk. Do not install again. If necessary use
+`python3 -B tools/flow_startup.py undo-direct` before rolling back
+the Flow desktop. No EFI or firmware writes. The next plain boot still
+requires AC, a console login within the first hour and no previous
+wake when the early pending guard exists.
+
 ### Wake files
 
 After the Host session, the next plain boot claimed its attached

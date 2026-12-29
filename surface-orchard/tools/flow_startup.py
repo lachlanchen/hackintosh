@@ -177,14 +177,56 @@ def update(builds, *, write):
         guard()
 
 
+def direct(builds, *, write):
+    sources = station.candidates(builds, station.DIRECT)
+    station.installed(station.SNAPSHOT)
+    station.originals(save=False, revision=station.DIRECT)
+    ready()
+    before = live()
+    pair = mesh.stage_clean.paired()
+    mesh.stage_clean.verify_inputs(*pair[0])
+    mesh.lease.checked_entry(pair[0][0], mesh.FLOW, mesh.inventory(mesh.FLOW.profile), mesh.check_flow)
+
+    def guard():
+        require(live() == before and mesh.stage_clean.paired() == pair,
+                "Devices, desktop or recovery changed")
+        ready()
+
+    if write:
+        station.install(sources, guard, station.DIRECT)
+    else:
+        guard()
+
+
+def undo_direct():
+    tools_intact()
+    quiet_jobs()
+    # The usual joint file check rejects a half-installed pair. Check each
+    # process separately, then let restore validate both files and backups.
+    for name in station.DIRECT.new:
+        require(subprocess.run(["/usr/bin/pgrep", "-x", name], capture_output=True,
+                               timeout=5).returncode == 1, "A station helper is active")
+    station.restore(station.DIRECT)
+    station.installed(station.SNAPSHOT)
+
+
+ACTIONS = ("review", "upgrade", "verify", "restore", "review-direct", "install-direct", "undo-direct")
+
+
 def run(action, builds):
     require(os.getuid() == os.geteuid() != 0 and os.stat("/dev/console").st_uid == os.getuid() and
-            action in ("review", "upgrade", "verify", "restore") and
-            bool(builds) == (action in ("review", "upgrade")), "Use the signed-in desktop account")
+            action in ACTIONS and bool(builds) == (action in ("review", "upgrade", "review-direct", "install-direct")),
+            "Use the signed-in desktop account")
     require(not station.RADIO_JOB.is_symlink() and station.RADIO_JOB.stat().st_uid == 0, "Unexpected radio job")
     with station.RADIO_JOB.open("rb") as job:
         fcntl.flock(job, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if action == "restore":
+        if action == "undo-direct":
+            undo_direct()
+        elif action in ("review-direct", "install-direct"):
+            direct(builds, write=action == "install-direct")
+        elif action == "restore":
+            require(not any(digest(station.RADIO/name) == pin for name, pin in station.DIRECT.new.items()),
+                    "Undo direct station helpers before rolling back Flow")
             tools_intact()
             quiet_jobs()
             restore()
@@ -197,7 +239,7 @@ def run(action, builds):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("action", choices=("review", "upgrade", "verify", "restore"))
+    parser.add_argument("action", choices=ACTIONS)
     parser.add_argument("builds", nargs="*", type=Path)
     args = parser.parse_args()
     run(args.action, args.builds)

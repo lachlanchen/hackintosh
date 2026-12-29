@@ -58,6 +58,10 @@ SNAPSHOT_PINS = {
     "normal-boot": "00c9e649c63f182e5c2c53c98ba2221db177f50eaec0cfd2ee88e7b5b4d26231",
     "native-boot": "482f4bf8407d6226e0112216103e3e7871310a5d8e709bc091c129518db1482c",
 }
+DIRECT_PINS = {
+    "normal-boot": "4b986877ca56b4ebe3c61949fa67d35c57073002de7b8af3222008c2272c17d9",
+    "native-boot": "2263ad7e4b69ee175476e7703ceac86aee742ab81ea0d817684d9160cb218c3c",
+}
 RADIO_PINS = {
     "marvell_fwupload": "3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
     "orchard_scan_reader": "3b0fb204be75bc69b02dc22509659f127a565d4dcd69c5440703f664cfaa8f0d",
@@ -118,12 +122,14 @@ def early_files(*, usb=False):
         return {}
     current = digest(path)
     if current in (REGISTRY_PINS[path.name], RESAMPLE_PINS[path.name], LOGIN_PINS[path.name],
-                   SNAPSHOT_PINS[path.name]):
+                   SNAPSHOT_PINS[path.name], DIRECT_PINS[path.name]):
         backups = {path.name+"-v2": SECOND_EARLY[path.name], path.name+"-v3": SETTLED_PINS[path.name]}
         if current != REGISTRY_PINS[path.name]:
             backups[path.name+"-v4"] = REGISTRY_PINS[path.name]
-        if current == SNAPSHOT_PINS[path.name]:
+        if current in (SNAPSHOT_PINS[path.name], DIRECT_PINS[path.name]):
             backups[path.name+"-v5"] = LOGIN_PINS[path.name]
+        if current == DIRECT_PINS[path.name]:
+            backups[path.name+"-v6"] = SNAPSHOT_PINS[path.name]
         return pins | {path.name: current} | backups
     if current == FIRST_EARLY[path.name]:
         return pins | {path.name: current}
@@ -152,6 +158,9 @@ def radio_files():
             files.update({RADIO / name: sha for name, sha in normal.items()})
     elif files[script] != LEGACY_SCRIPT:
         return False
+    direct = [files.get(RADIO / name) == pin for name, pin in DIRECT_PINS.items()]
+    if any(direct) and (not all(direct) or files[script] != COMBO_SCRIPT):
+        return False
     for path, sha in files.items():
         if any(p.is_symlink() or p.stat().st_uid or p.stat().st_mode & 0o6022
                for p in (path, *path.parents)):
@@ -159,7 +168,7 @@ def radio_files():
         if (not path.is_file() or digest(path) != sha or
                 (path.name in (*NATIVE_PINS, *EARLY_PINS, *EARLY_USB_PINS, "native-boot-v2", "normal-boot-v2",
                                "native-boot-v3", "normal-boot-v3", "native-boot-v4", "normal-boot-v4",
-                               "native-boot-v5", "normal-boot-v5") and
+                               "native-boot-v5", "normal-boot-v5", "native-boot-v6", "normal-boot-v6") and
                  (not os.access(path, os.X_OK) or path.stat().st_nlink != 1))):
             return False
     return True

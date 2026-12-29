@@ -9,10 +9,10 @@ import Foundation
                        "FrontSceneABI", "RearSceneABI", "InfraredIDStatus", "idVendor", "idProduct",
                        "IOClass", "Transport", "VendorID", "ProductID", "OrchardTypingGuard", "QuietTimeAfterTyping"]
 
-    static func old(_ kind: String) throws -> [Node] {
+    static func old(_ kind: String, key: Bool = false) throws -> [Node] {
         let child = Process(), stream = Pipe()
         child.executableURL = URL(fileURLWithPath: "/usr/sbin/ioreg")
-        child.arguments = ["-a", "-l", "-r", "-p", "IOService", "-c", kind, "-d", "1"]
+        child.arguments = ["-a", "-l", "-r", "-p", "IOService", key ? "-k" : "-c", kind, "-d", "1"]
         child.standardOutput = stream
         try child.run()
         let data = stream.fileHandleForReading.readDataToEndOfFile()
@@ -41,10 +41,18 @@ import Foundation
                 let begin = clock.systemUptime
                 let first = try StationRegistry()
                 let middle = clock.systemUptime
-                let baseline = try StationRegistry.kinds.map(old)
+                let baseline = try StationRegistry.kinds.map { try old($0) }
+#if ORCHARD_DIRECT
+                let lab = try !old("orchard,lab-trial", key: true).isEmpty
+                let normal = try !old("orchard,normal-station", key: true).isEmpty
+#endif
                 let last = clock.systemUptime
                 let second = try StationRegistry()
                 let end = clock.systemUptime
+#if ORCHARD_DIRECT
+                guard first.lab == lab, first.normal == normal, second.lab == lab, second.normal == normal
+                    else { throw Failure.mismatch }
+#endif
                 for (kind, rows) in zip(StationRegistry.kinds, baseline) {
                     let expected = try comparison(rows)
                     guard try comparison(first[kind]) == expected, try comparison(second[kind]) == expected

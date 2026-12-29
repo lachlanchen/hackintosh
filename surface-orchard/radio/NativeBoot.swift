@@ -105,9 +105,15 @@ import SystemConfiguration
     }
 
     static func inspect(attached: Bool) throws -> StationBoot.Owner {
+#if ORCHARD_DIRECT
+        let views = try StationOwner()
+        guard let owner = StationBoot.owner(pci: views.pci, gates: views.gates, controllers: views.controllers,
+                                           attached: attached) else { throw Stop.device }
+#else
         guard let owner = try StationBoot.owner(pci: nodes("-k", "orchard,native-wifi-trial", 2),
                           gates: nodes("-c", "OrchardNativeGate"), controllers: nodes("-c", "MarvellW8897Controller"),
                           attached: attached) else { throw Stop.device }
+#endif
         return owner
     }
 

@@ -16,6 +16,21 @@ struct StationRegistry {
     }
 
     init() throws {
+#if ORCHARD_DIRECT
+        do {
+            var primary = 0
+            try StationOwner.walk { entry in
+                if StationOwner.has(entry, StationOwner.key) { primary += 1 }
+                if StationOwner.has(entry, "orchard,lab-trial") { lab = true }
+                if StationOwner.has(entry, "orchard,normal-station") { normal = true }
+                for kind in Self.kinds where IOObjectConformsTo(entry, kind) != 0 {
+                    rows[kind, default: []].append(try StationOwner.row(entry))
+                }
+            }
+            // A missing primary marker cannot establish absence of other markers.
+            guard primary == 1 else { throw Failure.registry }
+        } catch StationOwner.Failure.changed { throw Failure.changed }
+#else
         var iterator: io_iterator_t = 0
         guard IORegistryCreateIterator(kIOMainPortDefault, kIOServicePlane,
                                        IOOptionBits(kIORegistryIterateRecursively), &iterator) == KERN_SUCCESS,
@@ -58,5 +73,10 @@ struct StationRegistry {
             }
         }
         guard IOIteratorIsValid(iterator) != 0 else { throw Failure.changed }
+#endif
     }
+#if ORCHARD_DIRECT
+    private(set) var lab = false
+    private(set) var normal = false
+#endif
 }

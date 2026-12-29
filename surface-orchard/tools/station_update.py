@@ -14,7 +14,7 @@ from check_native_startup import startup_profile, token
 from check_restart import route_present
 from check_startup import (COMBO_SCRIPT, EARLY_PENDING, EARLY_USB_PENDING, RADIO, RADIO_JOB, ROOT,
                            LOGIN_PINS, REGISTRY_PINS, RESAMPLE_PINS, SECOND_EARLY, SETTLED_PINS, SNAPSHOT_PINS,
-                           camera_job, radio_job)
+                           DIRECT_PINS, camera_job, radio_job)
 from early_station import detected_paths, mounted_identity, signed, verify_inputs, verify_kit
 from fusion_state import require
 from native_startup import SCRIPT, replace, trusted
@@ -146,6 +146,7 @@ REGISTRY = Upgrade(SETTLED_PINS, REGISTRY_PINS, "-v3")
 RESAMPLE = Upgrade(REGISTRY_PINS, RESAMPLE_PINS, "-v4")
 LOGIN = Upgrade(REGISTRY_PINS, LOGIN_PINS, "-v4")
 SNAPSHOT = Upgrade(LOGIN_PINS, SNAPSHOT_PINS, "-v5")
+DIRECT = Upgrade(SNAPSHOT_PINS, DIRECT_PINS, "-v6")
 
 
 def login_guard():

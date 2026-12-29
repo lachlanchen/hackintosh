@@ -294,6 +294,28 @@ class UpdateTests(unittest.TestCase):
                         self.assertEqual(files[name], snapshots[name])
                         self.assertEqual(files[name+"-v5"], pins[name])
                         self.assertEqual(files[name+"-v4"], registry[name])
+                    for name, path in self.sources.items():
+                        path.write_bytes(name.encode()+b"direct")
+                    direct = {name: update.digest(path) for name, path in self.sources.items()}
+                    with patch.dict(check.DIRECT_PINS, direct):
+                        second = self.sources["native-boot"]
+                        original = second.read_bytes()
+                        second.write_bytes(b"changed")
+                        self.assertRaises(ValueError, update.install, self.sources, lambda: None, update.DIRECT)
+                        update.installed(update.SNAPSHOT)
+                        second.write_bytes(original)
+                        self.assertRaises(ValueError, update.install, self.sources,
+                                          Mock(side_effect=[None, ValueError()]), update.DIRECT)
+                        update.installed(update.SNAPSHOT)
+                        update.install(self.sources, lambda: None, update.DIRECT)
+                        update.installed(update.DIRECT)
+                        for name in direct:
+                            files = check.early_files(usb=name == "native-boot")
+                            self.assertEqual(files[name], direct[name])
+                            self.assertEqual(files[name+"-v6"], snapshots[name])
+                            self.assertEqual(files[name+"-v5"], pins[name])
+                        update.restore(update.DIRECT)
+                        update.installed(update.SNAPSHOT)
                     update.restore(update.SNAPSHOT)
                     update.installed(update.LOGIN)
                 update.restore(update.LOGIN)

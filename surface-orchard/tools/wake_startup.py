@@ -81,7 +81,15 @@ def installed(job, pin):
 
 
 def ready():
-    station.installed(station.SNAPSHOT)
+    active = {name: digest(station.RADIO / name) for name in station.DIRECT.new}
+    if active == station.DIRECT.new:
+        station.installed(station.DIRECT)
+        for name, pin in station.SNAPSHOT.old.items():
+            backup = station.RADIO / (name + station.SNAPSHOT.suffix)
+            require(station.trusted(backup, pin), "Changed login fallback")
+            station.signed(backup)
+    else:
+        station.installed(station.SNAPSHOT)
     # Join keeps Wake as the fallback. Refuse an incomplete pair.
     pins = {job: digest(job.HELPER) for job in WAKE_PINS}
     require(pins in (WAKE_PINS, {job: job.PIN for job in WAKE_PINS}, FLOW_PINS), "Mixed startup helpers")

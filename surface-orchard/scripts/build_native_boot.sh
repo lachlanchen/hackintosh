@@ -5,7 +5,10 @@ mode=${1:-usb}
 registry=false
 login=false
 snapshot=false
+direct=false
 case "$mode" in
+    direct) mode=settled; registry=true; login=true; snapshot=true; direct=true ;;
+    direct-usb) mode=settled-usb; registry=true; login=true; snapshot=true; direct=true ;;
     snapshot) mode=settled; registry=true; login=true; snapshot=true ;;
     snapshot-usb) mode=settled-usb; registry=true; login=true; snapshot=true ;;
     login) mode=settled; registry=true; login=true ;;
@@ -64,8 +67,17 @@ if [ "$mode" = settled ] || [ "$mode" = settled-usb ]; then
 fi
 if [ "$registry" = true ]; then
     set -- "$@" -DORCHARD_REGISTRY radio/StationRegistry.swift
-    /usr/bin/xcrun swiftc -O -warnings-as-errors -parse-as-library ${snapshot_flag:+"$snapshot_flag"} \
-        radio/StationRegistry.swift tests/station_registry.swift -o "$tmp/compare-registry"
+    if [ "$direct" = true ]; then
+        set -- "$@" -DORCHARD_DIRECT radio/StationOwner.swift
+        /usr/bin/xcrun swiftc -O -warnings-as-errors -parse-as-library "$snapshot_flag" -DORCHARD_DIRECT \
+            radio/StationOwner.swift radio/StationRegistry.swift tests/station_registry.swift -o "$tmp/compare-registry"
+        /usr/bin/xcrun swiftc -O -warnings-as-errors -parse-as-library \
+            radio/StationOwner.swift tests/station_owner.swift -o "$tmp/compare-owner"
+        "$tmp/compare-owner" --policy
+    else
+        /usr/bin/xcrun swiftc -O -warnings-as-errors -parse-as-library ${snapshot_flag:+"$snapshot_flag"} \
+            radio/StationRegistry.swift tests/station_registry.swift -o "$tmp/compare-registry"
+    fi
 fi
 /usr/bin/xcrun swiftc "$@" -O -warnings-as-errors -parse-as-library \
     "$src/StationBoot.swift" "$src/NativeBoot.swift" -o "$tmp/$name"
