@@ -86,9 +86,13 @@ class Passive(unittest.TestCase):
 
     def test_closed_until_both_approvals_and_all_readbacks(self):
         first = ("session", 83, state.IDLE)
-        observations = [(first[0], first[1], row) for _, a, b in ir.STEPS for row in (a, b)]
-        for bad in range(len(observations)+1):
-            with ExitStack() as stack:
+        observations = [(*first[:2], row) for row in (state.IDLE, ir.LIGHT, ir.STANDBY, ir.TESTED, state.ARMED)]
+        faults = [(len(observations), None)]
+        for n, (boot, ident, status) in enumerate(observations):
+            faults.extend((n, value) for value in (("other", ident, status), (boot, ident+1, status),
+                                                   observations[n-1], None))
+        for bad, replacement in faults:
+            with self.subTest(bad=bad, replacement=replacement), ExitStack() as stack:
                 for obj, name in ((ir, "attend"), (ir, "helpers"), (ir, "camera_wiring"),
                                   (ir.camera, "verify_stream_release")):
                     stack.enter_context(patch.object(obj, name, return_value=True))
@@ -97,15 +101,16 @@ class Passive(unittest.TestCase):
                 calls = stack.enter_context(patch.object(ir.subprocess, "run", return_value=Mock(returncode=0)))
                 rows = observations.copy()
                 if bad < len(rows):
-                    rows[bad] = ("other", *rows[bad][1:])
-                stack.enter_context(patch.object(ir, "snapshot", side_effect=rows))
+                    rows[bad] = replacement
+                checked = stack.enter_context(patch.object(ir, "snapshot", side_effect=rows))
                 if bad == len(rows):
                     self.assertEqual(ir.prepare_still(first), 0)
                 else:
                     with self.assertRaises(ValueError):
                         ir.prepare_still(first)
                 commands = [c.args[0][-1] for c in calls.call_args_list[1:]]
-                self.assertEqual(commands, ["--pulse", "--standby", "--bars", "--allow-still"][:(bad+1)//2])
+                self.assertEqual(commands, ["--pulse", "--standby", "--bars", "--allow-still"][:bad])
+                self.assertEqual(checked.call_count, min(bad+1, len(rows)))
 
     def test_status_never_runs_helpers(self):
         with patch.object(ir, "snapshot", side_effect=ir.ExpiredStill("expired")), \
@@ -263,7 +268,7 @@ class Passive(unittest.TestCase):
 
     def test_local_still_never_types_or_advances_after_cancel(self):
         first = ("stable", 83, state.IDLE)
-        rows = [(first[0], first[1], row) for _, a, b in ir.STEPS for row in (a, b)]
+        rows = [(*first[:2], row) for row in (state.IDLE, ir.LIGHT, ir.STANDBY, ir.TESTED)]
         pair = {key: (Path("/local") / exe.name, flag) for key, (exe, flag) in ir.INFRARED.items()}
         stages = ["--check-console", "--check-console", "--pulse", "--standby", "--bars", "--allow-still"]
         for stop in range(len(stages) + 1):
@@ -277,7 +282,7 @@ class Passive(unittest.TestCase):
                 stack.enter_context(patch.object(type(ir.camera.VIEWER), "resolve", return_value=ir.camera.VIEWER))
                 stack.enter_context(patch("surface_orchard.formats", return_value=0))
                 stack.enter_context(patch("builtins.input", side_effect=AssertionError("Terminal input")))
-                stack.enter_context(patch.object(ir, "snapshot", side_effect=rows))
+                checked = stack.enter_context(patch.object(ir, "snapshot", side_effect=rows))
                 view = stack.enter_context(patch.object(ir, "handoff", return_value=0))
                 passed = []
 
@@ -303,6 +308,7 @@ class Passive(unittest.TestCase):
                 else:
                     self.assertEqual(ir.prepare_still(first, viewer=True, local=True), 0 if stop == len(stages) else 77)
                 self.assertEqual(passed, stages[:stop + 1])
+                self.assertEqual(checked.call_count, max(0, len(passed) - 2))
                 self.assertEqual(view.call_count, int(stop == len(stages)))
 
     def test_dedicated_view_needs_one_idle_launch_with_the_exact_mode(self):
@@ -351,7 +357,7 @@ class Passive(unittest.TestCase):
     def test_guided_still_requires_a_published_device_and_fresh_viewer(self):
         self.build.return_value = "12"
         first = ("stable", 83, state.IDLE)
-        rows = [(first[0], first[1], row) for _, a, b in ir.STEPS for row in (a, b)]
+        rows = [(*first[:2], row) for row in (state.IDLE, ir.LIGHT, ir.STANDBY, ir.TESTED)]
         for fault in ("no format", "graphics", "stale", "unattended", "app replaced", "cancel", "busy", None):
             with self.subTest(fault=fault), ExitStack() as stack:
                 stack.enter_context(patch.object(ir.graphics_health, "trial_check",
@@ -370,7 +376,7 @@ class Passive(unittest.TestCase):
                 stack.enter_context(patch("builtins.input", return_value="" if fault == "cancel" else "READY"))
                 fmt = stack.enter_context(patch("surface_orchard.formats", return_value=77 if fault == "no format" else 0))
                 actions = stack.enter_context(patch.object(ir.subprocess, "run", return_value=Mock(returncode=0)))
-                readings = rows[:-1]
+                readings = rows.copy()
                 if fault == "busy":
                     readings[0] = ValueError("camera client")
                 stack.enter_context(patch.object(ir, "snapshot", side_effect=readings))

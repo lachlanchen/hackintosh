@@ -8,7 +8,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | `OrchardCamera.kext` builds, links against 24G720 | done |
 | Legacy auxiliary kext | attached on the recovery boot, absent on the measured front-scene boot |
 | Front sensor identity probe | passed on physical CAMF on 24G720: OV5693 chip ID 0x5690, shutdown readback succeeded |
-| Orchard Camera viewer | [Build 14](#independent-passive-infrared) installed and active on Wake; enhanced front and rear advertised, rear mirrored. Build 13 previously checked on plain boot. |
+| Orchard Camera viewer | [Build 14](#independent-passive-infrared) installed and active on Wake and plain boot; enhanced front and rear advertised, rear mirrored. |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
@@ -34,6 +34,20 @@ showed a cancelled ticket and clean color shutdown. Opening color video
 can cancel an unused ticket. Neither a bar pattern nor the stopped RGB
 stream is evidence of an infrared scene. Do not request another exposure
 on that boot.
+
+**December 29, plain boot.** Build 14 advertised both enhanced color
+streams at 24 fps (front 640 x 480 normal, rear 800 x 600 mirrored).
+These are formats, not observed frame rates. No camera was opened.
+The passive driver is absent on this profile.
+
+On this desktop, three read-only timings put the cost of one set of
+launcher queries at about 0.59 s, excluding any hardware response.
+The launcher now verifies each intermediate state once just before the
+next command instead of repeating those queries three extra times.
+An unexpected transition, changed boot or camera, or a cancelled dialog
+still stops the sequence. The final permission and release checks
+remain separate. This saves an estimated 1.8 s on this machine; it does
+not explain previous cancellations or change either driver deadline.
 
 **Build 14.** The [attended launcher](../tools/independent_infrared.py)
 now starts a separate *mode* of the same viewer, not a second app.

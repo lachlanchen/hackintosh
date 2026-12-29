@@ -691,15 +691,15 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Area | Verified | Not yet achieved |
 | --- | --- | --- |
 | Intel GPU | 4,096 compute outputs checked; 200-step MPSGraph training converges | General-purpose framework compatibility or large-model performance |
-| Built-in Wi-Fi | Apple menu list, WPA2, DHCP, rejoin, automatic startup on native.cfg and [six HTTPS checks on internal boot](docs/NATIVE-WIFI.md#normal-station-recovery). | Pre-login startup, Off readback, live open-AP transfer and wake |
-| Bluetooth | Owner observed automatic AirPods reconnect; macOS reported the Bluetooth audio output selected | Repeated cold-boot and sleep/wake cycles |
+| Built-in Wi-Fi | Apple menu list, WPA2, DHCP, rejoin, pre-login publication on [Port](docs/FUSION.md#port) and [six HTTPS checks on internal boot](docs/NATIVE-WIFI.md#normal-station-recovery). | Consistent pre-login join, iPhone hotspot data, live open-AP transfer and wake |
+| Bluetooth | Owner observed AirPods reconnect. [Host](docs/DAILY-USE.md#host-bluetooth) powered the USB controller. Plain boot reported a connected HCI transport. | Plain-boot service integrity, repeated cold starts, audio and wake on Burst |
 | [Battery](docs/BATTERY.md) | One pack published on macOS; optional read-only historical Windows two-pack comparison | Live base-pack telemetry and accurate whole-device percentage |
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
 | [Touchpad while typing](docs/DAILY-USE.md#type-cover-typing-guard) | Combined USB boot reports the 400 ms guard enabled. The automatic `work.cfg` also includes the plugin. | Physical typing, click, drag and wake tests; internal daily driver unchanged |
-| AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed. LocalSend is offered in Share for files and text | Native peer transfer, end-to-end LAN sharing and cross-device paste |
+| AirDrop and Universal Clipboard | Bidirectional discovery on earlier trials. No AWDL interface on plain boot. [Burst](docs/FUSION.md#burst) passed paired-frame tests off device. | Native peer transfer, cross-device paste and a physical Burst test |
 | Internal display | Intel drives the panel. A mode switch recovered a black panel after wake. [Graphics preflight](docs/references/STALLS.md#intel-display-watchdog) caught the recorded restart loop in replay. | Preventing another WindowServer hang, reliable wake |
-| [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Notarized build 13 installed and activated, both formats verified | Build 13 live calls, front full-window rate, daily boot qualification and IR scene |
-| NVIDIA/CUDA | [GP106 identified](docs/NVIDIA-RESEARCH.md#cached-pci-queries) at PCIe Gen 3 x4. [Dock](docs/FUSION.md#dock-hardware-results) released 12 host pages and read the ROM twice. The [new firmware reader](docs/NVIDIA-RESEARCH.md#reviewed-expansion-banks) is offline only. Normal boot keeps the GTX off. | Verified board firmware, physical VRAM measurement, GPU command completion and CUDA training on macOS 15 |
+| [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Build 14 active with both formats on plain boot. OV7251 test bars passed separately. | Build 14 video calls, front full-window rate and a passive IR scene |
+| NVIDIA/CUDA | [GP106 identified](docs/NVIDIA-RESEARCH.md#cached-pci-queries) at PCIe Gen 3 x4. [Join](docs/NVIDIA-RESEARCH.md#wake-and-join) measured controller storage, not VRAM. The [nested sequencer](docs/NVIDIA-RESEARCH.md#nested-ppwr-and-the-observed-stopped-controller) is offline only. Normal boot keeps the GTX off. | Trusted board firmware, physical VRAM measurement, GPU command completion, NVML and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA
 implementation. Metal reports the spoofed device name `Intel(R) UHD Graphics 617`;

@@ -22,8 +22,10 @@ TESTED = (state.WHITE, state.STANDBY, state.BARS, "tested")
 DONE = (*TESTED[:3], state.EXPOSED)
 CONSUMED = (*TESTED[:3], "consumed")
 CANCELLED = (*TESTED[:3], "expired")
-STEPS = (("ir-pulse", state.IDLE, LIGHT), ("ir-standby", LIGHT, STANDBY),
-         ("ir-pattern", STANDBY, TESTED), ("ir-still", TESTED, state.ARMED))
+# The required state before each action is also the previous action's
+# readback. Take it once at the last boundary before issuing the command.
+STEPS = (("ir-pulse", state.IDLE), ("ir-standby", LIGHT),
+         ("ir-pattern", STANDBY), ("ir-still", TESTED))
 LOCAL = {"ir-guard": "11a72f0e817e17f1b41d1605a0016aca7ec20b880b21215c794f007435dfcda6",
          "ir-still": "6003a7b1554cc5da10b60a1813f2ce134c57bf2695120ba8dd09fdfa714e1cde"}
 
@@ -286,31 +288,32 @@ def prepare_still(first, *, viewer=False, local=False):
         print("Only the signed viewer can request the still after your separate STILL approval.")
         require(input("At the Surface, work saved, screen visible, both lights off? Type READY: ") == "READY",
                 "Cancelled before indicator test")
-    for action, before, after in STEPS:
+    for action, before in STEPS:
         attend()
         helpers()
         if dedicated:
             require(infrared_viewer() == dedicated, "Infrared viewer changed. No further request.")
-        if viewer and after == state.ARMED:
+        if viewer and action == "ir-still":
             require(viewer_seal() == seal, "Viewer changed before approval. No request.")
-        require(snapshot() == (session, identity, before), "Camera or boot changed. No further request.")
+        require(snapshot() == (session, identity, before),
+                f"{action}: camera, boot or previous transition not confirmed. No further request.")
         if local:
             require(actions == local_tools(), "IR dialog helpers changed. Do not retry.")
             # The pinned GUI helpers never read a reply from stdin. They and
             # the pattern reader require the inherited foreground TTY.
             result = subprocess.run([*ADMIN, *actions[action]], timeout=60)
             if result.returncode == 77:
-                print("Local consent cancelled or camera unavailable. No further step.")
+                print(f"{action}: local consent cancelled, timed out or camera unavailable. No further step.")
                 return 77
             result.check_returncode()
         else:
             subprocess.run([*ADMIN, *actions[action]], check=True, timeout=60)
-        if viewer and after == state.ARMED:
-            if dedicated:
-                require(infrared_viewer() == dedicated, "Viewer closed during approval. Do not retry.")
-                return handoff(session, identity, seal, build, team, dedicated=dedicated)
-            return handoff(session, identity, seal, build, team)
-        require(snapshot() == (session, identity, after), "Unconfirmed IR transition. Do not retry.")
+    if viewer:
+        if dedicated:
+            require(infrared_viewer() == dedicated, "Viewer closed during approval. Do not retry.")
+            return handoff(session, identity, seal, build, team, dedicated=dedicated)
+        return handoff(session, identity, seal, build, team)
+    require(snapshot() == (session, identity, state.ARMED), "Unconfirmed IR approval. Do not retry.")
     print("On Surface Infrared Camera, click Still once now. Verify the light goes off.", flush=True)
     return 0
 
