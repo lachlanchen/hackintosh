@@ -84,7 +84,7 @@ class DiagnosticsTests(unittest.TestCase):
                                     ("5", "6"), ("6", "7"), ("7", "6"), ("7", "8"), ("8", "7"),
                                     ("8", "9"), ("9", "8"), ("9", "10"), ("10", "9"),
                                     ("8", "10"), ("10", "8"), ("11", "10"), ("10", "11"), ("11", "12"), ("12", "11"),
-                                    ("12", "13"), ("13", "12"), ("14", "14")):
+                                    ("12", "13"), ("13", "12"), ("14", "13"), ("13", "14"), ("15", "15")):
                 self.assertEqual(app.check_cameras(data, version, active), 77)
             self.assertEqual(app.check_cameras(data | {"macos_build": "next"}, "5", "5"), 77)
             runner.assert_not_called()
@@ -116,6 +116,7 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertEqual(app.check_cameras(preview, "12", "12"), 0)
             self.assertEqual(app.check_cameras(preview, "13", "12"), 77)
             self.assertEqual(app.check_cameras(preview, "13", "13"), 0)
+            self.assertEqual(app.check_cameras(preview, "14", "14"), 0)
             self.assertEqual(runner.call_args.args[0][-1], "infrared")
             camera["scene_build"] = "packed video and rear bars trial"
             runner.return_value.returncode = 0

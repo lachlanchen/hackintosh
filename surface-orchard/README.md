@@ -32,14 +32,20 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
-**December 29: [Wake is staged on the original Kingston](docs/FUSION.md#wake).**
-Use `configfile /wake.cfg` at GRUB, with no second key. The 392-file
-profile and 1,042 recovery files passed readback. It keeps Host's AC
-Wi-Fi startup, USB Bluetooth mapping, on-demand color cameras and typing
-guard. The [next-startup update](docs/DAILY-USE.md#wake-files) also
-targets the pre-firmware timeout seen on plain boot. No internal EFI
-change. Wake has **not** been cold-booted. The new peer handoff and
-GTX observation are not evidence of file transfer or GPU computation.
+**December 29: [Join is ready on the original Kingston](docs/FUSION.md#join).**
+For the next attended test use `configfile /join.cfg` at GRUB, then
+Return. No second key. Its 392 files and the 1,042 recovery files passed
+readback. Keep the charger, base and separate network adapter attached.
+Join is **not** cold-boot verified. Use `configfile /wake.cfg` for the
+previous profile. These commands need the original private media.
+
+**[Wake, physical boot](docs/FUSION.md#wake).** The owner confirmed
+Wi-Fi and Bluetooth working after startup. Bound HTTPS passed. Apple
+peer setup stopped before AWDL; the [GTX status](docs/NVIDIA-RESEARCH.md#wake-and-join)
+changed after 1,161 microseconds, not a CUDA result.
+[Camera 14](docs/CAMERA.md#independent-passive-infrared) is installed
+and active on this machine. No new IR image or call was confirmed.
+Plain boot retains the internal EFI and [separate startup safeguards](docs/DAILY-USE.md#join-files).
 
 **December 29: [Host Bluetooth powered on](docs/FUSION.md#host).**
 On the real Surface, both USB views matched. After recovery from the

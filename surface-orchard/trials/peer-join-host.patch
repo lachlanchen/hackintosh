@@ -1,0 +1,13 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -1478,1 +1478,4 @@
+-                host->metrics.add(StationMetrics::associations);
++                host->metrics.add(StationMetrics::associations);
++                if (event->bss_index==0)
++                    orchard_host_connect_event(host->adapter,host->fixedChannel,
++                        __atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE));
+--- a/orchard/NativeHost.inc
++++ b/orchard/NativeHost.inc
+@@ -85,1 +85,1 @@
+-            host->desktopNote=10;
++            host->desktopNote=orchard_host_join_refusal(&host->peerProbe,host->adapter,token);

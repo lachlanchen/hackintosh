@@ -102,7 +102,7 @@ def backup_root(*, create):
     return root
 
 
-def install(source, apply, *, release=None, preflight=False):
+def install(source, apply, *, release=None, preflight=False, guard=None):
     if preflight and apply:
         raise ValueError("Preflight cannot install")
     if os.getuid() == 0 or subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"],
@@ -123,6 +123,8 @@ def install(source, apply, *, release=None, preflight=False):
     check_destination()
     root = backup_root(create=apply)
     if preflight:
+        if guard is not None:
+            guard()
         print(f"Ready to upgrade build {previous} to {target}. No changes.")
         return
     dest = Path(tempfile.mkdtemp(dir=root, prefix=f"camera-{previous}-"))
@@ -140,6 +142,8 @@ def install(source, apply, *, release=None, preflight=False):
         raise ValueError("Application changed during staging")
     if verify_stream_release((previous,)) != team:
         raise ValueError("Active extension changed during staging")
+    if guard is not None:
+        guard()
     idle()
     before, staged = VIEWER.lstat(), stage.lstat()
     exchange(VIEWER, stage)

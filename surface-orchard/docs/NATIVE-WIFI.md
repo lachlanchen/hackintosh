@@ -2508,6 +2508,39 @@ exact digest for deployment and recovery; do not normalize either file on disk.
 
 ## iPhone sharing
 
+### Association evidence
+
+**December 29, Wake, 24G720.** CoreWLAN showed an active 5 GHz station
+on channel 44. Bound HTTPS still worked after the attended Apple peer
+request. Handoff advertised locally and had listeners. Apple peer setup
+reported a missing capability; the driver recorded handoff **10** without
+an AWDL interface. This was a station publication refusal before a peer
+link, not a failed internet test or evidence of a bad hotspot password.
+
+[Join](FUSION.md#join) changes that prerequisite, not Apple's sharing
+services. The previous code inferred the first connection by counting
+association changes from startup. A radio notification can also advance
+that count. The [MLAN record](../radio/peer/PeerJoin.h) now tracks the
+association response and primary channel. The corresponding
+[host event](../trials/peer-join-host.patch) records the generation only
+after a successful BSSID match under the connection lock. Recheck the
+association, both port epochs, supported primary, generation and one-use
+slot at publication and before reserving it. A channel change, a missing
+event or another successful response without an intervening disconnect
+cannot stand in for the first connection. No network name or BSSID is
+retained in the record.
+
+The [handoff report](../tools/check_airdrop.py) separates probe or
+startup state (11-14), association response (15), link generation (16),
+channel (17), missing matching event (18) and a concurrent change (19).
+After a refusal read the result only, never grant again on the same boot.
+The [event tests](../tests/peer_first_home.inc) accepted six exact pairs
+and rejected 72 conflicting sequences before the first GET. Two builds
+matched and retained all 1,084 kernel imports. These checks cannot confirm
+Apple peer registration, packet delivery, file transfer or a remote paste.
+
+### Apple peer service
+
 The previous daily radio reported Ethernet. CoreWLAN on the native station
 now recognizes the Marvell Wi-Fi interface but `awdl0` is still absent.
 AppKit offered AirDrop for a stock file anyway:

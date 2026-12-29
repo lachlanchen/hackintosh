@@ -33,55 +33,55 @@ def project(files, station, board):
     return result
 
 
-def helper(name):
-    require(name in CLIENTS, "Unknown Wake client")
-    mesh.update_menu.owned(DESKTOP, directory=True)
-    path = DESKTOP / name
+def helper(name, *, root=DESKTOP, pins=CLIENTS):
+    require(name in pins, "Unknown desktop client")
+    mesh.update_menu.owned(root, directory=True)
+    path = root / name
     info = mesh.update_menu.owned(path)
-    require(info.st_mode & 0o100 and digest(path) == CLIENTS[name], "Unexpected Wake client")
+    require(info.st_mode & 0o100 and digest(path) == pins[name], "Unexpected desktop client")
     return path
 
 
-def clients():
-    if not os.path.lexists(DESKTOP):
-        with tempfile.TemporaryDirectory(dir=DESKTOP.parent) as temp:
+def clients(*, folder=DESKTOP, pins=CLIENTS, identity=mesh.devices.WAKE_UUID):
+    if not os.path.lexists(folder):
+        with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
             root = Path(temp)
-            identity = mesh.devices.WAKE_UUID
             for name in ("request-peer", "peer-consent"):
                 review.compile_request(root, identity, dialog=name == "peer-consent",
-                                       expected=CLIENTS[name], wake=True)
+                                       expected=pins[name], wake=True)
             paths = {"request-peer": root/"one/request-peer", "peer-consent": root/"one-dialog/peer-consent",
                      "OrchardWiFi": review.build_menu(root, identity)}
             pending = root / "clients"
             pending.mkdir(mode=0o700)
             for name, path in paths.items():
-                require(digest(path) == CLIENTS[name], "Client changed during compilation")
+                require(digest(path) == pins[name], "Client changed during compilation")
                 shutil.copyfile(path, pending/name, follow_symlinks=False)
                 (pending/name).chmod(0o700)
-            exchange(pending, DESKTOP, exclusive=True)
-    for name in CLIENTS:
-        helper(name)
+            exchange(pending, folder, exclusive=True)
+    for name in pins:
+        helper(name, root=folder, pins=pins)
 
 
-def verify(folder, files):
-    mesh.check_wake(folder, files)
+def verify(folder, files, *, check=mesh.check_wake, radio=RADIO, station_uuid=mesh.devices.WAKE_UUID,
+           gpu_uuid=mesh.devices.SETTLE_UUID, limits=False):
+    check(folder, files)
     lease.base.validation(folder)
     station = folder / review.WIFI_BIN
-    require(digest(station) == RADIO and review.peer.verify(folder/review.RADIO, peer=True,
+    require(digest(station) == radio and review.peer.verify(folder/review.RADIO, peer=True,
             independent=True, **review.peer.POLICY) == 1084, "Invalid station or imports")
     linked = review.peer.Image(station, 11)
-    require(str(UUID(bytes=review.peer.uuid(linked))).upper() == mesh.devices.WAKE_UUID and
+    require(str(UUID(bytes=review.peer.uuid(linked))).upper() == station_uuid and
             all(k in linked.data for k in (b"OrchardStartupCheck\0", b"ac-timeout\0",
                                             b"mapped-claim\0", b"OrchardPeerHandoff\0")),
             "Missing stable-AC or desktop handoff checks")
     review.peer.check_linked_subtypes(linked, peer_subtype=True)
     review.peer.check_bind_symbols(linked.symbols, relay=True, bind_guard=True, hotspot=True,
                                    late_notice=True, tx_yield=True, child_id=True)
-    review.verify_gpu(folder/review.GPU, power_settle=True)
+    review.verify_gpu(folder/review.GPU, power_settle=not limits, power_limits=limits)
     identifier = subprocess.check_output(["/usr/bin/xcrun", "dwarfdump", "-u", folder/review.GPU_BIN],
                                          text=True, timeout=15).split()
-    require(identifier[:3] == ["UUID:", mesh.devices.SETTLE_UUID, "(x86_64)"], "Wrong GTX build")
-    mesh.check_wake(folder, files)
+    require(identifier[:3] == ["UUID:", gpu_uuid, "(x86_64)"], "Wrong GTX build")
+    check(folder, files)
 
 
 def prepare(original, radios, boards):
@@ -89,6 +89,13 @@ def prepare(original, radios, boards):
     gpu, board = review.paired(boards, review.GPU, original)
     files = project(original, pin, board)
     source, target = mesh.HOST.profile, mesh.WAKE.profile
+    stage(source, target, files, radio, gpu, verify)
+    mesh.check_host(source, original)
+    clients()
+    print("Wake: two independent builds per driver, 392 files and desktop helpers verified. Private only.")
+
+
+def stage(source, target, files, radio, gpu, validate):
     replacements = {review.WIFI_BIN: radio, review.GPU_BIN: gpu}
     if not os.path.lexists(target):
         with tempfile.TemporaryDirectory(dir=target.parent) as temp:
@@ -97,26 +104,22 @@ def prepare(original, radios, boards):
                 path = dest / key
                 path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(replacements.get(key, source/key), path, follow_symlinks=False)
-            verify(dest, files)
+            validate(dest, files)
             exchange(dest, target, exclusive=True)
-    verify(target, files)
-    mesh.check_host(source, original)
-    clients()
-    print("Wake: two independent builds per driver, 392 files and desktop helpers verified. Private only.")
+    validate(target, files)
 
 
-def desktop_files():
+def desktop_files(*, profile="wake.cfg", limits=False):
     import gp106_board_copy as board
     import independent_infrared as ir
     import peer_start as peer
-    for name in CLIENTS:
-        helper(name)
-    peer.reader(lease.base.ROOT, "wake.cfg")
-    peer.paired_client("wake.cfg", "peer-consent")
+    peer.paired_client(profile, "OrchardWiFi")
+    peer.reader(lease.base.ROOT, profile)
+    peer.paired_client(profile, "peer-consent")
     peer.check_launcher()
     ir.helpers()
     ir.local_tools()
-    board.reader(lease.base.ROOT, power=True, settle=True)
+    board.reader(lease.base.ROOT, power=True, settle=not limits, limits=limits)
 
 
 def publish(original, files, *, write):

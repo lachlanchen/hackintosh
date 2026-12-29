@@ -8,7 +8,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | `OrchardCamera.kext` builds, links against 24G720 | done |
 | Legacy auxiliary kext | attached on the recovery boot, absent on the measured front-scene boot |
 | Front sensor identity probe | passed on physical CAMF on 24G720: OV5693 chip ID 0x5690, shutdown readback succeeded |
-| Orchard Camera viewer | [build 13](#video-call-recovery) installed and active; front and rear formats verified on plain boot |
+| Orchard Camera viewer | [Build 14](#independent-passive-infrared) installed and active on Wake; enhanced front and rear advertised, rear mirrored. Build 13 previously checked on plain boot. |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
@@ -27,6 +27,29 @@ a video stream, depth map or authentication service.
 At the Surface, with work saved, AC connected, screen visible and both
 lights off, close all camera clients. Choose **one** of these paths from
 idle, never both on the same boot.
+
+**Wake, December 29, 24G720.** The white indicator cycle, OV7251 standby
+with SC_REG5 zero and the sensor's vertical bars passed. The final state
+showed a cancelled ticket and clean color shutdown. Opening color video
+can cancel an unused ticket. Neither a bar pattern nor the stopped RGB
+stream is evidence of an infrared scene. Do not request another exposure
+on that boot.
+
+**Build 14.** The [attended launcher](../tools/independent_infrared.py)
+now starts a separate *mode* of the same viewer, not a second app.
+Quit it before starting. The [window](../camera/viewer/main.swift)
+selects exactly one IR endpoint. A missing or duplicate endpoint,
+unplug or refresh cannot silently switch the window to RGB. It requires
+the same process throughout, a current driver approval and an explicit
+click on **Still**. Ordinary app launch and video calls continue to use
+the existing selection and Enhanced processing.
+
+The [guarded upgrade](DISTRIBUTION.md#independent-upgrade) verified the
+restored build 13 backup. macOS activated notarized build 14 without a
+restart. Its active extension advertised front 640 x 480 and rear 800 x
+600 at 24 fps, plus locked 640 x 480 IR. LaunchServices opened the unique
+standby process and it quit without opening a camera client or changing
+the measured driver state. This tested neither a new call nor an IR scene.
 
 **Host result, December 29, 24G720.** The on-screen launcher passed
 closed stdin to the actual camera helpers as well as the console probe.
@@ -50,11 +73,12 @@ decision tests without presenting dialogs, installing or using a sensor.
 The Relay preflight checks the pair. After login an attended operator
 with local administrator authorization can use
 `./orchard infrared --local-still`. No Terminal answers are needed.
-Select **Surface Infrared Camera** in Orchard Camera, leave it stopped
+On build 14 the IR device is preselected. On older builds select
+**Surface Infrared Camera** in Orchard Camera. Leave it stopped
 and approve the white indicator check. Proceed only if the white light
 alone came on and went out. After test bars check both lights are out,
 approve a single still and immediately click **Still** once in the viewer.
-Do not wait for a countdown on installed build 13. The driver allows at
+Do not wait for a countdown on older builds. The driver allows at
 most 30 seconds from approval and 60 seconds from the test pattern,
 whichever ends first. Check the still and that the light goes out.
 Default Cancel, a timeout, a changed user or a locked console at either

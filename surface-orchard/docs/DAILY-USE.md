@@ -1,6 +1,8 @@
 # Surface Orchard daily-use checkpoint
 
-**December 29 update:** On [Host](FUSION.md#host), Bluetooth recovered
+**December 29 update:** On [Wake](FUSION.md#wake), both native Wi-Fi and
+Bluetooth worked after boot. [Join](FUSION.md#join) inherits this startup;
+its [new files](#join-files) are verified on disk only. On [Host](FUSION.md#host), Bluetooth recovered
 on the same boot and Wi-Fi passed traffic. Check [Host startup](#host-bluetooth)
 separately from the older plain boot. On Port, native Wi-Fi was on
 before login and passed bound HTTPS. Bluetooth was off. Both enhanced
@@ -136,6 +138,42 @@ and HTTPS. To remove the two reviewed files for the next boot, use
 `python3 -B tools/boot_power.py rollback`. The login menu stays installed.
 
 ## Bluetooth at boot
+
+### Join files
+
+On the first physical Wake boot, native Wi-Fi powered on, joined on
+channel 44 and returned HTTP 200 through the Marvell interface. The
+independent primary route stayed unchanged. Apple Bluetooth selected USB,
+both scripts completed, and the powered controller and service were stable
+over two checks ten seconds apart. The owner confirmed both radios.
+
+The [Join update](../tools/join_startup.py) installed signed power and
+Bluetooth helpers and the matching menu for the next startup. It changes
+the exact station identities recognized by these helpers, not when a GTX
+or peer test is required. Neither test is a boot prerequisite. No running
+daemon or network service was restarted. The camera app and extension
+are now [build 14](DISTRIBUTION.md#independent-upgrade).
+
+* Join, Wake and Host share the USB [Host Bluetooth](#host-bluetooth)
+  policy. They do not change the user's pairing list or force a device
+  that is already powered to restart.
+* Internal boot and the Work fallback retain the separate binding-12
+  snapshot helpers, original Bluetooth plugin and existing login jobs.
+  After an incomplete early attempt, sign in within the first hour on
+  AC, without sleeping. Do not remove pending markers. Both installation
+  checks passed, **not** a new plain cold boot. Historical manual and
+  recovery entries are deliberately unchanged.
+* The internal loader uses stock Type Cover input. The 400 ms typing
+  guard on Wake and Join still needs physical drag, gestures and wake
+  checks before any internal activation. A touchscreen client is not
+  confirmation of a physical tap.
+
+Only on the recorded workstation, verify with
+`python3 -B tools/join_startup.py verify`. Recovery to the previous
+desktop set is `python3 -B tools/join_startup.py restore`, using the
+verified Wake menu, boot-power-v3 and boot-bluetooth-v2 backups. Do not
+restore the helpers while intending to use Join. Neither operation selects
+a firmware entry.
 
 ### Wake files
 

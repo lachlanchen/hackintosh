@@ -14,7 +14,8 @@ HELPER = Path("/Library/Application Support/SurfaceOrchard/boot-power")
 JOB = Path("/Library/LaunchDaemons") / (LABEL + ".plist")
 FIRST = "f4a970a9c1eb95dd2e140588910743d1b62ab0e18ccd9df3b4e2a2e166d42936"
 SECOND = "f48dce7d2ba155fc0cebb4b1ab3350b12211d9c3a69265fd4716d045ae3f35be"
-PIN = "fecedad37641294ad247ded3da8993c26d9c60a4a6405ba2ca2192facf0eeeea"
+THIRD = "fecedad37641294ad247ded3da8993c26d9c60a4a6405ba2ca2192facf0eeeea"
+PIN = "74369c64e103b33d6d7baed7a791b086edff21a36a6ac430d722c663c3fd7804"
 
 
 def job():
@@ -54,6 +55,19 @@ def swap(source, previous, new, *, target=None):
             admin("/bin/rm", stage)
 
 
+def prior(helper, name, pins, action):
+    # Retain each prior generation. A damaged recent backup must block a
+    # restore, not silently select an older version of a different profile.
+    if not stat.S_ISREG(helper.lstat().st_mode):
+        raise ValueError("Expected a regular boot helper")
+    active = sha256(helper.read_bytes()).hexdigest()
+    for number, pin in reversed(list(enumerate(pins, start=1))):
+        archive = helper.with_name(f"{name}-v{number}")
+        if os.path.lexists(archive) or (action == "upgrade" and active == pin):
+            return archive, pin
+    raise ValueError("No matching boot helper or backup")
+
+
 def run(action, source=None):
     if action not in ("check", "enable", "upgrade", "restore", "rollback") or os.geteuid() == 0 or os.getuid() != os.geteuid():
         raise ValueError("Use the regular desktop account")
@@ -69,15 +83,8 @@ def run(action, source=None):
                 sha256(source.read_bytes()).hexdigest() != PIN):
             raise ValueError("Expected exact reviewed helper")
     if action in ("upgrade", "restore"):
-        backup = HELPER.with_name("boot-power-v2")
         verify(*files[1])
-        # A v2 backup takes precedence over the older v1 archive. Never
-        # silently downgrade past a damaged or mismatching newer backup.
-        previous = SECOND
-        if not os.path.lexists(backup) and (action == "restore" or
-                (stat.S_ISREG(HELPER.lstat().st_mode) and sha256(HELPER.read_bytes()).hexdigest() == FIRST)):
-            previous = FIRST
-            backup = HELPER.with_name("boot-power-v1")
+        backup, previous = prior(HELPER, "boot-power", (FIRST, SECOND, THIRD), action)
         if action == "restore":
             verify(backup, previous, 0o755)
             swap(backup, PIN, previous)

@@ -255,7 +255,7 @@ def profile_name(data):
 def automatic_profile(data):
     if "auto_station_family" in data:
         return "private channel observer"
-    variants = [name for name in ("visit", "steady", "relay", "mesh", "start", "wake") if "auto_" + name in data]
+    variants = [name for name in ("visit", "steady", "relay", "mesh", "start", "wake", "join") if "auto_" + name in data]
     if "auto_late" in data or variants:
         keys = ("auto_peer", "auto_ready", "auto_share", "auto_wireless", "auto_home36",
                 "auto_map", "auto_policy", "auto_passive", "auto_late")
@@ -295,7 +295,7 @@ def station_label(data):
     family = data.get("auto_station_family")
     if family == "mesh.cfg":
         return "Mesh/HCI drivers"
-    if family in ("visit.cfg", "steady.cfg", "relay.cfg", "run.cfg", "start.cfg", "wake.cfg"):
+    if family in ("visit.cfg", "steady.cfg", "relay.cfg", "run.cfg", "start.cfg", "wake.cfg", "join.cfg"):
         return family + " driver"
     return automatic_profile(data)
 

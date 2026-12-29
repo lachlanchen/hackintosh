@@ -22,6 +22,9 @@ static inline int orchard_worker_origin(const orchard_probe *p,const mlan_adapte
         s->epoch[0]==p->generation[0] && s->epoch[1]==p->generation[1] &&
         s->association<~(t_u64)0-1 &&
         (s->association+1==p->link
+#ifdef ORCHARD_PEER_JOIN
+         || !orchard_join_reason(a,s->association,p->link,before ? before->token : p->token)
+#endif
 #ifdef ORCHARD_DEFER_HOME
          || orchard_home_resumed(a,s->association,p->link,before ? before->token : p->token)
 #endif

@@ -424,12 +424,23 @@ class StationCheck(unittest.TestCase):
             self.assertFalse(check.explain_creation(outcome(1), outcome(2)))
             queued = {"OrchardPeerHandoff": 1}
             self.assertFalse(check.explain_creation(queued, queued))
-            for value in (True, 1.0, "1", 0, *range(2, 12), None):
+            for value in (True, 1.0, "1", 0, *range(2, 21), None):
                 node = outcome(value)
                 self.assertFalse(check.explain_creation(node, node))
                 self.assertFalse(check.binding_complete({}, node))
             self.assertIn("no verified first home", out.getvalue())
             self.assertIn("No stable station handoff", out.getvalue())
+
+    def test_connection_receipts_explain_rejection_without_promoting_a_transfer(self):
+        for code, label in enumerate(("probe owner", "occupied", "startup identity", "port generation",
+                                      "duplicate association", "link lost", "unsupported primary",
+                                      "connected event", "during publication"), start=11):
+            node = {"OrchardPeerHandoff": code}
+            with self.subTest(code=code), patch("sys.stdout", new=io.StringIO()) as out:
+                self.assertFalse(check.explain_handoff(node, node))
+                self.assertIn(label, out.getvalue())
+                self.assertFalse(check.explain_handoff({"OrchardPeerHandoff": 1}, node))
+                self.assertIn("No stable station handoff", out.getvalue())
 
     def test_startup_history_explains_an_absent_offer_without_qualifying_a_link(self):
         def record(step):

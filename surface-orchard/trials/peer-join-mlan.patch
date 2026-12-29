@@ -1,0 +1,10 @@
+--- a/nxp-mwifiex/mlan/mlan_main.h
++++ b/nxp-mwifiex/mlan/mlan_main.h
+@@ -2567,1 +2567,6 @@
+-		t_ptr publication;
++		t_ptr publication;
++#ifdef ORCHARD_PEER_JOIN
++		t_u64 receipt_join, receipt_down;
++		t_ptr receipt_token;
++		t_u32 receipt_primary;
++#endif

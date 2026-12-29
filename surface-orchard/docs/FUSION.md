@@ -1,6 +1,77 @@
 # One boot for three attended tests
 
+## Join
+
+**Next attended boot, December 29, 24G720.** The Kingston has passed
+readback; Join has not run on the Surface yet. Save work and shut down
+fully. Keep the base, AC, independent network adapter and tested Kingston
+attached. Hold Volume Down while powering on. At GRUB press `c`, type
+`configfile /join.cfg`, press Return, select macOS and sign in promptly.
+No A or T. Leave Camera closed. To return to the previous profile, use
+`configfile /wake.cfg`. For internal boot remove the stick while powered off.
+If the display blacks out or a request stalls, stop hardware tests; do not
+replay requests or count a cached result as a new measurement.
+
+Join uses 390 of the 392 [Wake](#wake) files unchanged, including the
+picker and OpenCore settings. The two replacements are:
+
+- [Marvell](NATIVE-WIFI.md#association-evidence): admit a fresh station
+  association by its matching connected event instead of assuming a
+  fixed count of earlier radio events. No automatic peer request.
+- [GP106](NVIDIA-RESEARCH.md#wake-and-join): distinguish the power
+  controller's stable halt flag from its pending interrupt state and
+  inspect memory **capacity**, conditionally. No GPU kernel or firmware
+  upload. No automatic GPU access or dependency of startup on this result.
+
+The [desktop update](DAILY-USE.md#join-files) is installed. Bluetooth
+depends on publication of the Marvell USB function, not on AirDrop. The
+two color cameras remain available on demand. The [IR-only window](CAMERA.md#independent-passive-infrared)
+uses the same installed app. No sensor or indicator is started at boot.
+The typing guard is the USB trial, not a change to normal input.
+
+From a healthy desktop on the original Mac, set `KINGSTON` to the actual
+mount point. Check `./orchard check-defaults --join --usb "$KINGSTON"`
+before any attended requests. The deployed files, AC, separate route
+and startup jobs are checked, not the live outcome. Acceptance still
+requires actual traffic over the station, peer data in both directions,
+an independently observed clipboard paste and separately validated GPU
+work. Do not use a failed or partial session to authorize another attempt.
+
+**Reproduce on the original private workspace only.** Build the Wake
+Marvell variant twice with `--join` appended after `--wake`. Build
+`bash scripts/build_gp106.sh power-limits` twice. Use the 15.2 SDK.
+Give the four distinct output directories to:
+
+```sh
+python3 -B tools/stage_join.py prepare --radios "$R1" "$R2" --boards "$G1" "$G2"
+python3 -B tools/stage_join.py private
+```
+
+Publication is separate and restricted to the checked Wake session.
+`python3 -B tools/stage_join.py publish` requires the reviewed startup
+set, verified media and an intact Wake entry. It refuses an existing
+destination. The actual readback verified the Join tree, shortcut,
+retained older profiles and 1,042 recovery files. Seven virtual boot
+cases retained the synthetic firmware variables. No internal EFI change.
+
 ## Wake
+
+**First physical boot, December 29, 24G720.** The owner confirmed
+Bluetooth and Wi-Fi working after boot. The native station on en5
+was powered, joined on 5 GHz channel 44 and passed an interface-bound
+HTTPS 200 check. The primary route stayed on en1. Bluetooth selected
+USB, completed both scripts and remained powered with the same process
+across the ten-second sample. Apple signature verification passed.
+Both enhanced RGB formats were registered on demand. The 400 ms typing
+guard and one touchscreen client were present. No new frame, input,
+Bluetooth audio or phone hotspot test is implied.
+
+The local Handoff listeners were active. The initial Apple peer request
+failed with a missing capability. On a separate attended request, Wake
+recorded acceptance and a stable handoff result **10** (no verified
+first home at publication) without an AWDL interface. This narrows the
+failure to a station prerequisite. Do not resubmit on the same boot.
+No transfer or remote paste was confirmed.
 
 **December 29, 24G720.** One optional Kingston entry. This is a
 machine-specific test, not an installer for another Surface. Power off

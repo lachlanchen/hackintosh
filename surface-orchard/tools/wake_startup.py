@@ -18,6 +18,7 @@ from verify_recovery import digest
 
 JOBS = ((power, power.SECOND, power.HELPER.with_name("boot-power-v2")),
         (bluetooth, bluetooth.FIRST, bluetooth.HELPER.with_name("boot-bluetooth-v1")))
+WAKE_PINS = {power: power.THIRD, bluetooth: bluetooth.SECOND}
 WAIT = re.compile(rb"Orchard normal: waiting before firmware: registryChanged, console=user, uptime=([0-9]{1,9})s")
 STOP = re.compile(rb"Orchard normal: stopped: deadline\. No retry\., console=user, uptime=([0-9]{1,9})s")
 
@@ -80,8 +81,11 @@ def installed(job, pin):
 
 def ready():
     station.installed(station.SNAPSHOT)
+    # Join keeps Wake as the fallback. Refuse an incomplete pair.
+    pins = {job: digest(job.HELPER) for job in WAKE_PINS}
+    require(pins in (WAKE_PINS, {job: job.PIN for job in WAKE_PINS}), "Mixed startup helpers")
     for job, old, backup in JOBS:
-        installed(job, job.PIN)
+        installed(job, pins[job])
         power.verify(backup, old, 0o755)
         station.signed(backup)
     require(mesh.defaults.menu(wake=True) and mesh.defaults.login_power() is not False and
@@ -90,11 +94,11 @@ def ready():
             "Incomplete Wake files or an explicit Wi-Fi opt-out")
 
 
-def candidate(job, path):
+def candidate(job, path, *, pin=None):
     source = path.absolute()
     require(source.name == job.HELPER.name and source.resolve(strict=True) == source and
             source.is_relative_to(station.ROOT/"build") and source.stat().st_nlink == 1 and
-            source.is_file() and digest(source) == job.PIN, "Unreviewed power or Bluetooth file")
+            source.is_file() and digest(source) == (pin or job.PIN), "Unreviewed power or Bluetooth file")
     station.signed(source)
     return source
 
@@ -117,13 +121,13 @@ def restore():
         if digest(job.HELPER) == old:
             installed(job, old)
             continue
-        installed(job, job.PIN)
+        installed(job, WAKE_PINS[job])
         power.verify(backup, old, 0o755)
         station.signed(backup)
         changes.append((job, old, backup))
     station.restore(station.SNAPSHOT)
     for job, old, backup in reversed(changes):
-        power.swap(backup, job.PIN, old, target=job.HELPER)
+        power.swap(backup, WAKE_PINS[job], old, target=job.HELPER)
         installed(job, old)
     if current != mesh.defaults.START_MENU:
         mesh.update_menu.install(prior, restart=False)
@@ -142,8 +146,8 @@ def update(sources, services, menu, recheck):
     try:
         station.install(sources, recheck, station.SNAPSHOT)
         for job, old, _ in JOBS:
-            power.swap(services[job], old, job.PIN, target=job.HELPER)
-            installed(job, job.PIN)
+            power.swap(services[job], old, WAKE_PINS[job], target=job.HELPER)
+            installed(job, WAKE_PINS[job])
         require(menu_state()[0] == mesh.defaults.START_MENU, "Concurrent menu update")
         mesh.update_menu.install(menu, restart=False)
         ready()
@@ -158,7 +162,7 @@ def prepare(action, builds):
     stage_wake.main("private")
     require(len(builds) == 6, "Supply four station builds, boot-power and boot-bluetooth")
     sources = station.candidates(builds[:4], station.SNAPSHOT)
-    services = {job: candidate(job, path) for (job, _, _), path in zip(JOBS, builds[4:])}
+    services = {job: candidate(job, path, pin=WAKE_PINS[job]) for (job, _, _), path in zip(JOBS, builds[4:])}
     menu = stage_wake.helper("OrchardWiFi")
     require(menu_state()[0] == mesh.defaults.START_MENU and
             sha256(mesh.update_menu.verify(menu)).hexdigest() == mesh.defaults.WAKE_MENU, "Unexpected menu")

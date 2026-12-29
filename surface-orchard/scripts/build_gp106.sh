@@ -28,6 +28,11 @@ probe_headers() {
 mode=${1:-identity}
 status_only=false
 settle=false
+limits=false
+if [[ $mode == power-limits ]]; then
+  limits=true
+  mode=power-settle
+fi
 if [[ $mode == power-settle ]]; then
   settle=true
   mode=power-fenced
@@ -685,6 +690,11 @@ case ${1:-identity} in
                 status_opts+=(-DORCHARD_PMU_SETTLE)
                 objc+=(-DORCHARD_PMU_SETTLE)
               fi
+              if [[ $limits == true ]]; then
+                flags+=(-DORCHARD_PMU_LIMITS)
+                status_opts+=(-DORCHARD_PMU_LIMITS)
+                objc+=(-DORCHARD_PMU_LIMITS)
+              fi
               for sanitizer in address,undefined thread; do
                 xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize="$sanitizer" \
                   -fno-sanitize-recover=all "${opts[@]}" "${status_opts[@]}" -I"$out/probe" \
@@ -752,7 +762,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|capture|power-state|power-fenced|power-settle|power-visit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|capture|power-state|power-fenced|power-settle|power-limits|power-visit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -821,6 +831,7 @@ if [[ $name = OrchardGP106Qualification ]]; then
   if [[ $status_only == true ]]; then mode=power-state; fi
   if [[ $fenced == true ]]; then mode=power-fenced; fi
   if [[ $settle == true ]]; then mode=power-settle; fi
+  if [[ $limits == true ]]; then mode=power-limits; fi
   python3 -B tools/gp106_imports.py "$mode" "${bundle%/Contents}"
 fi
 file "$bundle/MacOS/$name"

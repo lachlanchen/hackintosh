@@ -60,6 +60,15 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
     }
 
     static func infrared() {
+        let id = SurfaceVideo.infrared.rawValue
+        let color = [SurfaceVideo.front.rawValue, SurfaceVideo.rear.rawValue, "unrelated"]
+        for inputs in [color + [id], [id] + color, [id], [id.lowercased()]] {
+            let chosen = SurfaceVideo.infraredInput(in: inputs, id: { $0 })
+            precondition(chosen.count == 1 && chosen[0].uppercased() == id)
+        }
+        for inputs in [[], color, color + [id, id.lowercased()]] {
+            precondition(SurfaceVideo.infraredInput(in: inputs, id: { $0 }).isEmpty)
+        }
         func check(_ deadline: Any?, _ status: String? = "armed",
                    _ pattern: String? = "OV7251 vertical bars verified") -> InfraredStatus {
             InfraredStatus(status: status, pattern: pattern, deadline: deadline, now: 100)

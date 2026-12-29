@@ -84,6 +84,9 @@ static void predict_join(orchard_probe *first,orchard_probe *second,unsigned ind
         if (!i && late) {
             reset_home_fixture();
             orchard_home_joined(&station);
+#ifdef ORCHARD_PEER_JOIN
+            orchard_host_connect_event(&adapter,station.curr_bss_params.bss_descriptor.channel,token);
+#endif
             orchard_desktop_join candidate={0};
             assert(orchard_desktop_note(&candidate,first,&adapter,token,now,changed ? station.curr_addr : NULL));
             now+=88000000000ULL;

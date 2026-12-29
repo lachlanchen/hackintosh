@@ -150,6 +150,9 @@ def check_relay(folder, files):
 
 
 def desktop(profile):
+    if profile == "join.cfg":
+        from stage_mesh import JOIN, check_join
+        return JOIN, check_join
     if profile == "wake.cfg":
         from stage_mesh import WAKE, check_wake
         return WAKE, check_wake

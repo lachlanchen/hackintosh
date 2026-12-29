@@ -15,13 +15,14 @@ import camera_archive as release
 from camera_runtime import camera_report as report, camera_state
 import update_camera_app as update
 
-SHA256 = "2f70a3f68eb39ee95e384ab44a6d21015f04e83ab7c36bd922f7ed8c180b461b"
+SHA256 = "fad9d227e2fe8740ea65867ecda09c4caecd0bf6426064c8729aa0780316eee4"
 ARCHIVED = {
     "8d2fa7552009d1a5e209dda940a149b5588a839ea2320438571afca18f6fc3ea": "8",
     "16df0cc4b2b0355c8dc18ab0ecd40571935fad11a9e5a8c29bcb25a7fc4e70f4": "9",
     "486d3f7ea572ff27a48bfd25f07a2bb02a88c5450408ad08fbfa829a91c82033": "10",
     "e1bda46c978afd3636e81681926fa2451ffdcd88b77dd704a5c66dce3aca3265": "11",
     "ddb4be66774f15e9dd9f684a023c4cde6ac2097eb54f20b1d88045f8faf8c6a1": "12",
+    "2f70a3f68eb39ee95e384ab44a6d21015f04e83ab7c36bd922f7ed8c180b461b": "13",
 }
 QUARANTINE = "com.apple.quarantine"
 
@@ -92,12 +93,19 @@ def first_install(source, team, files, *, preflight=False):
             raise
 
 
-def install_camera(path, apply, *, preflight=False):
+def install_camera(path, apply, *, preflight=False, independent=False):
     if preflight and apply:
         raise ValueError("Preflight cannot install")
     if os.getuid() == 0 or platform.system() != "Darwin" or platform.machine() != "x86_64":
         raise ValueError("Use the Intel macOS desktop without sudo")
-    if apply or preflight:
+    guard = None
+    if independent:
+        # Full checkout only, never the standalone kit or a first install.
+        if not (apply or preflight) or release.BUILD != "14":
+            raise ValueError("Independent update is limited to build 14")
+        from independent_infrared import update_guard
+        guard = update_guard()
+    elif apply or preflight:
         require_camera(report())
     data, quarantine = read_package(path)
     digest = sha256(data).hexdigest()
@@ -118,11 +126,18 @@ def install_camera(path, apply, *, preflight=False):
         if update.VIEWER.is_symlink():
             raise ValueError("Cannot replace an application symlink")
         if not update.VIEWER.exists():
+            if guard is not None:
+                raise ValueError("No original viewer to upgrade")
             first_install(app, team, files, preflight=preflight)
         elif update.release_build(update.EXT) == release.BUILD:
+            if guard is not None:
+                guard()
             if update.check(update.VIEWER, team, release.BUILD) != files:
                 raise ValueError("Installed app differs at the same build number")
             print("Matching app already installed. No changes.")
+        elif guard is not None:
+            guard()
+            update.install(app, apply, preflight=preflight, guard=guard)
         else:
             require_camera(report())
             update.install(app, apply, release=release.BUILD, preflight=preflight)

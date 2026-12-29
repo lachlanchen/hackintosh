@@ -19,19 +19,23 @@ from verify_recovery import digest
 HELPER = "997c0f2f1eeb9f6dce958a4c438deddc681b5fdf95c093e5f0075521208e0596"
 POWER_HELPER = "9c446c39e91879a32976b8519d1200615f23f733268b872f9660d9ec4e8ac6d9"
 SETTLE_HELPER = "233fc4bfb36bbd0d4311fa76add266a33cb1c0dabf1a9410655c49aeaa7fbf83"
+LIMITS_HELPER = "a78bebcbc4d181ca6224f221d1c40089d81408d22ba25acac5370c80d6650f5b"
 LENGTH = 0x90000
 
 
-def reader(root, *, power=False, settle=None):
-    if power and settle is None:
+def reader(root, *, power=False, settle=None, limits=False):
+    if power and settle is None and not limits:
         # Cached-only callers may not have a login receipt. Choose a reader
         # from the loaded policy, without submitting an IOService request.
         nodes = ir.camera.registry("-c", "OrchardGP106Qualification", 1)
         settle = len(nodes) == 1 and nodes[0].get("OrchardLayoutPolicy") == "state-v12"
-    require(not settle or power, "Settle is status-only")
+        limits = len(nodes) == 1 and nodes[0].get("OrchardLayoutPolicy") == "state-v13"
+    require(not (settle and limits) and (power or not (settle or limits)), "One status-only observer required")
     name, pin, mode = ("request-power", POWER_HELPER, "power-state") if power else ("request-capture", HELPER, "capture")
     if settle:
         pin, mode = SETTLE_HELPER, "power-settle"
+    if limits:
+        pin, mode = LIMITS_HELPER, "power-limits"
     for path in sorted((root / "build").glob("gp106.??????/" + name)):
         info = path.lstat()
         if (stat.S_ISREG(info.st_mode) and path.resolve(strict=True) == path and
@@ -69,7 +73,7 @@ def check_live(*, power=False):
              and not any(k in login for k in ("auto_peer", "auto_ready", "auto_share", "auto_wireless",
                                                "auto_home36", "auto_map", "auto_policy", "auto_late",
                                                "auto_visit", "auto_steady", "auto_relay", "auto_mesh", "auto_start",
-                                               "auto_wake")))
+                                               "auto_wake", "auto_join")))
     require(early or state.automatic_profile(login) == profile, "Login and loaded station disagree")
     return login, profile
 
@@ -107,8 +111,10 @@ def power_status(usb=None, *, local=False):
     from peer_start import verified_media
     initial = check_live(power=True)
     require(initial[1] in auto.POWER_PROFILES, "Expected a status-only GTX profile")
-    settle = initial[1] == "wake.cfg"
-    helper = reader(root, power=True, settle=settle)
+    options = {"power": True, "settle": initial[1] == "wake.cfg"}
+    if initial[1] == "join.cfg":
+        options["limits"] = True
+    helper = reader(root, **options)
     mounts, pair = verified_media(usb, profile=initial[1], live=True)
     with (HELPERS / "request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -120,12 +126,12 @@ def power_status(usb=None, *, local=False):
         start = time.monotonic()
         if local:
             graphics_health.trial_check(login["boot_session"])
-            require(reader(root, power=True, settle=settle) == helper, "Observer changed. No GPU request.")
+            require(reader(root, **options) == helper, "Observer changed. No GPU request.")
         confirm_status(helper, local=local)
         require(time.monotonic()-start < 60, "Confirmation expired. No request.")
         graphics_health.trial_check(login["boot_session"])
         require(check_live(power=True) == initial and lease.base.mounted_identity(mounts) == pair and
-                reader(root, power=True, settle=settle) == helper and time.monotonic()-start < 75,
+                reader(root, **options) == helper and time.monotonic()-start < 75,
                 "Confirmation, helper or live state changed. No request.")
         with gpu_pending(login, label="GTX power status"):
             require(subprocess.run([*ADMIN, helper, "--observe-power"], timeout=30).returncode == 0 and

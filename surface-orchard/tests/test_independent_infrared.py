@@ -172,6 +172,41 @@ class Passive(unittest.TestCase):
                 self.assertEqual(checked.call_count, int(expected == 0))
                 launched.assert_not_called()
 
+    def test_update_requires_same_idle_boot_camera_viewer_and_active_release(self):
+        self.build.return_value = "13"
+        with (patch("update_camera_app.idle") as idle, patch.object(ir, "snapshot") as snap,
+              patch.object(ir.camera, "verify_stream_release", return_value="team"),
+              patch.object(ir.camera, "require_active_release") as active,
+              patch.object(ir, "viewer_seal", return_value="sealed") as seal):
+            for status in (ir.LIGHT, ir.STANDBY, ir.TESTED, ir.CONSUMED, state.ARMED, None):
+                snap.return_value = ("boot", 83, status) if status else None
+                self.assertRaises(ValueError, ir.update_guard)
+            for status in (ir.DONE, ir.CANCELLED, state.IDLE):
+                snap.return_value = ("boot", 83, status)
+                guard = ir.update_guard()
+                guard()
+                active.assert_called_with("team", "13")
+                for changed in (("new", 83, status), ("boot", 84, status), ("boot", 83, ir.LIGHT)):
+                    snap.return_value = changed
+                    self.assertRaises(ValueError, guard)
+            snap.return_value = ("boot", 83, state.IDLE)
+            self.build.return_value = "12"
+            self.assertRaises(ValueError, ir.update_guard)
+            seal.return_value = "other"
+            self.assertRaises(ValueError, guard)
+            seal.return_value = "sealed"
+            idle.side_effect = ValueError("busy")
+            self.assertRaisesRegex(ValueError, "busy", guard)
+
+    def test_dedicated_handoff_never_opens_an_rgb_window(self):
+        for changed in (None, 882):
+            with (patch.object(ir, "preview_state", return_value=(state.ARMED, 5_000_000)),
+                  patch.object(ir, "infrared_viewer", side_effect=[881, changed]),
+                  patch.object(ir.subprocess, "run") as launch):
+                self.assertRaisesRegex(ValueError, "viewer changed", ir.view_once, "boot", 83, dedicated=881)
+                self.assertEqual(launch.call_count, 1)
+                self.assertEqual(launch.call_args.args[0][-2:], ["--args", "--infrared-standby"])
+
     def test_handoff_still_requires_active_release_identity_and_unmodified_bundle(self):
         for fault in ("changed", "inactive", "reboot", "stop", None):
             with (patch.object(ir, "viewer_seal", return_value="new" if fault == "changed" else "old"),
@@ -269,6 +304,40 @@ class Passive(unittest.TestCase):
                     self.assertEqual(ir.prepare_still(first, viewer=True, local=True), 0 if stop == len(stages) else 77)
                 self.assertEqual(passed, stages[:stop + 1])
                 self.assertEqual(view.call_count, int(stop == len(stages)))
+
+    def test_dedicated_view_needs_one_idle_launch_with_the_exact_mode(self):
+        with (patch("update_camera_app.idle") as idle, patch.object(ir.time, "sleep"),
+              patch.object(ir.subprocess, "run") as run):
+            idle.side_effect = ValueError("existing viewer")
+            self.assertRaisesRegex(ValueError, "existing", ir.open_infrared)
+            run.assert_not_called()
+            idle.side_effect = None
+            run.side_effect = [None, subprocess.CompletedProcess([], 1, b""),
+                               subprocess.CompletedProcess([], 0, b"881\n")]
+            self.assertEqual(ir.open_infrared(), 881)
+            self.assertEqual(run.call_args_list[0].args[0],
+                             ["/usr/bin/open", "-a", str(ir.camera.VIEWER), "--args", "--infrared-standby"])
+            run.side_effect = None
+            for sample in (b"0\n", b"1\n", b"33\n88\n", b"88 --still\n"):
+                run.return_value = subprocess.CompletedProcess([], 0, sample)
+                self.assertRaises(ValueError, ir.infrared_viewer)
+            run.return_value = subprocess.CompletedProcess([], 1, b"")
+            self.assertRaisesRegex(ValueError, "No light", ir.open_infrared)
+
+    def test_changed_standby_viewer_stops_before_indicator(self):
+        self.build.return_value = "14"
+        with ExitStack() as stack:
+            for obj, name in ((ir, "attend"), (ir, "helpers"), (ir, "camera_wiring"),
+                              (ir, "local_console"), (ir, "local_tools"), (ir, "viewer_seal"),
+                              (ir.camera, "verify_stream_release"), (ir.graphics_health, "trial_check")):
+                stack.enter_context(patch.object(obj, name, return_value=True))
+            stack.enter_context(patch("surface_orchard.formats", return_value=0))
+            stack.enter_context(patch.object(ir, "open_infrared", return_value=881))
+            stack.enter_context(patch.object(ir, "infrared_viewer", return_value=882))
+            command = stack.enter_context(patch.object(ir.subprocess, "run"))
+            self.assertRaisesRegex(ValueError, "viewer changed", ir.prepare_still,
+                                   ("stable", 83, state.IDLE), viewer=True, local=True)
+            command.assert_not_called()
 
     def test_local_request_reaches_guarded_viewer_only(self):
         first = ("stable", 83, state.IDLE)

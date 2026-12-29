@@ -57,6 +57,8 @@ class DistributionTests(unittest.TestCase):
             install.assert_called_with(Path("candidate.zip"), False, preflight=False)
             orchard_setup.main(["install-camera", "candidate.zip"])
             install.assert_called_with(Path("candidate.zip"), True, preflight=False)
+            orchard_setup.main(["install-camera", "--independent", "--check", "candidate.zip"])
+            install.assert_called_with(Path("candidate.zip"), False, preflight=True, independent=True)
         with self.assertRaisesRegex(ValueError, "cannot install"):
             setup.install_camera(Path("candidate.zip"), True, preflight=True)
 
@@ -82,6 +84,9 @@ class DistributionTests(unittest.TestCase):
                 idle.assert_called_once()
                 active.assert_not_called()
                 self.assertFalse(list(root.iterdir()))
+                with patch("independent_infrared.update_guard"):
+                    with self.assertRaisesRegex(ValueError, "No original viewer"):
+                        setup.install_camera(package, True, independent=True)
                 viewer.mkdir()
                 setup.install_camera(package, False, preflight=True)
                 active.assert_called_once_with(("8",))

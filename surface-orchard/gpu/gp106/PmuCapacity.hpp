@@ -9,6 +9,9 @@ namespace orchard::pascal::pmu {
 // GP106 PPWR Falcon only. No ports for data, instructions, boot or reset.
 constexpr uint32_t page=0x10a000;
 enum class Field : uint32_t {
+#ifdef ORCHARD_PMU_LIMITS
+    interrupt=0x008,
+#endif
     engine=0x3c0, dma=0x10c, idle=0x04c, control=0x100, capacity=0x108
 };
 constexpr uint32_t resetOn=1,resetOff=0,scrubCode=4,scrubData=2;
@@ -83,13 +86,32 @@ struct Status {
 };
 template<class Read> bool diagnose(Read &read,Status &out) {
     detail::Sample s{};
-    if (!detail::observe(read,s) || !detail::confirm(read,s)) return false;
+    if (!detail::observe(read,s)) return false;
+#ifdef ORCHARD_PMU_LIMITS
+    // This is status only. Never pass a size through compare() or
+    // geometry() while CPUCTL is nonzero. IRQSTAT is not IRQSCLR.
+    uint32_t irq=0;
+    if (s.control==0x10) {
+        uint32_t v=0;
+        if (!read(Field::interrupt,irq) || !detail::readable(irq)) return false;
+        if (!(irq&~0x10u) &&
+            (!read(Field::capacity,s.size) || !detail::readable(s.size) ||
+             !(s.size&511) || !((s.size>>9)&511) ||
+             !read(Field::capacity,v) || v!=s.size)) return false;
+        if (!read(Field::interrupt,v) || v!=irq) return false;
+    }
+#endif
+    if (!detail::confirm(read,s)) return false;
     unsigned kind=0;
     if (s.engine) kind=OrchardPowerReset;
     else if (s.dma&scrub) kind=(s.dma&scrub)==scrub ? OrchardScrubBoth :
         (s.dma&scrubCode) ? OrchardScrubCode : OrchardScrubData;
     else if (s.idle) kind=s.idle>>16 ? OrchardUnknownIdle :
         s.idle==1 ? OrchardBusyCore : (s.idle&1) ? OrchardBusyBoth : OrchardBusyExternal;
+#ifdef ORCHARD_PMU_LIMITS
+    else if (s.control==0x10) kind=!irq ? OrchardHaltClear :
+        irq==0x10 ? OrchardHaltPending : OrchardHaltOther;
+#endif
     else if (s.control) kind=s.control==0x10 ? OrchardHaltFlag :
         s.control==0x40 ? OrchardAliasFlag : OrchardOtherControl;
     else kind=OrchardQuiet;

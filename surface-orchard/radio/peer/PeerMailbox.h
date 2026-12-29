@@ -155,6 +155,10 @@ typedef struct orchard_probe {
 int orchard_host_probe_bind(orchard_probe *probe);
 #ifdef ORCHARD_PEER_LATE
 int orchard_host_desktop_mark(const orchard_probe *,void *,t_ptr);
+#ifdef ORCHARD_PEER_JOIN
+void orchard_host_connect_event(void *,unsigned,t_ptr);
+unsigned orchard_host_join_refusal(const orchard_probe *,void *,t_ptr);
+#endif
 #endif
 int orchard_host_probe_arm(orchard_probe *probe,void *adapter,t_ptr token);
 #ifdef ORCHARD_PEER_STATION

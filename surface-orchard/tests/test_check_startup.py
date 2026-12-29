@@ -95,9 +95,9 @@ class StartupTests(unittest.TestCase):
         self.assertNotIn("private path", text.getvalue())
 
     def test_viewer_versions_and_dual_driver_cannot_mask_another_boot(self):
-        for release in ("4", "5", "6", "7", "8", "9", "10", "11", "12", "13"):
+        for release in ("4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14"):
             self.assertTrue(all(check.runtime(self.data, release, release).values()))
-        for release in (None, "3", "14"):
+        for release in (None, "3", "15"):
             self.assertFalse(all(check.runtime(self.data, release, release).values()))
         camera = self.data["front_camera_trial"] | dict(scene_build=check.DUAL_VIDEO, front_field="full",
                                                         rear_capture="stream stopped")

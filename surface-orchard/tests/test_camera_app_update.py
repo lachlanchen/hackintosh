@@ -36,10 +36,10 @@ class CameraUpdateTests(unittest.TestCase):
                         ("7","8"), ("8","7"), ("8","9"), ("9","8"), ("9","9"), ("10","10"),
                         ("9","10"), ("10","9"), ("10","8"), ("8","10"), ("11","11"), ("010","010"),
                         ("10","11"), ("11","10"), ("12","12"), ("12","11"), ("11","12"),
-                        ("13","13"), ("12","13"), ("13","12"), ("14","14")):
+                        ("13","13"), ("12","13"), ("13","12"), ("14","14"), ("13","14"), ("14","13"), ("15","15")):
                 for path,value in ((host,x), (ext,y)):
                     (path/"Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleVersion":value}))
-                if x == y and x in ("4","5","6","7","8","9","10","11","12","13"):
+                if x == y and x in ("4","5","6","7","8","9","10","11","12","13","14"):
                     self.assertEqual(update.release_build(ext),x)
                 else:
                     with self.assertRaises(ValueError):
@@ -55,7 +55,8 @@ class CameraUpdateTests(unittest.TestCase):
         self.assertEqual(update.upgrade_from("10"),"11")
         self.assertEqual(update.upgrade_from("11"),"12")
         self.assertEqual(update.upgrade_from("12"),"13")
-        for build in ("13", "14", "3", "5.0", 5, None):
+        self.assertEqual(update.upgrade_from("13"),"14")
+        for build in ("14", "15", "3", "5.0", 5, None):
             with self.assertRaises(ValueError):
                 update.upgrade_from(build)
 
@@ -114,8 +115,15 @@ class CameraUpdateTests(unittest.TestCase):
                  patch.object(update,"verify_stream_release"), patch.object(update,"idle"), \
                  patch.object(update.subprocess,"check_output",return_value="24G720"), \
                  patch.object(update,"check",side_effect=check), redirect_stdout(StringIO()):
+                def changed():
+                    raise ValueError("viewer changed")
+                with patch.object(update, "exchange") as rename:
+                    for apply in (False, True):
+                        with self.assertRaisesRegex(ValueError, "viewer changed"):
+                            update.install(source, apply, preflight=not apply, guard=changed)
+                    rename.assert_not_called()
                 with self.assertRaisesRegex(ValueError,"simulated verification failure"):
                     update.install(source,True)
             self.assertEqual((old/"build").read_text(),"6")
             self.assertEqual((source/"build").read_text(),"7")
-            self.assertEqual(len(list((root/"private").glob("*/OrchardCamera6.zip"))),1)
+            self.assertEqual(len(list((root/"private").glob("*/OrchardCamera6.zip"))),2)

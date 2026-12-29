@@ -91,6 +91,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     let extensionID = "art.lazying.orchard-camera-viewer.front"
     var activation: OSSystemExtensionRequest?
     let activationOnly = CommandLine.arguments.dropFirst().elementsEqual(["--activate-extension"])
+    let infraredOnly = CommandLine.arguments.dropFirst().contains("--infrared-standby")
 
     @objc func enableSurfaceCameras() {
         guard activation == nil else { return }
@@ -131,7 +132,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         let menu = NSMenu(), item = NSMenuItem(), appMenu = NSMenu()
         let embedded = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/SystemExtensions")
             .appendingPathComponent(extensionID + ".systemextension")
-        if FileManager.default.fileExists(atPath: embedded.path) {
+        if !infraredOnly && FileManager.default.fileExists(atPath: embedded.path) {
             let enable = appMenu.addItem(withTitle: "Enable Surface Cameras", action: #selector(enableSurfaceCameras),
                                          keyEquivalent: "")
             enable.target = self; appMenu.addItem(.separator())
@@ -201,18 +202,27 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     @objc func refreshDevices() {
         let old = selected
-        inputs = devices(); picker.removeAllItems()
+        let available = devices()
+        inputs = infraredOnly ? SurfaceVideo.infraredInput(in: available, id: { $0.uniqueID }) : available
+        picker.removeAllItems()
         for d in inputs {
             let item = NSMenuItem(title: d.localizedName,action: nil,keyEquivalent: "")
             item.representedObject = d.uniqueID; picker.menu?.addItem(item)
         }
         if let i = inputs.firstIndex(where: { $0.uniqueID == old }) { picker.selectItem(at: i) }
         else if !inputs.isEmpty { picker.selectItem(at: 0) }
-        if inputs.isEmpty { picker.addItem(withTitle: "No macOS camera"); picker.isEnabled = false }
-        else { picker.isEnabled = true }
+        if inputs.isEmpty {
+            picker.addItem(withTitle: infraredOnly ? "Infrared camera unavailable" : "No macOS camera")
+        }
+        picker.isEnabled = !inputs.isEmpty && !infraredOnly
         selected = picker.selectedItem?.representedObject as? String
         if selected != old || !requested { stop() }
         updateQuality()
+        if infraredOnly {
+            stripView.isHidden = true
+            footer.stringValue = inputs.isEmpty ? "No unique infrared input" : "Surface Infrared Camera (OV7251)"
+            return
+        }
         let detected = detectedSensors()
         let active = Set(inputs.compactMap { SurfaceVideo(deviceID: $0.uniqueID) })
         let unavailable = detected.filter { sensor in
@@ -356,6 +366,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         if requested { stop(); return }
         guard let d = inputs.first(where: { $0.uniqueID == selected }) else { return }
         let sensor = SurfaceVideo(deviceID: d.uniqueID)
+        guard !infraredOnly || sensor == .infrared else { return }
         let approval = sensor == .infrared ? displayedApproval : nil
         if sensor == .infrared {
             guard window.isKeyWindow, approval != nil, infraredReading().approval == approval else {

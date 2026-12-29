@@ -67,6 +67,27 @@ def snapshot():
     return session, *phase(nodes, state.uptime_us())
 
 
+def update_guard():
+    """Bind an existing app upgrade to this quiet independent camera and boot."""
+    from update_camera_app import idle
+    idle()
+    first = snapshot()
+    require(first is not None and first[2] in (state.IDLE, DONE, CANCELLED),
+            "Need an idle independent camera with no IR check in progress")
+    build = camera.release_build(camera.EXT)
+    require(build in ("13", "14"), "Independent update requires Camera 13 or 14")
+    team = camera.verify_stream_release((build,))
+    seal = viewer_seal()
+
+    def unchanged():
+        require(snapshot() == first and viewer_seal() == seal,
+                "Camera session or installed viewer changed during update")
+        camera.require_active_release(team, build)
+        idle()
+
+    return unchanged
+
+
 def helpers():
     for helper, _ in INFRARED.values():
         require(helper.resolve(strict=True) == helper and helper.is_file()
@@ -121,16 +142,51 @@ def preview_state(identity):
     return value, 0
 
 
-def view_once(session, identity):
+def infrared_viewer():
+    pattern = r"^/Applications/Orchard Camera\.app/Contents/MacOS/OrchardCameraViewer --infrared-standby$"
+    result = subprocess.run(["/usr/bin/pgrep", "-u", str(os.getuid()), "-f", pattern],
+                            capture_output=True, timeout=3)
+    sample = result.stdout.splitlines()
+    if result.returncode == 1 and not sample:
+        return None
+    require(result.returncode == 0 and len(sample) == 1 and sample[0].isdigit()
+            and int(sample[0]) > 1, "No unique infrared-only viewer")
+    return int(sample[0])
+
+
+def open_infrared():
+    from update_camera_app import idle
+    # LaunchServices ignores --args for an existing process. Never start a
+    # second app, or consume the indicator opportunity on an RGB window.
+    idle()
+    subprocess.run(["/usr/bin/open", "-a", str(camera.VIEWER), "--args", "--infrared-standby"],
+                   check=True, timeout=5)
+    for _ in range(20):
+        pid = infrared_viewer()
+        if pid:
+            return pid
+        time.sleep(0.1)
+    raise ValueError("Infrared viewer did not launch in standby. No light or exposure requested.")
+
+
+def view_once(session, identity, *, dedicated=None):
     value, remaining = preview_state(identity)
     if value not in (CONSUMED, DONE) and (value != state.ARMED or not remaining):
+        if value == CANCELLED:
+            print("IR ticket expired or was cancelled by color video. No IR scene confirmed.")
         print("No active IR approval. Do not retry.")
         return 77
     end = time.monotonic() + remaining / 1e6 + 4
     if value == state.ARMED:
         # The signed viewer rechecks authorization on click, never on activation.
         print(f"Click Still once now ({remaining / 1e6:.1f}s remaining). Verify the indicator goes off.", flush=True)
-        subprocess.run(["/usr/bin/open", str(camera.VIEWER)], check=True, timeout=5)
+        if dedicated is not None:
+            require(infrared_viewer() == dedicated, "Infrared viewer closed. Do not retry.")
+            subprocess.run(["/usr/bin/open", "-a", str(camera.VIEWER), "--args", "--infrared-standby"],
+                           check=True, timeout=5)
+            require(infrared_viewer() == dedicated, "Infrared viewer changed. Do not retry.")
+        else:
+            subprocess.run(["/usr/bin/open", str(camera.VIEWER)], check=True, timeout=5)
     taken = value in (CONSUMED, DONE)
     stopped_once = value == DONE
     while time.monotonic() < end:
@@ -162,7 +218,7 @@ def viewer_seal():
     return before.st_dev, before.st_ino, files
 
 
-def handoff(session, identity, seal, build, team):
+def handoff(session, identity, seal, build, team, *, dedicated=None):
     # The helper already sampled the armed ticket. Repeating stapler, spctl
     # and kmutil here can cost much of its 30 s (or shorter) lifetime.
     attend()
@@ -170,6 +226,9 @@ def handoff(session, identity, seal, build, team):
     require(camera.run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip() == session and
             not stopped({"boot_session": session}) and viewer_seal() == seal,
             "Boot or signed viewer changed. Do not retry.")
+    if build == "14":
+        require(type(dedicated) is int and dedicated > 1, "No dedicated IR viewer. Do not retry.")
+        return view_once(session, identity, dedicated=dedicated)
     return view_once(session, identity)
 
 
@@ -206,7 +265,12 @@ def prepare_still(first, *, viewer=False, local=False):
     graphics_health.trial_check(session)
     if local:
         local_console(actions)
-    if viewer:
+    dedicated = None
+    if viewer and build == "14":
+        dedicated = open_infrared()
+        if not local:
+            print("Infrared standby selected. Leave Still untouched until approval.", flush=True)
+    elif viewer:
         # Selecting an input does not request a frame. Do this
         # before either the indicator deadline or the exposure deadline starts.
         if not local:
@@ -225,6 +289,8 @@ def prepare_still(first, *, viewer=False, local=False):
     for action, before, after in STEPS:
         attend()
         helpers()
+        if dedicated:
+            require(infrared_viewer() == dedicated, "Infrared viewer changed. No further request.")
         if viewer and after == state.ARMED:
             require(viewer_seal() == seal, "Viewer changed before approval. No request.")
         require(snapshot() == (session, identity, before), "Camera or boot changed. No further request.")
@@ -240,6 +306,9 @@ def prepare_still(first, *, viewer=False, local=False):
         else:
             subprocess.run([*ADMIN, *actions[action]], check=True, timeout=60)
         if viewer and after == state.ARMED:
+            if dedicated:
+                require(infrared_viewer() == dedicated, "Viewer closed during approval. Do not retry.")
+                return handoff(session, identity, seal, build, team, dedicated=dedicated)
             return handoff(session, identity, seal, build, team)
         require(snapshot() == (session, identity, after), "Unconfirmed IR transition. Do not retry.")
     print("On Surface Infrared Camera, click Still once now. Verify the light goes off.", flush=True)

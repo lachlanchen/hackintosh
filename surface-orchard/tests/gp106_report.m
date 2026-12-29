@@ -106,8 +106,14 @@ static void boardReports(NSDictionary *prior) {
     d[@"OrchardPmuStatus"]=@0x60040000;
     assert(report(d)==Stop);
     d[@"OrchardBoardState"]=@"power-observed-and-released";
+#ifdef ORCHARD_PMU_LIMITS
+    for (int binary=0;binary<2;++binary) for (unsigned i=1;i<=OrchardHaltOther;++i) {
+        if (i==OrchardHaltFlag) continue;
+        const unsigned word=0x60000000|(i<<18)|(orchard_power_capacity(i) ? 513 : 0);
+#else
     for (int binary=0;binary<2;++binary) for (unsigned i=1;i<=OrchardQuiet;++i) {
         const unsigned word=0x60000000|(i<<18)|(i==OrchardQuiet ? 513 : 0);
+#endif
         d[@"OrchardPmuStatus"]=wireNumber(word,32,binary);
 #ifdef ORCHARD_PMU_SETTLE
         [d removeObjectForKey:@"OrchardPmuTrace"];
@@ -122,6 +128,15 @@ static void boardReports(NSDictionary *prior) {
         old[@"OrchardLayoutPolicy"]=@"state-v11";
         old[@"OrchardBoardBudget"]=@"one-status-v1";
         assert(report(old)==Stop);
+#ifdef ORCHARD_PMU_LIMITS
+        old[@"OrchardLayoutPolicy"]=@"state-v12";
+        old[@"OrchardBoardBudget"]=@"one-settle-v1";
+        old[@"OrchardPmuTrace"]=@(trace^0x0c000000);
+        assert(report(old)==Stop);
+        old=d.mutableCopy;
+        old[@"OrchardPmuTrace"]=@(trace^0x0c000000);
+        assert(report(old)==Stop);
+#endif
 #endif
         assert(report(d)==PowerObserved);
     }

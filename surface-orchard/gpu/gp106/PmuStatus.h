@@ -7,9 +7,35 @@
 enum {
     OrchardPowerReset=1, OrchardScrubCode, OrchardScrubData, OrchardScrubBoth,
     OrchardBusyCore, OrchardBusyExternal, OrchardBusyBoth, OrchardUnknownIdle,
-    OrchardHaltFlag, OrchardAliasFlag, OrchardOtherControl, OrchardQuiet
+    OrchardHaltFlag, OrchardAliasFlag, OrchardOtherControl, OrchardQuiet,
+#ifdef ORCHARD_PMU_LIMITS
+    OrchardHaltClear, OrchardHaltPending, OrchardHaltOther
+#endif
 };
 
+#ifdef ORCHARD_PMU_LIMITS
+#ifndef ORCHARD_PMU_SETTLE
+#error "Limits requires the bounded scrub observer"
+#endif
+static inline unsigned orchard_power_capacity(unsigned kind) {
+    return kind==OrchardQuiet || kind==OrchardHaltClear || kind==OrchardHaltPending;
+}
+
+static inline unsigned orchard_power_reason(uint32_t word) {
+    if ((word>>24)!=0x60) return 0;
+    const unsigned kind=(word>>18)&63;
+    if (!(word&0x3ffff)) {
+        if (kind==OrchardHaltOther) return kind;
+        if (kind==OrchardHaltFlag) return 0;
+        return kind>=OrchardPowerReset && kind<OrchardQuiet ? kind : 0;
+    }
+    return orchard_power_capacity(kind) && (word&511) && ((word>>9)&511) ? kind : 0;
+}
+
+#define ORCHARD_POWER_POLICY "state-v13"
+#define ORCHARD_POWER_BUDGET "one-limits-v1"
+#define ORCHARD_TRACE_TAG 0x38000000u
+#else
 static inline unsigned orchard_power_reason(uint32_t word) {
     if ((word&0xff03ffffu)==0x60000000u) {
         unsigned kind=(word>>18)&63;
@@ -24,7 +50,10 @@ static inline unsigned orchard_power_reason(uint32_t word) {
 #define ORCHARD_POWER_POLICY "state-v12"
 #define ORCHARD_POWER_BUDGET "one-settle-v1"
 #define ORCHARD_TRACE_TAG 0x34000000u
+#endif
+#endif
 
+#ifdef ORCHARD_PMU_SETTLE
 static inline unsigned orchard_scrubbing(unsigned kind) {
     return kind>=OrchardScrubCode && kind<=OrchardScrubBoth;
 }

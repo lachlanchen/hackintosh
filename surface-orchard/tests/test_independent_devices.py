@@ -75,6 +75,24 @@ class Automatic(unittest.TestCase):
         self.assertEqual(data["auto_video"], "unconfirmed")
         self.assertNotIn("fusion_next", data)
         self.assertNotIn("fusion_generation", data)
+
+    def test_join_station_does_not_depend_on_a_video_or_gpu_result(self):
+        self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.JOIN_UUID)
+        for gpu in ("", auto.SETTLE_UUID, auto.FENCED_UUID, auto.LIMITS_UUID):
+            loaded = self.loaded + (f"{auto.GPU} (0.1.0) {gpu}\n" if gpu else "")
+            result = auto.observe(loaded, [], [self.radio], [self.card])
+            self.assertTrue(result["auto_join"] and result["fusion_peer"])
+            self.assertEqual(result["auto_gtx_loaded"], gpu == auto.LIMITS_UUID)
+            self.assertNotIn("fusion_next", result)
+            self.assertEqual(state.automatic_profile(result), "private channel observer")
+            result["auto_passive"] = True
+            self.assertEqual(state.automatic_profile(result), "join.cfg")
+            self.assertEqual(state.automatic_profile(result | {"auto_wake": True}), "private channel observer")
+        self.card["OrchardStationRoleResult"] = 0
+        self.assertEqual(state.station_label(self.observation()), "join.cfg driver")
+
+    def test_station_rejects_unrelated_or_changed_driver(self):
+        data = self.observation()
         self.assertFalse(state.station_matches(data, [dict(self.card, IORegistryEntryID=13)]))
         self.assertFalse(state.station_matches(data, [dict(self.card, OrchardBootStage="blocked")]))
         self.assertFalse(state.station_matches(dict(data, macos_build="new"), [self.card]))
@@ -159,6 +177,16 @@ class Automatic(unittest.TestCase):
         ids, _ = json.JSONDecoder().raw_decode(values.lstrip())
         self.assertCountEqual(ids, [UUID(build).hex for build in auto.STATIONS])
         self.assertEqual(len(ids), len(set(ids)))
+        root = Path(__file__).resolve().parents[1]
+        menu = (root / "menu/main.swift").read_text()
+        for identity in auto.DESKTOP.values():
+            self.assertIn('"' + identity + '"', menu)
+        host = (root / "radio/BootBluetooth.swift").read_text()
+        _, values = host.split("static let hostStations: Set<String> =")
+        radios, _ = json.JSONDecoder().raw_decode(values.lstrip())
+        # Older images predate HS06. Their Bluetooth startup path is different.
+        legacy = {"run.cfg", "visit.cfg", "steady.cfg", "relay.cfg", "mesh.cfg"}
+        self.assertCountEqual(radios, [UUID(v).hex for k, v in auto.DESKTOP.items() if k not in legacy])
 
     def test_run_tracks_exact_registered_station_even_without_a_gpu(self):
         self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.RUN_UUID)

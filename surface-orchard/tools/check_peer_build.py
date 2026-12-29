@@ -469,6 +469,10 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
                 "Station wake requires the guarded desktop driver")
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/peer-wake.patch"],
                        cwd=overlay, stdin=subprocess.DEVNULL, check=True, timeout=10)
+    if "-DORCHARD_PEER_JOIN" in flags:
+        require("-DORCHARD_PEER_WAKE" in flags, "A connect receipt requires the guarded wake")
+        subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/peer-join-host.patch"],
+                       cwd=overlay, stdin=subprocess.DEVNULL, check=True, timeout=10)
     outputs = []
     for path in changed:
         output = "owner-"+path.stem+".o"
@@ -522,7 +526,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False, defer_home=False,
           peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False,
           peer_start=False, late=False, home_receipts=False, single_visit=False, steady=False, relay=False,
-          bind_guard=False, hotspot=False, late_notice=False, tx_yield=False, child_id=False, wake=False):
+          bind_guard=False, hotspot=False, late_notice=False, tx_yield=False, child_id=False, wake=False, join=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -553,6 +557,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not tx_yield or late_notice, "Peer TX yield requires the late-notice candidate")
     require(not child_id or tx_yield, "Peer child identity requires the TX yield candidate")
     require(not wake or child_id, "Station wake requires peer child identity")
+    require(not join or wake, "A connect receipt requires the guarded wake")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -567,6 +572,9 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     if defer_home:
         subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-first-home.patch"],
                        cwd=tmp,check=True,stdin=subprocess.DEVNULL,timeout=10)
+    if join:
+        subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/peer-join-mlan.patch"],
+                       cwd=tmp, stdin=subprocess.DEVNULL, check=True, timeout=10)
     require(not threads or revision in CONTROLLERS, "Concurrent timing fixtures require a supported controller")
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
 
@@ -635,6 +643,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         standby_flags.append("-DORCHARD_PEER_CHILD_ID")
     if wake:
         standby_flags.append("-DORCHARD_PEER_WAKE")
+    if join:
+        standby_flags.append("-DORCHARD_PEER_JOIN")
     for name, obj in (("PeerVirtual", peer_object), ("PeerPort", port_object)):
         clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
                "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",

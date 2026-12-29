@@ -524,6 +524,9 @@ static void addresses(void)
     first_home_refusals();
 #ifdef ORCHARD_PEER_LATE
     desktop_reconnect();
+#ifdef ORCHARD_PEER_JOIN
+    desktop_receipt();
+#endif
 #endif
     renewal_returns(1);
     reset_home_fixture();

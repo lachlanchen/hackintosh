@@ -10,7 +10,7 @@ import tempfile
 from uuid import uuid4
 
 import bluetooth_health
-from boot_power import admin, swap, verify
+from boot_power import admin, prior, swap, verify
 from check_airdrop import powered_controller
 from check_bluetooth import sample
 from fusion_state import require
@@ -21,7 +21,8 @@ LABEL = "art.lazying.surface-orchard.boot-bluetooth"
 HELPER = Path("/Library/Application Support/SurfaceOrchard/boot-bluetooth")
 JOB = Path("/Library/LaunchDaemons") / (LABEL + ".plist")
 FIRST = "f846da1194959d46d0036cc7369f71db2014270ae857204e5e2541dbedea66d7"
-PIN = "b2fd784791fad8663c300d26e2a39e3dd1c227b495ba450c529ec929f174c90b"
+SECOND = "b2fd784791fad8663c300d26e2a39e3dd1c227b495ba450c529ec929f174c90b"
+PIN = "01a9750b1f7234b4e38840d6b3bc8003fa9237688df4a2ffd53cea429d99e8ca"
 
 
 def job():
@@ -80,25 +81,25 @@ def run(action, source=None):
         require(source.name == "boot-bluetooth" and source.is_file() and not source.is_symlink() and
                 sha256(source.read_bytes()).hexdigest() == PIN, "Need the reviewed Bluetooth helper")
     if action in ("upgrade", "restore"):
-        backup = HELPER.with_name("boot-bluetooth-v1")
+        backup, previous = prior(HELPER, "boot-bluetooth", (FIRST, SECOND), action)
         verify(*files()[1])
         if action == "restore":
-            verify(backup, FIRST, 0o755)
-            swap(backup, PIN, FIRST, target=HELPER)
+            verify(backup, previous, 0o755)
+            swap(backup, PIN, previous, target=HELPER)
             print("Restored the previous Bluetooth helper. No service restart.")
             return
-        verify(HELPER, FIRST, 0o755)
+        verify(HELPER, previous, 0o755)
         before = confirmed()
         if not os.path.lexists(backup):
-            publish(HELPER, (backup, FIRST, 0o755))
-        verify(backup, FIRST, 0o755)
-        swap(source.resolve(strict=True), FIRST, PIN, target=HELPER)
+            publish(HELPER, (backup, previous, 0o755))
+        verify(backup, previous, 0o755)
+        swap(source.resolve(strict=True), previous, PIN, target=HELPER)
         try:
             installed()
             subprocess.run([HELPER, "--inspect"], check=True, timeout=20)
             require(confirmed() == before, "Controller or service changed during update")
         except BaseException:
-            swap(backup, PIN, FIRST, target=HELPER)
+            swap(backup, PIN, previous, target=HELPER)
             raise
         print("Updated the next-boot Bluetooth helper. No service restart.")
         return

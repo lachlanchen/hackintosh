@@ -4,6 +4,9 @@
 #error "First-home deferral requires the isolated private station worker"
 #endif
 #include "PeerHome.h"
+#ifdef ORCHARD_PEER_JOIN
+#include "PeerJoin.h"
+#endif
 
 /* One immutable trail, never a rearm. Only MLAN reads private station
  * fields. The host publishes its generation from under the connect lock.
@@ -24,6 +27,9 @@ static inline void orchard_home_joined(mlan_private *sta)
     if (!current) return;
     mlan_adapter *a=sta->adapter;
     const unsigned channel=sta->curr_bss_params.bss_descriptor.channel;
+#ifdef ORCHARD_PEER_JOIN
+    orchard_join_begin(a,current,channel);
+#endif
     if (!channel || channel>165) return;
     if (!orchard_home_primary(channel)) {
         t_u64 empty=0;
@@ -61,6 +67,9 @@ static inline void orchard_home_down(mlan_private *sta)
     if (!current) return;
     mlan_adapter *a=sta->adapter;
     const t_u64 first=orchard_home_initial(a);
+#ifdef ORCHARD_PEER_JOIN
+    orchard_join_down(a,current);
+#endif
     if (first && first+1==current && __atomic_load_n(&a->orchard_first.publication,__ATOMIC_ACQUIRE))
         __atomic_store_n(&a->orchard_first.down,current,__ATOMIC_RELEASE);
 }

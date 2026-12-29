@@ -101,7 +101,7 @@ def main(argv=None):
     defaults.add_argument("--usb", type=Path, metavar="MOUNT",
                           help="also check Kingston boot files, menus and automatic profiles")
     profile = defaults.add_mutually_exclusive_group()
-    for trial in ("run", "visit", "steady", "relay", "mesh", "wake"):
+    for trial in ("run", "visit", "steady", "relay", "mesh", "wake", "join"):
         profile.add_argument("--" + trial, action="store_true",
                              help=f"with --usb, verify {trial.title()} media and local peer, GTX and passive IR tools")
     defaults.add_argument("--efi", type=Path, metavar="MOUNT",
@@ -288,6 +288,8 @@ def main(argv=None):
         cmd.add_argument("archive", type=Path, nargs="?",
                          help=f"{release.NAME} (default: build/releases, then Downloads)")
         if action == "install-camera":
+            cmd.add_argument("--independent", action="store_true",
+                             help="verify the recorded idle independent camera before a build 13 to 14 upgrade")
             cmd.add_argument("--check", action="store_true",
                              help="check the archive, idle driver and installation prerequisites without installing")
     args = p.parse_args(argv)
@@ -337,8 +339,10 @@ def main(argv=None):
         return run(args.usb, start=args.start, finder=args.finder, local=args.local)
     if args.action == "check-defaults":
         from check_defaults import check
-        if (args.run or args.visit or args.steady or args.relay or args.mesh or args.wake) and args.usb is None:
+        if (args.run or args.visit or args.steady or args.relay or args.mesh or args.wake or args.join) and args.usb is None:
             p.error("Desktop profile checks need --usb MOUNT")
+        if args.join:
+            return check(args.efi, usb=args.usb, join=True)
         if args.wake:
             return check(args.efi, usb=args.usb, wake=True)
         if args.mesh:
@@ -475,7 +479,10 @@ def main(argv=None):
     local = Path(__file__).resolve().parents[1]/"build"/"releases"/release.NAME
     package = args.archive or (local if local.exists() else Path.home()/"Downloads"/release.NAME)
     preflight = args.action == "install-camera" and args.check
-    camera.install_camera(package, args.action == "install-camera" and not preflight, preflight=preflight)
+    if args.action == "install-camera" and args.independent:
+        camera.install_camera(package, not preflight, preflight=preflight, independent=True)
+    else:
+        camera.install_camera(package, args.action == "install-camera" and not preflight, preflight=preflight)
     if args.action == "install-camera" and not preflight:
         print("Check published cameras with ./orchard cameras.")
     return 0

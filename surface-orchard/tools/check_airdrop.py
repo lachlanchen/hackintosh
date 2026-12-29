@@ -669,17 +669,17 @@ def claimed_history(node):
 
 def binding_complete(data, node):
     """A Skywalk name alone is not a completed desktop bind."""
-    if ("OrchardPeerHandoff" in node or data.get("auto_wake") is True) and (
+    if ("OrchardPeerHandoff" in node or data.get("auto_wake") is True or data.get("auto_join") is True) and (
             type(node.get("OrchardPeerHandoff")) is not int or node["OrchardPeerHandoff"] != 1):
         return False
     key = "OrchardPeerBindHistory"
-    if not any(key in data for key in ("auto_late", "auto_relay", "auto_mesh", "auto_start", "auto_wake")):
+    if not any(key in data for key in ("auto_late", "auto_relay", "auto_mesh", "auto_start", "auto_wake", "auto_join")):
         return key not in node  # Pre-desktop builds do not publish these steps.
     profile = automatic_profile(data)
     if (data.get("fusion_trial") != "auto" or type(node.get("OrchardPeerStartHistory")) is not int or
             node["OrchardPeerStartHistory"] != 11):
         return False
-    if profile in ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg"):
+    if profile in ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg", "join.cfg"):
         return type(node.get(key)) is int and node[key] == 3
     return profile in ("run.cfg", "visit.cfg", "steady.cfg") and key not in node
 
@@ -834,7 +834,12 @@ def explain_handoff(before, current):
                 "station no longer authorized and published", "missing or changed join",
                 "clock changed or request expired", "home association or reservation refused",
                 "peer owner refused startup", "station address not verified at publication",
-                "no publication timestamp", "no verified first home at publication")
+                "no publication timestamp", "no verified first home at publication",
+                "station token or probe owner unavailable", "probe occupied or cancelled",
+                "startup identity unavailable", "port generation changed",
+                "missing or duplicate association response", "link lost or association changed",
+                "unsupported primary channel", "connected event, channel or token not confirmed",
+                "connection changed during publication")
     stage = _repeatable_uint(before, current, key, 1, len(outcomes))
     if stage is None:
         print("No stable station handoff result. Do not repeat this request.")

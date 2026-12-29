@@ -76,7 +76,11 @@ static bool powerResult(io_service_t s) {
     unsigned word=[value unsignedIntValue], reason=orchard_power_reason(word);
     static const char *const names[]={"","reset","IMEM scrub","DMEM scrub","both memories scrubbing",
         "core busy","external busy","core and external busy","unknown idle bits","halt interrupt flag",
-        "alias flag","other control flags","quiet capacity sample"};
+        "alias flag","other control flags","quiet capacity sample",
+#ifdef ORCHARD_PMU_LIMITS
+        "halt flag, no IRQ pending","halt flag and halt IRQ pending","halt flag with other IRQs"
+#endif
+    };
     if (!reason || reason>=sizeof(names)/sizeof(*names) || !exactNumber(value,word) ||
         snapshot(s)!=PowerObserved) return false;
 #ifdef ORCHARD_PMU_SETTLE
@@ -92,8 +96,17 @@ static bool powerResult(io_service_t s) {
     }
 #endif
     fprintf(stderr,"GP106 power controller: %s.\n",names[reason]);
+#ifdef ORCHARD_PMU_LIMITS
+    if (orchard_power_capacity(reason)) {
+        const unsigned code=word&511, data=(word>>9)&511;
+        fprintf(stderr,"IMEM %u, DMEM %u (256-byte blocks). %s the 63/89 Surface estimate. "
+                "Not a firmware or execution grant.\n",code,data,
+                code>=63 && data>=89 ? "Meets" : "Below");
+    }
+#else
     if (reason==OrchardQuiet) fprintf(stderr,"IMEM %u, DMEM %u (256-byte blocks).\n",
                                       word&511,(word>>9)&511);
+#endif
     return true;
 }
 #endif

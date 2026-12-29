@@ -4784,6 +4784,37 @@ ordinary macOS boot.
 
 #### Controller status
 
+##### Wake and Join
+
+**Wake, December 29, 24G720.** A real GTX 1060 returned its expected
+GP106 identity. The host pages were released and the cold marker was
+confirmed. During the single status lease, both scrub bits were set
+in the first pair; the second pair, 1,161 microseconds later, showed
+only CPUCTL bit 4. PCI release passed. The cached report was identical.
+This is a change between observations, not a measurement of instruction
+execution or the time required for initialization.
+
+The next [Join](FUSION.md#join) build uses
+`bash scripts/build_gp106.sh power-limits`. On a stable isolated
+HALT_INTR condition the [status reader](../gpu/gp106/PmuCapacity.hpp)
+checks GP106 [IRQSTAT](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_pwr_gp106.h#L69-L76)
+at 0x10a008, never IRQSCLR. Only IRQSTAT zero or bit 4 alone permits a
+paired HWCFG read at 0x10a108. Check the interrupt again, then confirm
+the original sample in reverse. No ACK, reset, new mapping, firmware
+upload or programming authority. This measures **power controller**
+instruction and data capacities, not GTX VRAM. Nonzero CPUCTL cannot
+be turned into a successful programming check. The two builds matched
+byte for byte, with 326 imports. The host tests covered the interrupt
+matrix, 1,469 interrupted status accesses, 113 device losses and 1,808
+clock reversals. No second physical measurement on Wake.
+
+The private board readback still estimates 63 IMEM and 89 DMEM blocks
+for the programs. Neither the estimated sizes nor the repeated board
+data is a trusted independent reference. No CUDA runtime enumeration,
+GPU computation, training or NVML result.
+
+##### Original status reader
+
 [Relay](FUSION.md#relay) replaces the capture payload with
 `bash scripts/build_gp106.sh power-state`. The new binary has no ROM
 reader or firmware parser. `./orchard gpu-state` checks the cached result

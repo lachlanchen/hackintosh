@@ -28,6 +28,10 @@ struct Window {
         pci.bar.pages[0].words[0]=0x136000a1;
         pci.bar.pages[1].words[0x40c/4]=0x100;
         pci.bar.pages[3].words[0x108/4]=63|(89<<9);
+#ifdef ORCHARD_PMU_LIMITS
+        pci.bar.pages[3].words[0x100/4]=0x10;
+        pci.bar.pages[3].words[0x008/4]=0x10;
+#endif
     }
     void check(unsigned expected=0) {
         BoardWindow window;
@@ -115,6 +119,7 @@ void settleCases() {
         active=&w;
         sleeps=0;
         w.pci.bar.pages[3].words[0x10c/4]=6;
+        w.pci.bar.pages[3].words[0x100/4]=0;
         w.check(mode==0 ? OrchardScrubBoth : mode<=2 ? OrchardQuiet : 0);
         assert(!w.pci.afterLoss && sleeps<=12);
         if (mode<=2) assert(w.observations==(mode==1 ? 2u : 3u));
@@ -124,6 +129,48 @@ void settleCases() {
     active=nullptr;
     board_clock::sleep=nullptr;
     puts("GP106 settle: bounded rechecks, scrub progress, release and interruption checks passed.");
+}
+#endif
+
+#ifdef ORCHARD_PMU_LIMITS
+void limitCases() {
+    using F=pp::Field;
+    constexpr F fields[]={F::engine,F::dma,F::idle,F::control,F::interrupt,F::capacity};
+    for (uint32_t irq:{0u,16u,32u,48u,UINT32_MAX,0xbad01000u,0xdead0010u}) {
+        for (uint32_t size:{0u,63u,89u<<9,63u|(89u<<9),0xffffffffu,0xdead0201u,0x1003ffffu}) {
+            const bool validIrq=pp::detail::readable(irq), simple=irq==0 || irq==16;
+            const bool good=validIrq && (!simple ||
+                (pp::detail::readable(size) && (size&511u) && ((size>>9)&511u)));
+            const unsigned depth=simple ? 6 : 5;
+            const uint32_t words[]={0,0,0,0x10,irq,size};
+            for (unsigned fault=0;fault<=(good ? 3*depth : 0);++fault) {
+                unsigned n=0;
+                auto read=[&](F f,uint32_t &v) {
+                    assert(n<2*depth);
+                    const unsigned i=n<depth ? n : 2*depth-1-n;
+                    assert(fields[i]==f);
+                    ++n;
+                    v=words[i]^(fault==depth+n && n>depth ? 1u : 0u);
+                    return n!=fault;
+                };
+                pp::Status out{42,67};
+                assert(pp::diagnose(read,out)==(good && !fault));
+                if (!good || fault) {
+                    assert(out.word==42 && out.trace==67);
+                    assert(n==(!good ? validIrq ? 6 : 5 : fault>2*depth ? fault-depth : fault));
+                    continue;
+                }
+                const unsigned reason=!simple ? OrchardHaltOther : irq ? OrchardHaltPending : OrchardHaltClear;
+                assert(n==depth*2 && orchard_power_reason(out.word)==reason);
+                assert((out.word&0x3ffff)==(simple ? size&0x3ffff : 0u));
+                assert(!orchard_pmu_report(out.word,initBlocks,bothBlocks,true));
+                assert(orchard_power_samples(out.word,ORCHARD_TRACE_TAG|reason)==1);
+                assert(!orchard_power_samples(out.word,0x34000000u|reason));
+                assert(orchard_power_samples(out.word,ORCHARD_TRACE_TAG|OrchardScrubBoth|(1161u<<8))==2);
+            }
+        }
+    }
+    puts("GP106 limits: status-only HALT and IRQ matrix, reverse readback and interrupted checks passed.");
 }
 #endif
 
@@ -158,15 +205,25 @@ int main() {
     reason(2,0x8000,OrchardBusyExternal);
     reason(2,3,OrchardBusyBoth);
     reason(2,0x10001,OrchardUnknownIdle);
+#ifdef ORCHARD_PMU_LIMITS
+    limitCases();
+#else
     reason(3,0x10,OrchardHaltFlag);
+#endif
     reason(3,0x40,OrchardAliasFlag);
     reason(3,0x50,OrchardOtherControl);
     reason(4,0x10000201,OrchardQuiet);
     for (unsigned kind=0;kind<64;++kind) {
         const unsigned word=0x60000000u|(kind<<18);
+#ifdef ORCHARD_PMU_LIMITS
+        const bool empty=kind<OrchardQuiet ? kind!=OrchardHaltFlag : kind==OrchardHaltOther;
+        assert(orchard_power_reason(word)==(empty ? kind : 0));
+        assert(bool(orchard_power_reason(word|513))==(kind>=OrchardQuiet && kind<=OrchardHaltPending));
+#else
         assert(orchard_power_reason(word)==(kind<OrchardQuiet ? kind : 0));
-        assert(!orchard_power_reason(word|1) && !orchard_power_reason(word|512));
         assert(bool(orchard_power_reason(word|513))==(kind==OrchardQuiet));
+#endif
+        assert(!orchard_power_reason(word|1) && !orchard_power_reason(word|512));
         for (unsigned tag=0;tag<256;++tag)
             if (tag!=0x60) assert(!orchard_power_reason((tag<<24)|(kind<<18)));
     }
@@ -176,7 +233,11 @@ int main() {
     settleCases();
 #endif
     Window good;
+#ifdef ORCHARD_PMU_LIMITS
+    good.check(OrchardHaltPending);
+#else
     good.check(OrchardQuiet);
+#endif
     const unsigned clocks=board_clock::calls;
     unsigned late=0,unsafeTurns=0;
     for (unsigned n=1;n<=good.pci.statusCalls;++n) {
@@ -228,7 +289,13 @@ int main() {
     e.pci.bar.pages[3].words[0x4c/4]=UINT32_MAX;
     f.pci.bar.pages[3].words[0x100/4]=0x10;
     g.pci.power=3;
-    a.check(); b.check(); c.check(); d.check(); e.check(); f.check(OrchardHaltFlag); g.check();
+    a.check(); b.check(); c.check(); d.check(); e.check(); g.check();
+#ifdef ORCHARD_PMU_LIMITS
+    f.pci.bar.pages[3].words[0x008/4]=0;
+    f.check(OrchardHaltClear);
+#else
+    f.check(OrchardHaltFlag);
+#endif
     board_clock::step=250000000;
     h.check();
     printf("Status lease: %u injected losses, %u with %u later calls; %u PCI calls on expired entry.\n",
@@ -237,6 +304,6 @@ int main() {
     assert(!late && !unsafeTurns && !h.pci.statusCalls && !h.pci.checks);
 #endif
     IOMapper::gSystem=nullptr;
-    printf("GP106 status: 12 classes, %u device losses, %u clock reversals, four read-only pages. Host only.\n",
+    printf("GP106 status: %u device losses, %u clock reversals, four read-only pages. Host only.\n",
            good.pci.checks,clocks-1);
 }

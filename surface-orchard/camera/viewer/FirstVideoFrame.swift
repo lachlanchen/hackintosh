@@ -84,6 +84,13 @@ enum SurfaceVideo: String {
 
     init?(deviceID: String) { self.init(rawValue: deviceID.uppercased()) }
 
+    // A color stream consumes a pending one-shot IR ticket. Never fall
+    // back to the first enumerated camera if the IR endpoint disappears.
+    static func infraredInput<T>(in inputs: [T], id: (T) -> String) -> [T] {
+        let matches = inputs.filter { SurfaceVideo(deviceID: id($0)) == .infrared }
+        return matches.count == 1 ? matches : []
+    }
+
     func supports(width: Int, height: Int) -> Bool {
         switch self {
         case .front: return (width == 320 && height == 240) || (width == 640 && height == 480)

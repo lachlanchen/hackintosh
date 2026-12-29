@@ -15,16 +15,16 @@ and run `./orchard` first. A stock machine without the sensor driver cannot
 use the app alone. Never enable the [retired network trial](NATIVE-WIFI.md#startup-panic).
 
 1. From the `surface-orchard` project directory, put the release ZIP in
-   `~/Downloads/OrchardCamera-13.zip`. The source checkout does not include
+   `~/Downloads/OrchardCamera-14.zip`. The source checkout does not include
    an Apple-signed app. A maintainer may supply the archive separately.
 2. Quit Orchard Camera and stop clients of the two cameras. Optionally
    run `./orchard install-camera --check` for a preflight without installing.
 3. Run `./orchard install-camera`. For another location, append the path
    to the ZIP. Use `./orchard verify-camera` instead for verification only.
-   A local `build/releases/OrchardCamera-13.zip` takes precedence over Downloads.
+   A local `build/releases/OrchardCamera-14.zip` takes precedence over Downloads.
 4. Open `/Applications/Orchard Camera.app` and use **Enable Surface Cameras**
    in its application menu. Approve only the intended extension in macOS.
-   For builds 12 and 13, the same explicit request is available from the signed-in user:
+   For builds 12 through 14, the same explicit request is available from the signed-in user:
    `"/Applications/Orchard Camera.app/Contents/MacOS/OrchardCameraViewer" --activate-extension`.
    This does not grant permissions or start a stream. Wait for macOS approval if requested.
    Reopen the viewer after the new version activates. Older entries marked
@@ -33,14 +33,15 @@ use the app alone. Never enable the [retired network trial](NATIVE-WIFI.md#start
    choices and orientations. This does not start preview. The expected
    defaults are Enhanced on both, normal front and mirrored rear.
 
-Build 13 speeds up [Enhanced video processing](CAMERA.md#video-call-recovery)
-and keeps build 12's brief contention handling. It retains the
+Build 14 keeps the [Enhanced video processing](CAMERA.md#video-call-recovery) optimizations
+and brief contention handling. Its dedicated infrared window never selects
+a color camera as a fallback. Use only the attended
 [passive infrared still trial](CAMERA.md#one-passive-ir-still).
 It is not available on normal or color-only drivers. The installer
 does not add the preview driver or authorize an exposure.
 
-Exact build 13 archive SHA-256:
-`2f70a3f68eb39ee95e384ab44a6d21015f04e83ab7c36bd922f7ed8c180b461b`.
+Exact build 14 archive SHA-256:
+`fad9d227e2fe8740ea65867ecda09c4caecd0bf6426064c8729aa0780316eee4`.
 The installer compares this before extraction, rejects unexpected members,
 checks both Apple signatures, the extension identity and entitlements,
 the stapled ticket and system policy. A different signed build or even
@@ -59,23 +60,23 @@ permissions, available storage and active clients can change after preflight.
 
 ## Camera-only kit
 
-A maintainer can provide `OrchardCameraKit-13.zip` instead of asking the
+A maintainer can provide `OrchardCameraKit-14.zip` instead of asking the
 recipient to clone this project. It has the same system and driver
 requirements. **Only the inner app and extension are signed and notarized.**
 Check the outer SHA-256 with the sender over a trusted channel before
 running any script. Do not treat a checksum from inside the ZIP as proof
-of its origin. The exact build 13 outer kit SHA-256 is
-`80e4188ae498c50fa5f56d4175e33bd53b6471d244f6f745d381d502709afe36`.
+of its origin. The exact build 14 outer kit SHA-256 is
+`6cb6523bc7bc4be13e249391f2ab39138c8b5263ed7c173b7bf6d3900880c38f`.
 
 ```sh
-shasum -a 256 ~/Downloads/OrchardCameraKit-13.zip
+shasum -a 256 ~/Downloads/OrchardCameraKit-14.zip
 ```
 
 If the hash matches, extract it once to a writable folder on the Applications
 volume and review the scripts. Leave the inner ZIP intact. Check every file:
 
 ```sh
-cd ~/Downloads/OrchardCameraKit-13
+cd ~/Downloads/OrchardCameraKit-14
 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -87,21 +88,38 @@ an upgrade: it contains the private rollback copy. Never redistribute that
 folder, only the original ZIP. If macOS blocks a script, keep security
 settings intact and use the reviewed checkout instead.
 
+## Independent Upgrade
+
+On the recorded independent passive camera **only**, use the full checkout.
+With all streams stopped, the viewer closed and no IR approval in progress,
+run `./orchard install-camera --independent --check` first. Only if it
+reports ready, remove `--check` to install. This upgrades 13 to 14, not
+a first install. An already active matching 14 is a no-op. Follow steps
+4 and 5 above. This path is not exposed by the standalone kit.
+
+The [independent check](../tools/independent_infrared.py) requires the
+qualified mapped driver, no legacy camera service or client, an idle
+color pipeline and either unused or cleanly released IR state. The same
+boot, service, app inventory and active extension must still match before
+the exchange. A partial test or expired timer alone is not a clean release.
+It never requests a picture or resets a camera.
+
 ## Recovery
 
-Existing recognized builds 4 through 12 need a matching active extension.
-The full release can upgrade these directly to 13; intermediate installs
+Existing recognized builds 4 through 13 need a matching active extension.
+The full release can upgrade these directly to 14; intermediate installs
 are not required.
 An upgrade restores and verifies a separate private backup before an
 atomic app exchange. A failed verification during the exchange puts the
 old app back. An identical release is not reinstalled. An existing app
 with a different signing team or unknown version is not replaced.
 
-To check an earlier ZIP, run `./orchard verify-camera /path/to/OrchardCamera-12.zip`.
+To check an earlier ZIP, run `./orchard verify-camera /path/to/OrchardCamera-13.zip`.
 These SHA-256 values are for verification only. Renaming a ZIP cannot enable a downgrade.
 
 | App ZIP | SHA-256 |
 |---|---|
+| 13 | `2f70a3f68eb39ee95e384ab44a6d21015f04e83ab7c36bd922f7ed8c180b461b` |
 | 12 | `ddb4be66774f15e9dd9f684a023c4cde6ac2097eb54f20b1d88045f8faf8c6a1` |
 | 11 | `e1bda46c978afd3636e81681926fa2451ffdcd88b77dd704a5c66dce3aca3265` |
 | 10 | `486d3f7ea572ff27a48bfd25f07a2bb02a88c5450408ad08fbfa829a91c82033` |
@@ -320,7 +338,7 @@ After committing the exact release pin and installer sources, use the
 following from a reviewed checkout to make the camera-only kit:
 
 ```sh
-python3 -BEs tools/camera_kit.py build/releases/OrchardCamera-13.zip build/releases
+python3 -BEs tools/camera_kit.py build/releases/OrchardCamera-14.zip build/releases
 ```
 
 This reads seven named files from the current Git commit, checks local
