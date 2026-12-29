@@ -4808,7 +4808,16 @@ define bit 4 as HALT_INTR, not proof of a halted engine. Only a quiet
 sample with both sizes nonzero can report block counts. A quiet result
 does not grant ownership. The [host tests](../tests/gp106_status.cpp)
 cover 12 classifications, losses of device state and reversed clocks.
-The new status reader has **not** yet run on the physical GPU.
+
+**December 29, 24G720, Host.** The fenced status reader completed on the
+physical GTX 1060. Identity, host page release and the cold marker were
+confirmed. The controller reported **both IMEM and DMEM scrubbing**, also
+confirmed by the reverse checks. PCI release passed and the cached report
+matched. Reading the cache is not a second measurement. No capacity, idle
+or instruction execution can be inferred: the reader stops at the scrub
+bits. In particular this cannot distinguish an ongoing initialization
+from a controller that stays busy. No reset, firmware transfer, compute
+submission or display takeover. Neither CUDA nor NVML is established.
 
 ##### Interrupted access
 

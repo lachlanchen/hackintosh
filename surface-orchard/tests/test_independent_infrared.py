@@ -249,7 +249,12 @@ class Passive(unittest.TestCase):
                 def run(args, **kwargs):
                     self.assertNotIn("-v", args)
                     if args[-1] in stages:
-                        self.assertEqual(kwargs.get("stdin"), subprocess.DEVNULL)
+                        # --check-console returns before the device lookup;
+                        # every actual action checks isatty(0) and isatty(1).
+                        expected = subprocess.DEVNULL if args[-1] == "--check-console" else None
+                        self.assertIsNone(kwargs.get("input"))
+                        self.assertEqual(kwargs.get("stdin"), expected)
+                        self.assertIsNone(kwargs.get("stdout"))
                         if passed:
                             self.assertEqual(args[:len(ir.ADMIN)], ir.ADMIN)
                         passed.append(args[-1])

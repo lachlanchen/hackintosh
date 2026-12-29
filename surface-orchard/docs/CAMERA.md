@@ -28,7 +28,22 @@ At the Surface, with work saved, AC connected, screen visible and both
 lights off, close all camera clients. Choose **one** of these paths from
 idle, never both on the same boot.
 
-**Relay, on-screen buttons.** Before boot, build the additional helpers
+**Host result, December 29, 24G720.** The on-screen launcher passed
+closed stdin to the actual camera helpers as well as the console probe.
+The helpers require a foreground terminal even when all decisions are
+made with buttons. The first attempt stopped before the light. Retaining
+the foreground terminal for device actions fixed this; only the preflight
+uses closed input. No confirmation is typed on the user's behalf.
+
+On this boot, the indicator check, OV7251 standby with output pads
+disabled and the vertical pattern all passed. Still approval did not
+complete. The final driver state was `tested`, not `armed`; no scene was
+confirmed. Both color streams reported idle. Do not repeat the sequence.
+The call diagnostic now recognizes the recorded independent video
+builds, including an inert legacy kext with neither service nor client.
+This does not authorize an extension replacement or count as a video call.
+
+**Relay and Host, on-screen buttons.** Before boot, build the additional helpers
 with `python3 -B tools/build_ir_local.py` using Apple clang 21.0.0 on the
 recorded Mac. It checks two builds against their pins and runs the
 decision tests without presenting dialogs, installing or using a sensor.

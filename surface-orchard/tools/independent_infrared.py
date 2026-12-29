@@ -230,7 +230,9 @@ def prepare_still(first, *, viewer=False, local=False):
         require(snapshot() == (session, identity, before), "Camera or boot changed. No further request.")
         if local:
             require(actions == local_tools(), "IR dialog helpers changed. Do not retry.")
-            result = subprocess.run([*ADMIN, *actions[action]], stdin=subprocess.DEVNULL, timeout=60)
+            # The pinned GUI helpers never read a reply from stdin. They and
+            # the pattern reader require the inherited foreground TTY.
+            result = subprocess.run([*ADMIN, *actions[action]], timeout=60)
             if result.returncode == 77:
                 print("Local consent cancelled or camera unavailable. No further step.")
                 return 77

@@ -8,10 +8,51 @@ from unittest.mock import patch
 from uuid import UUID
 
 import camera_call as call
+import fusion_state
 import orchard_setup
 
 
 class CallEvidence(unittest.TestCase):
+    def test_independent_color_status_without_install_authority(self):
+        from test_independent_devices import endpoint
+
+        data = dict(macos_build="24G720", legacy_camera_kext_loaded=False,
+                    front_camera_trial=dict(front_scene=call.camera.SCENE_ATTACHED,
+                                            scene_build="unknown or inconsistent"))
+        for passive, uuid in ((True, call.auto.PASSIVE_UUID), (False, call.auto.CAMERA_UUID)):
+            driver = dict(IOObjectClass="OrchardFrontVideo", CFBundleIdentifier=call.auto.CAMERA,
+                          IORegistryEntryID=42, IOPCIUseDeviceMapper=True, OrchardBootPolicy="independent-video-v1",
+                          OrchardCameraMapState="rgb-ready", FrontSceneABI=1, RearSceneABI=1,
+                          FrontCaptureStatus="streaming", RearCaptureStatus="idle")
+            tags = fusion_state.CAMERA_KEYS + ("cio2-expired-seal", "independent-video")
+            if passive:
+                driver.update(OrchardInfraredPolicy="passive-once-v1", InfraredPreviewStatus="tested")
+                tags += ("independent-passive",)
+            root = endpoint("0:20:3", (0x8086, 0x9d32, 0x8086, 0x7270, 1, 0x048000), tags, driver)
+            loaded = f"{call.auto.CAMERA} (0.1.0) {uuid}\n".encode()
+            with (patch.object(call.camera, "run", return_value=loaded) as load,
+                  patch.object(call.camera, "registry", return_value=[root])):
+                self.assertEqual(call.color_states(data), ("streaming", "idle"))
+                self.assertRaises(ValueError, call.camera.camera_state, data, "13", "13")
+                for change in (dict(macos_build="other"), dict(legacy_camera_kext_loaded=True)):
+                    self.assertIsNone(call.color_states(data | change))
+                for change in (dict(RearSceneABI=True), dict(OrchardCameraMapState="expired"),
+                               dict(FrontCaptureStatus=[]), dict(IORegistryEntryID=0)):
+                    with patch.dict(driver, change):
+                        self.assertIsNone(call.color_states(data))
+                with patch.dict(root, {"orchard,station-video": b"\1"}):
+                    self.assertIsNone(call.color_states(data))
+                load.return_value = loaded * 2
+                self.assertIsNone(call.color_states(data))
+                load.return_value = loaded + b"art.lazying.driver.OrchardCamera (0.1.0) AFCE4921-251A-3343-95FF-1F4694AFD502\n"
+                legacy = data | dict(legacy_camera_kext_loaded=True)
+                self.assertIsNone(call.color_states(legacy))  # legacy service present
+                with patch.object(call.camera, "registry", side_effect=[[], [], [root]]):
+                    self.assertEqual(call.color_states(legacy), ("streaming", "idle"))
+                load.return_value = load.return_value.replace(b"AFCE4921", b"AFCE4922")
+                with patch.object(call.camera, "registry", side_effect=AssertionError):
+                    self.assertIsNone(call.color_states(legacy))
+
     def test_only_in_window_kernel_graphics_recovery_is_counted(self):
         boot = UUID(int=1)
         item = dict(bootUUID=str(boot), timestamp="2026-12-21 21:26:04.311000+0800",

@@ -27,6 +27,18 @@ The first minute of this boot recorded AWDL creation failure for a
 missing capability. Bluetooth advertising and the presence of the local
 peer worker do not prove that the Mac can receive a file.
 
+**Attended follow-up, same Host boot.** Six HTTPS samples in two
+minutes passed on one Marvell association, channel 36. The peer worker
+accepted one request. The progress sequence stopped at
+`prompt / confirmed / submitting / accepted / unconfirmed`. No peer
+startup, creation or binding property appeared on the controller and
+there was no BSD AWDL interface. No Finder handoff or file transfer.
+Do not interpret an absent history as permission to submit again.
+Bound HTTPS and Bluetooth power still passed afterwards. The GPU
+[status observation](NVIDIA-RESEARCH.md#controller-status) reported
+both scrub bits; the [infrared check](CAMERA.md#independent-passive-infrared)
+reached sensor bars without a scene. No reboot between these tests.
+
 **December 29, 2026, physical Port boot, 24G720.** The pre-login
 helper found native Wi-Fi already on at about 26 s. A single station
 association on channel 36 passed HTTPS with the source address bound

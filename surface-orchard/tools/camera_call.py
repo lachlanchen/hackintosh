@@ -8,7 +8,9 @@ import time
 from uuid import UUID
 
 import camera_runtime as camera
+import fusion_state
 import graphics_health as graphics
+import independent_devices as auto
 
 SUFFIX = f"/{camera.IDENTIFIER}.systemextension/Contents/MacOS/OrchardFrontExtension"
 # Unified logging can name an export path rather than the installed copy.
@@ -71,12 +73,47 @@ def evidence(minutes):
     return recent(entries.stdout, boot, start, end)
 
 
+def color_states(data):
+    device = data["front_camera_trial"]
+    if device.get("front_scene") != camera.SCENE_ATTACHED:
+        return None
+    if device.get("scene_build") == camera.DUAL_VIDEO:
+        return device.get("driver_status"), device.get("rear_capture")
+    # The installer intentionally rejects a mapped, independent camera.
+    # Observe only the color streams on that driver, not its IR ticket.
+    if data.get("macos_build") != "24G720":
+        return None
+    loaded = camera.run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
+    legacy = camera.legacy_loaded(loaded)
+    if data.get("legacy_camera_kext_loaded") is not legacy:
+        return None
+    if legacy and (not auto.loaded_once(loaded, "art.lazying.driver.OrchardCamera", "0.1.0",
+                                        "AFCE4921-251A-3343-95FF-1F4694AFD502") or
+                   not fusion_state.no_legacy_service(camera.registry)):
+        return None
+    passive = auto.loaded_once(loaded, auto.CAMERA, "0.1.0", auto.PASSIVE_UUID)
+    if not passive and not auto.loaded_once(loaded, auto.CAMERA, "0.1.0", auto.CAMERA_UUID):
+        return None
+    nodes = camera.registry("-k", "orchard,front-scene-trial", 2)
+    try:
+        mode, ident = auto.color(nodes, passive=passive)
+        if mode not in ("rgb-ready", "rgb-on-demand") or type(ident) is not int or not 0 < ident < 1 << 64:
+            return None
+        driver, = nodes[0]["IORegistryEntryChildren"]
+        for key in ("FrontSceneABI", "RearSceneABI"):
+            if type(driver.get(key)) is not int or driver[key] != 1:
+                return None
+        states = driver["FrontCaptureStatus"], driver["RearCaptureStatus"]
+        return states if all(isinstance(x, str) for x in states) else None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
 def report(minutes):
-    device = camera.camera_report()["front_camera_trial"]
-    if device.get("scene_build") != camera.DUAL_VIDEO or device.get("front_scene") != camera.SCENE_ATTACHED:
+    states = color_states(camera.camera_report())
+    if states is None:
         print("Current dual-camera driver not confirmed. No capture or restart.")
         return 77
-    states = [device.get(key) for key in ("driver_status", "rear_capture")]
     for side, status in zip(("Front", "Rear"), states):
         print(f"{side}: {status if status in STATUS else 'unrecognized driver state'}")
     try:
