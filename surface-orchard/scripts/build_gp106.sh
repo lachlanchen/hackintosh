@@ -550,7 +550,7 @@ case ${1:-identity} in
       exit 1
     fi
     exit 0 ;;
-  acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window)
+  acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|sync-window)
     python3 tools/build_pascal_launch.py
     acr_objects=()
     common=(AcrSpace FirmwareBank Sec2Exchange Sec2Transport FecsExchange FrameArena
@@ -564,25 +564,29 @@ case ${1:-identity} in
         object=GraphicsWindowTrace
         units+=(GraphicsWindow FirstSpace)
       fi
-      if [[ $mode == bound-window || $mode == queue-window || $mode == training-window || $mode == upload-window ]]; then
+      if [[ $mode == bound-window || $mode == queue-window || $mode == training-window || $mode == upload-window || $mode == sync-window ]]; then
         option+=(-DORCHARD_BOUND_WINDOW)
         object=BoundWindowTrace
         units+=(BoundWindow GrProgram GrBound)
       fi
-      if [[ $mode == queue-window || $mode == training-window || $mode == upload-window ]]; then
+      if [[ $mode == queue-window || $mode == training-window || $mode == upload-window || $mode == sync-window ]]; then
         option+=(-DORCHARD_QUEUE_WINDOW)
         object=QueueWindowTrace
         units+=(QueueWindow TrainingMemory QueueBacking)
       fi
-      if [[ $mode == training-window || $mode == upload-window ]]; then
+      if [[ $mode == training-window || $mode == upload-window || $mode == sync-window ]]; then
         option+=(-DORCHARD_TRAINING_WINDOW)
         object=TrainingWindowTrace
         units+=(TrainingWindow TrainingRun QueueControl UserdPort Runlist ChannelSteps ScheduledEngine
                 FifoPort UserdWindow)
       fi
-      if [[ $mode == upload-window ]]; then
+      if [[ $mode == upload-window || $mode == sync-window ]]; then
         option+=(-DORCHARD_UPLOAD_WINDOW)
         object=UploadWindowTrace
+        if [[ $mode == sync-window ]]; then
+          option+=(-DORCHARD_UPLOAD_SYNC)
+          object=SyncWindowTrace
+        fi
       fi
     elif [[ $mode == falcon-boot ]]; then
       option=(-DORCHARD_FALCON_BOOT)
@@ -883,7 +887,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|capture|power-state|power-fenced|power-settle|power-limits|power-lines|power-visit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|nested|nested-tsan|nested-port|nested-port-tsan|nested-poll|nested-poll-tsan|nested-decode|nested-decode-tsan|nested-post|nested-post-tsan|nested-load|nested-load-tsan|nested-routes|nested-routes-tsan|nested-copy|nested-copy-tsan|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|sync-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|capture|power-state|power-fenced|power-settle|power-limits|power-lines|power-visit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|nested|nested-tsan|nested-port|nested-port-tsan|nested-poll|nested-poll-tsan|nested-decode|nested-decode-tsan|nested-post|nested-post-tsan|nested-load|nested-load-tsan|nested-routes|nested-routes-tsan|nested-copy|nested-copy-tsan|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan|cold-service|cold-service-tsan|cold-surface|cold-surface-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

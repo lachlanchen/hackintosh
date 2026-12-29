@@ -4,7 +4,11 @@
 namespace windowtest {
 namespace pr=chan::pramin;
 namespace pf=chan::fifo;
+#ifdef ORCHARD_UPLOAD_SYNC
+static constexpr unsigned uploadCases=56;
+#else
 static constexpr unsigned uploadCases=35;
+#endif
 static struct Vram {
     alignas(4096) uint32_t control[1024],slot[1024],window[pr::span/4];
     static constexpr unsigned index=pr::selector%4096/4;
@@ -13,6 +17,11 @@ static struct Vram {
     size_t length;
     unsigned fault,ops,drains,visible,finishes,switches;
     bool drained;
+#ifdef ORCHARD_UPLOAD_SYNC
+    alignas(4096) uint32_t cache[1024];
+    uint64_t root;
+    unsigned sequence;
+#endif
     Queued *nested;
     Engine *cancel;
     uint8_t *at(uint64_t offset) {
@@ -44,6 +53,10 @@ static struct Vram {
                const graph::Overlay &overlay,const std::vector<uint8_t> &mirror,unsigned error) {
         const auto &s=in.slots;
         instance=s.instanceVram;
+#ifdef ORCHARD_UPLOAD_SYNC
+        root=in.maps.training[orchard::pascal::vm::root];
+        sequence=0;
+#endif
         userd=s.userdPoolVram+s.channel*chan::userdBytes;
         list=s.userdPoolVram+((s.capacity*chan::userdBytes+4095)&~4095u);
         workspace=in.reservation.offset;
@@ -69,10 +82,18 @@ static struct Vram {
     }
 } ap;
 
+#ifdef ORCHARD_UPLOAD_SYNC
+#include "gp106_upload_io.inc"
+#endif
+
 bool Host::aperture(const Hold &h,frame::Grant g,UploadViews &v) {
     assert(h.unit==Unit::sec2 && service && txn.phase==3 && !ap.ops && g.channel==1);
     v={{ap.control,0x1000,4096},{ap.slot,pf::slotPage(g.channel),4096},
-       {ap.window,pr::data,pr::span},g.generation,g.ticket};
+       {ap.window,pr::data,pr::span},g.generation,g.ticket
+#ifdef ORCHARD_UPLOAD_SYNC
+       ,{ap.cache,0x70000,4096}
+#endif
+    };
     switch (ap.fault) {
     case 1: return false;
     case 2: ++v.ticket; break;
@@ -94,6 +115,15 @@ bool Host::aperture(const Hold &h,frame::Grant g,UploadViews &v) {
     case 18: ++v.selector.barOffset; break;
     case 19: --v.slot.length; break;
     case 20: ap.control[ap.index]=pr::window(ap.instance); break;
+#ifdef ORCHARD_UPLOAD_SYNC
+    case 35: v.cache.words=nullptr; break;
+    case 36: --v.cache.length; break;
+    case 37: v.cache.barOffset+=4096; break;
+    case 38: v.cache.words=ap.control; break;
+    case 39: v.cache.words=ap.slot; break;
+    case 40: v.cache.words=ap.window+1024; break;
+    case 41: v.cache.words=fb; break;
+#endif
     }
     return true;
 }
@@ -101,6 +131,9 @@ bool Host::aperture(const Hold &h,frame::Grant g,UploadViews &v) {
 bool Host::owns(const Hold &h,frame::Grant g,const UploadViews &v) {
     assert(h.unit==Unit::sec2 && v.generation==g.generation && v.ticket==g.ticket);
     assert(v.selector.words==ap.control && v.slot.words==ap.slot && v.data.words==ap.window);
+#ifdef ORCHARD_UPLOAD_SYNC
+    assert(v.cache.words==ap.cache);
+#endif
     ap.map();
     if (++ap.ops==23) {
         switch (ap.fault) {
@@ -116,6 +149,10 @@ bool Host::owns(const Hold &h,frame::Grant g,const UploadViews &v) {
 
 bool Host::synchronize(const Hold &h,frame::Grant g,const UploadViews &v,UploadSync action) {
     assert(h.unit==Unit::sec2 && v.generation==g.generation && v.ticket==g.ticket);
+#ifdef ORCHARD_UPLOAD_SYNC
+    assert(ap.sequence==(action==UploadSync::visibility ? 12u : 4u));
+    ap.sequence=0;
+#endif
     if (action==UploadSync::drain) {
         ap.drained=true;
         if (++ap.drains==2 && ap.fault==26) return false;

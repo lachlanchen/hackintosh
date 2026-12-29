@@ -80,6 +80,7 @@ BOUND_OBJECT = "726b1e9509befdd43669412dcc3b69003a52a79bc8b4d5ca39a70b6b3c700944
 QUEUE_OBJECT = "282b69e56027b273043d1a83f76ffa52b92d80d67ef775e088a2a41bf4a6b040"
 TRAINING_OBJECT = "bd1997587efa71fd47bfc7eb732c6856b5382ae0cb5633ccee4ac4ab572e6db7"
 UPLOAD_OBJECT = "445907c0fb8ea53ffb8732c9a32fc41fc20021a7ce1dfd1343e051d2731ef79f"
+SYNC_OBJECT = "83b58ade509878a77b6cb03274e880ae7d56c3e8e2ce28f60772676afa8f166f"
 PMU_PORT_OBJECT = "983a7b6a53b3c8c641cd2a2bd6ed40b0229060005919bc052af8e2166c4a81d4"
 PMU_HOST_OBJECT = "93ffade06d90daea24f34a86904f0780a2806fe92a0a9a4531cb67d4fc8eed2f"
 PMU_POLL_OBJECT = "ca43cc9d123a2cbd9f9155afb1cff4e30edac334a3df16a655fe6d33f8cce9a5"
@@ -340,6 +341,12 @@ def verify_upload(path):
             Counter(QUEUE_IMPORTS.values()), QUEUE_IMPORTS)
 
 
+def verify_sync(path):
+    imports = QUEUE_IMPORTS | {"_IODelay": "com.apple.kpi.iokit"}
+    _object(path, "sync", "SyncWindowTrace.o", SYNC_OBJECT,
+            Counter(imports.values()), imports)
+
+
 def verify_falcon(path, *, mode="falcon-boot"):
     lib = "com.apple.kpi.libkern"
     if mode not in CONTROLLER_OBJECTS:
@@ -575,6 +582,8 @@ if __name__ == "__main__":
         verify_training(args.bundle)
     elif args.mode == "upload-window":
         verify_upload(args.bundle)
+    elif args.mode == "sync-window":
+        verify_sync(args.bundle)
     elif args.mode in CONTROLLER_OBJECTS:
         verify_falcon(args.bundle, mode=args.mode)
     else:

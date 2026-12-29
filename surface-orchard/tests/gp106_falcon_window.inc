@@ -52,6 +52,9 @@ struct Host final : Provider {
     bool aperture(const Hold &,frame::Grant,UploadViews &) override;
     bool owns(const Hold &,frame::Grant,const UploadViews &) override;
     bool synchronize(const Hold &,frame::Grant,const UploadViews &,UploadSync) override;
+#ifdef ORCHARD_UPLOAD_SYNC
+    bool cacheIO(Page,uint32_t,bool,uint32_t &);
+#endif
 #endif
 #ifdef ORCHARD_QUEUE_WINDOW
     BootMapping pinned{};
@@ -154,6 +157,9 @@ struct Host final : Provider {
         if (p.words==fe || p.words==gp) return graphicsIO(p,offset,write,word);
 #endif
 #ifdef ORCHARD_BOUND_WINDOW
+#ifdef ORCHARD_UPLOAD_SYNC
+        if (p.barOffset==0x70000 || (p.words==fb && offset!=0xcd4)) return cacheIO(p,offset,write,word);
+#endif
         if (p.words!=sec && p.words!=power && p.words!=fb) return boundIO(p,offset,write,word);
 #endif
         if (p.words==fb) {

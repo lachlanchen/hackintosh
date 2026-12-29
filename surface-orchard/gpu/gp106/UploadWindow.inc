@@ -9,6 +9,13 @@ bool QueueWindow<Words>::startUpload(const Backing &b,const gr::Input &in) {
     const auto g=space_.grant_;
     const auto &s=in.slots;
     gr::Reservation list{};
+#ifdef ORCHARD_UPLOAD_SYNC
+    uint64_t entry=0;
+    __builtin_memcpy(&entry,layout_.instance+0x200,sizeof(entry));
+    const auto root=maps_.training[vm::root];
+    if (!barrier::fits(root) || entry!=(root|0xc06) ||
+        !controller_.hold_.views.regions.exact(barrier::control&~(page-1))) return false;
+#endif
     if (!space_.arena_.runlist(g,in,list) || list.bytes!=page || list.offset%page ||
         !length_ || length_%page || length_!=in.reservation.bytes ||
         !gr::inspect(in,base_,layout_,workspace_,length_) ||
@@ -35,6 +42,11 @@ bool QueueWindow<Words>::startUpload(const Backing &b,const gr::Input &in) {
         !disjoint(v.slot.words,page) || v.selector.words==v.slot.words ||
         !apart(v.data.words,p::span,v.selector.words,page) ||
         !apart(v.data.words,p::span,v.slot.words,page)) return false;
+#ifdef ORCHARD_UPLOAD_SYNC
+    if (!v.cache.exact(barrier::flush::base) || !disjoint(v.cache.words,page) ||
+        v.cache.words==v.slot.words || v.cache.words==v.selector.words ||
+        !apart(v.data.words,p::span,v.cache.words,page)) return false;
+#endif
     t.instance=s.instanceVram;
     t.userd=s.userdPoolVram+s.channel*channel::userdBytes;
     t.list=list.offset;
@@ -67,9 +79,55 @@ bool QueueWindow<Words>::selected() const {
     return ok;
 }
 
+#ifdef ORCHARD_UPLOAD_SYNC
+template<class Words>
+bool QueueWindow<Words>::BarrierIO::active() {
+    return q.same(b) && q.uploadHeld(b) && q.controller_.last_>=started &&
+        q.controller_.last_-started<barrier::budgetUs && q.selected();
+}
+
+template<class Words>
+bool QueueWindow<Words>::BarrierIO::read(uint32_t address,uint32_t &value) {
+    const bool mmu=address==barrier::control;
+    if (!mmu && address!=barrier::fb && address!=barrier::dirty && address!=barrier::evict) return false;
+    if (!active()) return false;
+    const auto view=mmu ? q.controller_.hold_.views.regions : q.transfer_.views.cache;
+    return view.exact(address&~(page-1)) && Words::read(view,address%page,value) && active();
+}
+
+template<class Words>
+bool QueueWindow<Words>::BarrierIO::write(uint32_t address,uint32_t value) {
+    const bool mmu=address==barrier::pdb || address==barrier::command;
+    if (mmu) {
+        if (q.transfer_.selector || q.transfer_.stage!=Stage::finish ||
+            (address==barrier::pdb ? value!=barrier::directory(q.maps_.training[vm::root])
+                                   : value!=barrier::allVA)) return false;
+    } else if (value!=barrier::flush::request ||
+               (address!=barrier::fb && address!=barrier::dirty && address!=barrier::evict)) return false;
+    if (!active()) return false;
+    const auto view=mmu ? q.controller_.hold_.views.regions : q.transfer_.views.cache;
+    return view.exact(address&~(page-1)) && Words::write(view,address%page,value) && active();
+}
+
+template<class Words>
+bool QueueWindow<Words>::BarrierIO::pause(unsigned us) {
+    if ((us!=barrier::fifoDelay && us!=barrier::flush::delayUs) || !active()) return false;
+#ifdef KERNEL
+    IODelay(us);
+#endif
+    return active();
+}
+#endif
+
 template<class Words>
 bool QueueWindow<Words>::flush(const Backing &b,UploadSync action) {
+#ifdef ORCHARD_UPLOAD_SYNC
+    if (!uploadHeld(b) || !selected()) return false;
+    BarrierIO bus{*this,b,controller_.last_};
+    return barrier::complete(bus,action,maps_.training[vm::root]) && bus.active() &&
+#else
     return uploadHeld(b) && selected() &&
+#endif
         owner_.synchronize(controller_.hold_,space_.grant_,transfer_.views,action) &&
         uploadHeld(b) && selected();
 }

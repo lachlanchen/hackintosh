@@ -37,6 +37,9 @@ protected:
 class RegisterWords final {
     template<class> friend class ControllerWindow;
     template<class> friend class GraphicsWindow;
+#ifdef ORCHARD_UPLOAD_SYNC
+    template<class> friend class QueueWindow;
+#endif
     static bool read(channel::FifoPage p,uint32_t offset,uint32_t &word) {
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         word=p.words[offset/4];

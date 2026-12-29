@@ -1711,6 +1711,54 @@ scheduler consumed the list read back from that allocation and completed
 submission. No upload object is part of a boot driver; this does not
 demonstrate NVIDIA execution, CUDA or an actual transfer to the card.
 
+### GP106 upload barriers
+
+**December 30, 2026. Isolated object, not an installed kext.**
+The [synchronized worker](../gpu/gp106/UploadWindow.inc) takes over
+the MMIO part of the three upload barriers. It uses a separate
+uncached page at BAR0 + 0x70000, not a second mapping of the SEC2
+owner's existing FB page. The owner still has to guarantee exclusive
+access, the actual mappings, power, reset, fault monitoring and
+independent completion. Its final callback acknowledges completion;
+it must not issue the operations twice.
+
+- Drain before changing the PRAMIN selector. For visibility, drain,
+  write back dirty lines, then invalidate system lines, in that order.
+  [GP106 uses the GK20A paths](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/hal_gp106.c#L585-L587).
+  [Dirty writeback alone](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gk20a/mm_gk20a.c#L420-L595)
+  can leave clean lines cached.
+- After the final comparison, with selector zero and the channel still
+  stopped, invalidate all virtual addresses **for this directory only**.
+  [GP106 selects GM20B](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/hal_gp106.c#L427).
+  The [invalidate command](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/fb/fb_gm20b.c#L71-L140)
+  encodes only a [28-bit page number](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_fb_gp106.h).
+  Check for a nonzero aligned system root below 1 TiB and the exact
+  instance entry before obtaining the upload views. Do not truncate
+  a 47-bit training IOVA or fall back to global invalidation.
+- The [worker](../gpu/gp106/UploadBarrier.hpp) also checks initial
+  idle state, both FIFO indications, elapsed time, selector and lease.
+  A lost owner, unknown status, timeout or partial write stops the
+  transfer, even if the corresponding reference routine only warns.
+
+```sh
+bash scripts/build_gp106.sh sync-window
+python3 -B tools/gp106_imports.py sync-window "$SYNC_OBJECT"
+python3 -B tools/check_gp106_barrier.py "$NVGPU"
+python3 -B tools/check_gp106_loaders.py "$NOUVEAU" "$GP106_FIRMWARE" --sync "$GP106_HEADERS"
+```
+
+Use the pinned OE4T `drivers/gpu/nvgpu` tree and its GP106 headers,
+Linux v6.12 Nouveau and the same private firmware as the upload build.
+The [host check](../tools/check_gp106_barrier.py) compiles only checked
+reference functions in a temporary directory. ASan/UBSan and TSan
+each matched 196 ordered register and delay traces, with three extra
+initial idle reads in our worker. Checked 512 FIFO states, 56 valid
+roots, 48 interruptions and five timeouts. The full host exercise
+compared 2,351,104 workspace bytes, refused 55 fault cases and used
+24 host responses. Two x86_64 objects matched with 16 imports. The
+older upload build reproduced its 15-import object exactly. These
+tests do not access VRAM, start a channel or establish CUDA support.
+
 ### Training queue backing
 
 [QueueBacking](../gpu/gp106/QueueBacking.cpp) connects the saved-context

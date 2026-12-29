@@ -12,6 +12,9 @@
 #ifdef ORCHARD_UPLOAD_WINDOW
 #include "Pramin.hpp"
 #endif
+#ifdef ORCHARD_UPLOAD_SYNC
+#include "UploadBarrier.hpp"
+#endif
 #include <IOKit/IOMapper.h>
 #include <IOKit/IOLib.h>
 
@@ -33,8 +36,14 @@ struct UploadViews {
         uint64_t barOffset,length;
     } data;
     uint64_t generation,ticket;
+#ifdef ORCHARD_UPLOAD_SYNC
+    // The FB MMU already has a pinned view in the SEC2 hold.
+    channel::FifoPage cache;
+#endif
 };
+#ifndef ORCHARD_UPLOAD_SYNC
 enum class UploadSync { drain, visibility, invalidate };
+#endif
 enum class UploadResult { pending, ready, refused };
 #endif
 class QueueOwner : public ContextOwner {
@@ -45,8 +54,13 @@ public:
     // mappings through handoff. Quarantine all of them on any failure.
     virtual bool aperture(const Hold &,Grant,UploadViews &)=0;
     virtual bool owns(const Hold &,Grant,const UploadViews &)=0;
+#ifdef ORCHARD_UPLOAD_SYNC
+    // Board-side completion check only, after the worker has issued and
+    // drained the exact register sequence. Never resubmit an operation.
+#else
     // Synchronous completion, including posted writes, GPU cache maintenance
     // and the final page-table invalidation. A CPU fence is not sufficient.
+#endif
     virtual bool synchronize(const Hold &,Grant,const UploadViews &,UploadSync)=0;
 #endif
 protected:
@@ -149,6 +163,17 @@ private:
     bool startUpload(const Backing &,const gr::Input &);
     bool uploadHeld(const Backing &);
     bool selected() const;
+#ifdef ORCHARD_UPLOAD_SYNC
+    struct BarrierIO {
+        QueueWindow &q;
+        const Backing &b;
+        uint64_t started;
+        bool active();
+        bool read(uint32_t,uint32_t &);
+        bool write(uint32_t,uint32_t);
+        bool pause(unsigned);
+    };
+#endif
     bool flush(const Backing &,UploadSync);
     bool select(const Backing &,uint32_t);
     bool visit(const Backing &,Region,Access);
