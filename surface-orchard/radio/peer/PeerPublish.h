@@ -21,6 +21,23 @@ static __attribute__((noinline)) void orchard_follow_completion(
     if (!orchard_out_move(q,OrchardOutReady,OrchardOutReading)) return;
     orchard_peer_frame_copy *f=&q->frame;
     const orchard_aw_grant *g=&a->orchard_aw.remote;
+#ifdef ORCHARD_PEER_BURST
+    if (q->posting) {
+        const mlan_pcie_card *c=a->pcard_pcie;
+        // Compare the buffer identity without borrowing or dereferencing
+        // the descriptor. Only actual consumer progress permits egress.
+        if (!q->mapped || !c || !c->reg || c->reg->use_adma || c->txbd_flush ||
+            c->txrx_bd_size!=MAX_TXRX_BD || c->txbd_pending!=1 ||
+            c->txbd_rdptr!=q->producer || c->txbd_wrptr+1!=f->after_tx ||
+            (uintptr_t)c->tx_buf_list[c->txbd_rdptr&(MAX_TXRX_BD-1)]!=q->posting) {
+            orchard_out_drop(q,OrchardOutReading);
+            return;
+        }
+        q->posting=0;
+        q->mapped=0;
+        q->producer=q->sequence=0;
+    }
+#endif
     if (f->after_tx && !f->followed && f->serial && f->serial+1==pub->serial &&
         f->policy==pub->policy && f->revision==pub->revision && f->observed_ns==previous &&
         previous<=f->last_ns && f->last_ns<=pub->observed_ns &&

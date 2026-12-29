@@ -10,10 +10,16 @@ static struct {
     t_u64 address;
 } peer_tx;
 
+#ifdef ORCHARD_PEER_BURST
+enum { BurstTurns=10*RingSize };
+#else
+enum { BurstTurns=0 };
+#endif
 #ifdef ORCHARD_PEER_PASS
 enum { DispatchTurns=4*RingSize };
 enum { EchoTurns=2*RingSize };
 static void check_duplex(orchard_probe *,const orchard_aw_grant *);
+extern int peer_handoff_more(t_u64,const t_u8 *,unsigned);
 #else
 enum { DispatchTurns=2*RingSize };
 enum { EchoTurns=0 };
@@ -165,13 +171,24 @@ static void dispatch_submit(orchard_probe *p,const orchard_aw_grant *g,unsigned 
     assert(p->outbox.state==OrchardOutReady);
 }
 
+static void dispatch_interrupted(orchard_probe *p,const orchard_aw_grant *g,unsigned mode)
+{
+    dispatch_submit(p,g,mode);
+#ifdef ORCHARD_PEER_BURST
+    peer_tx.ethernet[17]^=1;
+    assert(peer_handoff_more(now,peer_tx.ethernet,peer_tx.count));
+    peer_tx.ethernet[17]^=1;
+    assert(p->outbox.next.count==peer_tx.count);
+#endif
+}
+
 static void check_interruptions(orchard_probe *p,const orchard_aw_grant *g)
 {
     for (tx_fault=Busy;tx_fault<DispatchEnd;++tx_fault) {
         const unsigned released=output_released,done=peer_tx.finished,maps=peer_tx.maps;
         if (tx_fault<=Copied) {
             // A busy station never has to compete with an outbound peer.
-            dispatch_submit(p,g,tx_fault);
+            dispatch_interrupted(p,g,tx_fault);
             adapter.mlan_processing=MTRUE;
             dispatch_interrupt(0);
             orchard_worker_egress(&adapter);
@@ -182,7 +199,7 @@ static void check_interruptions(orchard_probe *p,const orchard_aw_grant *g)
         }
         // Also change the station just after successful DMA synchronization.
         if (tx_fault!=MissingSlot && tx_fault!=NoCallback) {
-            dispatch_submit(p,g,tx_fault);
+            dispatch_interrupted(p,g,tx_fault);
             assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
             assert(peer_tx.maps==maps+1 && peer_tx.unmaps==peer_tx.maps);
             assert(peer_tx.finished==done+1 && peer_tx.failed==peer_tx.finished);
@@ -196,14 +213,18 @@ static void check_interruptions(orchard_probe *p,const orchard_aw_grant *g)
         assert(!card.tx_buf_list[0] && !peer_tx.ring[0].paddr && !peer_tx.address);
         assert(!adapter.bypass_pkt_count.value && !station.wmm.tx_pkts_queued.value);
         assert(p->outbox.state==OrchardOutEmpty && p->publication.state==OrchardReplyReady);
+#ifdef ORCHARD_PEER_BURST
+        assert(!p->outbox.next.count && !p->outbox.posting && !p->outbox.mapped);
+#endif
     }
     tx_fault=Send;
     for (unsigned fault=0;fault<4;++fault) {
         const unsigned done=peer_tx.finished,maps=peer_tx.maps;
         // The overflow fixture uses 0xffffff00, valid for short frames.
-        dispatch_submit(p,g,fault|1);
+        dispatch_interrupted(p,g,fault|1);
         station_test_refuse_tx(fault);
         assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+        assert(p->outbox.state==OrchardOutEmpty);
         assert(!output_live && !card.txbd_wrptr && !peer_tx.address && peer_tx.maps==maps);
         assert(peer_tx.finished==done+1 && peer_tx.failed==peer_tx.finished && !peer_tx.posted);
     }
@@ -341,6 +362,10 @@ static void dispatch_reject_follow(orchard_probe *p,const orchard_aw_grant *g)
 #endif
 #endif
 
+#ifdef ORCHARD_PEER_BURST
+#include "peer_burst.inc"
+#endif
+
 static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
 {
     const mlan_callbacks saved=adapter.callbacks;
@@ -387,6 +412,13 @@ static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
         assert(!output_live && p->outbox.state==OrchardOutEmpty && peer_tx.maps==prior+i && peer_tx.posted==i);
 #endif
         dispatch_submit(p,g,i);
+#if defined(ORCHARD_PEER_PASS) && !defined(ORCHARD_PEER_BURST)
+        // A distinct frame arriving before the first worker turn.
+        t_u8 next[OrchardOutMax];
+        __builtin_memcpy(next,peer_tx.ethernet,peer_tx.count);
+        next[17]^=1; // another IPv6 flow label
+        assert(!peer_handoff_more(now,next,peer_tx.count));
+#endif
 #ifdef ORCHARD_PEER_TX_YIELD
         dispatch_hold(p,i,0,i>=2*RingSize);
 #endif
@@ -405,6 +437,11 @@ static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
     assert(!card.txbd_wrptr && !card.txbd_rdptr && !locked);
 #ifdef ORCHARD_PEER_PASS
     check_duplex(p,g);
+#ifdef ORCHARD_PEER_BURST
+    check_burst(p,g);
+#else
+    printf("Peer burst baseline: %u second frames dropped before egress. Host only.\n",DispatchTurns);
+#endif
 #endif
     check_groups(p);
     for (unsigned i=0;i<RingSize;++i) {
@@ -420,8 +457,8 @@ static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
     printf("Peer whole pass: %u held frames lost after republication. Host only.\n",2*RingSize);
 #endif
 #ifdef ORCHARD_PEER_TX_YIELD
-    printf("Peer TX yield: %u resumed, 7 stale or blocked frames discarded. Host only.\n",peer_tx.posted-EchoTurns);
+    printf("Peer TX yield: %u resumed, 7 stale or blocked frames discarded. Host only.\n",DispatchTurns);
 #endif
     printf("Peer dispatch: WMM drop reproduced, %u refusals, %u posted, %u wraps. No card.\n",
-           failed-1+Copied,peer_tx.posted,(DispatchTurns+EchoTurns)/RingSize);
+           failed-1+Copied,peer_tx.posted,(DispatchTurns+EchoTurns+BurstTurns)/RingSize);
 }

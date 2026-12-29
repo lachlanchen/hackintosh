@@ -88,6 +88,18 @@ class PeerLayoutTests(unittest.TestCase):
                     "_orchard_follow_completion"}
         ready = guarded_child | early
         check_bind_symbols(ready | delivery, child_id=True, flow=True, reply=True, **policy)
+        pair = {"_orchard_burst_hold", "__ZL21orchard_append_commitP14orchard_outboxP19orchard_publicationPK25orchard_peer_registrationyi"}
+        for candidate in (pair, set(), *({item} for item in pair)):
+            for enabled in (False, True):
+                options = dict(child_id=True, flow=True, reply=True, burst=enabled, **policy)
+                names = ready | delivery | candidate
+                if candidate == (pair if enabled else set()):
+                    check_bind_symbols(names, **options)
+                else:
+                    with self.assertRaises(ValueError):
+                        check_bind_symbols(names, **options)
+        with self.assertRaises(ValueError):
+            check_bind_symbols(ready | pair, child_id=True, flow=True, burst=True, **policy)
         for symbols, flow, reply in ((guarded_child | delivery, False, True),
                                      (ready | delivery, True, False), (ready, True, True),
                                      *((ready | (delivery - {name}), True, True) for name in delivery)):

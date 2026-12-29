@@ -649,7 +649,7 @@ extern "C" uint64_t peer_handoff_groups(t_u64 stamp,const orchard_groups *list) 
     return rev;
 }
 
-extern "C" void peer_handoff_output(t_u64 stamp,const t_u8 *ether,unsigned n) {
+static bool enqueue_peer_output(t_u64 stamp,const t_u8 *ether,unsigned n,bool first) {
     path->enter(stamp);
     auto &port=path->port();
     auto &ops=port.peer->ops;
@@ -659,12 +659,23 @@ extern "C" void peer_handoff_output(t_u64 stamp,const t_u8 *ether,unsigned n) {
     packet.n=n;
     memcpy(packet.bytes,ether,n);
     path->card.work.gate=false;
-    assert(ops.output(ops.host,path->host.peerProbe.result,&packet));
-    assert(!ops.output(ops.host,path->host.peerProbe.result,&packet));
+    bool queued=ops.output(ops.host,path->host.peerProbe.result,&packet);
+    if (first) assert(!ops.output(ops.host,path->host.peerProbe.result,&packet));
     path->card.work.gate=true;
     memset(packet.bytes,0xcc,n);
-    path->leave(1);
+    path->leave(first && queued ? 1 : 0);
+    return queued;
 }
+
+extern "C" void peer_handoff_output(t_u64 stamp,const t_u8 *ether,unsigned n) {
+    assert(enqueue_peer_output(stamp,ether,n,true));
+}
+
+#ifdef ORCHARD_PEER_PASS
+extern "C" int peer_handoff_more(t_u64 stamp,const t_u8 *ether,unsigned n) {
+    return enqueue_peer_output(stamp,ether,n,false);
+}
+#endif
 
 extern "C" int peer_handoff_input(t_u64 stamp,unsigned kind,const orchard_peer_registration *first,
                                    const orchard_peer_frame_copy *f,int (*check)(void *),void *arg,

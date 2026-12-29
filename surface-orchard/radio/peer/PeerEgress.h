@@ -84,6 +84,65 @@ static __attribute__((noinline)) int orchard_peer_yield_once(mlan_adapter *a,orc
 }
 #endif
 
+#ifdef ORCHARD_PEER_BURST
+/* The first packet must actually reach its own empty ring slot in this
+ * pass. Publication checks that receipt before moving the second packet
+ * to the next serial. A blocked first packet gets no second time window. */
+static __attribute__((noinline)) int orchard_burst_hold(mlan_adapter *a,
+        orchard_outbox *q,const orchard_tx_packet *tx)
+{
+    orchard_peer_frame_copy *f=&q->frame;
+    const mlan_pcie_card *c=a->pcard_pcie;
+    if (!tx || !tx->origin || q->posting || f->after_tx || f->followed ||
+        q->next.count<OrchardOutMin || q->next.count>OrchardOutMax ||
+        a->card_type!=CARD_TYPE_PCIE8897 || !c || !c->reg || c->reg->use_adma ||
+        c->txbd_flush || c->txrx_bd_size!=MAX_TXRX_BD || c->txbd_pending ||
+        c->txbd_rdptr!=c->txbd_wrptr) return 0;
+    const t_u32 mask=MAX_TXRX_BD-1,roll=c->reg->txrx_rw_ptr_rollover_ind;
+    const t_u32 rd=c->txbd_rdptr,index=rd&mask;
+    if (!roll || (roll&(roll-1)) || (roll&mask) || (rd&~(mask|roll)) ||
+        !c->txbd_ring[index] || c->tx_buf_list[index]) return 0;
+    const t_u32 next=index==mask ? ((rd&roll)^roll) : rd+1;
+    if (rd>0xffffu || next>=0xffffu) return 0;
+    const orchard_aw_grant *g=&a->orchard_aw.remote;
+    __builtin_memcpy(f->remote,g->peer.remote,6);
+    __builtin_memcpy(f->master,g->master,6);
+    f->start_ns=g->slot.start_ns;
+    f->end_ns=g->slot.end_ns;
+    f->budget_ns=g->slot.worst_ns;
+    f->after_tx=(uint16_t)(next+1);
+    q->posting=(uintptr_t)&tx->packet;
+    q->producer=(uint16_t)rd;
+    q->sequence=tx->sequence;
+    f->count=q->next.count;
+    __builtin_memset(f->bytes,0,sizeof(f->bytes));
+    __builtin_memcpy(f->bytes,q->next.bytes,f->count);
+    __builtin_memset(&q->next,0,sizeof(q->next));
+    return orchard_out_move(q,OrchardOutReading,OrchardOutReady);
+}
+
+/* A later occupant of the same software allocation is not a receipt.
+ * Require the first frame to pass the real post-map checks as well. */
+static inline void orchard_burst_result(mlan_adapter *a,const orchard_tx_packet *tx,int mapped)
+{
+    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    if (!p || !tx->origin || p->token!=tx->origin ||
+        !orchard_out_move(&p->outbox,OrchardOutReady,OrchardOutReading)) return;
+    orchard_outbox *q=&p->outbox;
+    if (q->posting==(uintptr_t)&tx->packet) {
+        if (!mapped || q->mapped || !a->pcard_pcie || q->sequence!=tx->sequence ||
+            q->producer!=a->pcard_pcie->txbd_wrptr ||
+            q->frame.policy!=tx->policy || q->frame.revision!=tx->revision) {
+            orchard_out_drop(q,OrchardOutReading);
+            return;
+        }
+        q->mapped=1;
+    }
+    if (!orchard_out_move(q,OrchardOutReading,OrchardOutReady))
+        orchard_out_drop(q,OrchardOutReading);
+}
+#endif
+
 /* Take at most one frame per pass. No callback retains the network stack's
  * storage. The returned packet uses the same allocation as the MOAL TX
  * completion and can only target the verified secondary role. */
@@ -92,6 +151,13 @@ static inline orchard_tx_packet *orchard_worker_packet(mlan_adapter *a)
     if (!a || a->mlan_processing!=MTRUE) return 0;
     orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
     if (!p || !orchard_out_move(&p->outbox,OrchardOutReady,OrchardOutReading)) return 0;
+#ifdef ORCHARD_PEER_BURST
+    if (p->outbox.posting) {
+        // No validated publication since the first submission.
+        orchard_out_drop(&p->outbox,OrchardOutReading);
+        return 0;
+    }
+#endif
     orchard_peer_frame_copy *f=&p->outbox.frame;
     orchard_tx_packet *tx=0;
     t_u8 *storage=0;
@@ -123,6 +189,9 @@ static inline orchard_tx_packet *orchard_worker_packet(mlan_adapter *a)
         }
         if (storage && !tx) a->callbacks.moal_mfree(a->pmoal_handle,storage);
     }
+#ifdef ORCHARD_PEER_BURST
+    if (p->outbox.next.count && orchard_burst_hold(a,&p->outbox,tx)) return tx;
+#endif
     orchard_out_drop(&p->outbox,OrchardOutReading);
     return tx;
 }
@@ -161,6 +230,9 @@ static inline void orchard_worker_egress(mlan_adapter *a)
     if (!tx) return;
     if (tx->port!=1 || !tx->origin || !orchard_peer_queue_idle(a) ||
         !orchard_tx_route(a,&tx->packet,MNULL)) {
+#ifdef ORCHARD_PEER_BURST
+        orchard_burst_result(a,tx,0);
+#endif
         a->callbacks.moal_mfree(a->pmoal_handle,(t_u8 *)tx);
         return;
     }
@@ -182,8 +254,12 @@ static inline int orchard_peer_mapped(mlan_adapter *a,mlan_buffer *packet,
     if (!origin) return !p && !__atomic_load_n(&a->orchard_aw.prediction,__ATOMIC_ACQUIRE);
     if (!p || origin!=p->token || !orchard_peer_queue_idle(a)) return 0;
     t_u64 now=0;
-    return orchard_data_agreement(a,p,tx->policy,tx->revision,&now) &&
+    const int ok=orchard_data_agreement(a,p,tx->policy,tx->revision,&now) &&
         tx->handed_ns>=tx->admitted_ns && now>=tx->handed_ns && now<=tx->until_ns &&
         now<tx->home.end_ns && tx->home.worst_ns<=tx->home.end_ns-now &&
         !__atomic_load_n(&a->orchard_rx_due,__ATOMIC_ACQUIRE);
+#ifdef ORCHARD_PEER_BURST
+    orchard_burst_result(a,tx,ok);
+#endif
+    return ok;
 }

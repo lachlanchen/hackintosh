@@ -35,6 +35,10 @@ struct Pair {
         assert(q.state==expected);
         const auto *b=reinterpret_cast<const uint8_t *>(&q.frame);
         for (unsigned i=0;i<sizeof(q.frame);++i) assert(!b[i]);
+#ifdef ORCHARD_PEER_BURST
+        assert(!q.next.count && !q.posting && !q.producer && !q.sequence && !q.mapped);
+        for (auto byte:q.next.bytes) assert(!byte);
+#endif
     }
 };
 
@@ -71,6 +75,66 @@ void stale(unsigned kind,bool queued) {
     if (kind==15) orchard_reply_drop(&p);
     a.clean();
 }
+
+#ifdef ORCHARD_PEER_BURST
+void failedAppend(unsigned kind) {
+    Pair a;
+    assert(a.begin() && a.commit());
+    assert(!orchard_append_begin(&a.q,&a.p,&a.r,15,OrchardOutMax+1));
+    assert(!orchard_append_begin(&a.q,&a.p,&a.r,15,OrchardOutMin-1));
+    auto *data=orchard_append_begin(&a.q,&a.p,&a.r,15,OrchardOutMin);
+    assert(data && !a.begin());
+    std::memcpy(data,a.q.frame.bytes,OrchardOutMin);
+    if (kind) data[17]^=1;
+    switch (kind) {
+    case 0: case 1: break; // duplicate or copy error
+    case 2: ++a.p.revision; break;
+    case 3: ++a.p.serial; break;
+    case 4: ++a.r.association; break;
+    case 5: ++a.p.registration.channel; break;
+    case 6: ++a.p.registration.epoch[0]; break;
+    case 7: data[12]=0; break;
+    case 8: data[6]^=2; break;
+    case 9: a.p.until_ns=15; break;
+    case 10: orchard_withdraw(&a.p); break;
+    case 11: orchard_out_close(&a.q); break;
+    default: assert(false);
+    }
+    assert(!orchard_append_commit(&a.q,&a.p,&a.r,16,kind!=1));
+    if (kind==11) { a.clean(OrchardOutClosed); return; }
+    assert(a.q.state==OrchardOutReady && !a.q.next.count);
+    for (auto byte:a.q.next.bytes) assert(!byte);
+    assert(a.q.frame.bytes[17]==0x5a && a.q.frame.count==OrchardOutMin);
+    orchard_out_close(&a.q);
+    a.clean(OrchardOutClosed);
+}
+
+void closeDuringAppend(unsigned turn) {
+    Pair a;
+    assert(a.begin() && a.commit());
+    std::atomic<bool> go{false};
+    std::thread close([&]{
+        while (!go.load()) std::this_thread::yield();
+        if (turn%3==1) std::this_thread::yield();
+        orchard_out_close(&a.q);
+    });
+    if (turn%3==0) go.store(true);
+    auto *data=orchard_append_begin(&a.q,&a.p,&a.r,15,OrchardOutMax);
+    go.store(true);
+    if (data) {
+        std::memcpy(data,a.q.frame.bytes,OrchardOutMin);
+        std::memset(data+OrchardOutMin,0xa5,OrchardOutMax-OrchardOutMin);
+        if (turn%3==2) std::this_thread::yield();
+        if (orchard_append_commit(&a.q,&a.p,&a.r,16,true) &&
+            orchard_out_move(&a.q,OrchardOutReady,OrchardOutReading)) {
+            assert(a.q.next.count==OrchardOutMax && a.q.next.bytes[OrchardOutMax-1]==0xa5);
+            orchard_out_drop(&a.q,OrchardOutReading);
+        }
+    }
+    close.join();
+    a.clean(OrchardOutClosed);
+}
+#endif
 
 void compete(unsigned kind) {
     Pair a;
@@ -136,6 +200,11 @@ void closingWhileDeferred(unsigned turn) {
 }
 
 int main() {
+#ifdef ORCHARD_PEER_BURST
+    for (unsigned i=0;i<12;++i) failedAppend(i);
+    for (unsigned i=0;i<384;++i) closeDuringAppend(i);
+    std::puts("Peer burst: 12 append refusals and 384 append/close races.");
+#endif
     for (unsigned kind=0;kind<17;++kind) {
         stale(kind,false);
         stale(kind,true);

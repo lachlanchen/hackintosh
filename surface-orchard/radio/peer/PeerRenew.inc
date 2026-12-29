@@ -481,9 +481,16 @@ bool outputPeer(Context *host,const orchard_peer_registration &initial,mbuf_t pa
         bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS || !samePeerPair(host,initial)) return false;
     auto &p=host->peerRenew;
     auto *dest=orchard_out_begin(&p.outbox,&p.publication,&p.result,now,unsigned(n));
+#ifdef ORCHARD_PEER_BURST
+    const bool append=!dest;
+    if (append) dest=orchard_append_begin(&p.outbox,&p.publication,&p.result,now,unsigned(n));
+#endif
     if (!dest) return false;
     const bool copied=!mbuf_copydata(packet,0,n,dest) && samePeerPair(host,initial) &&
         bootTimeCallback(nullptr,&now)==MLAN_STATUS_SUCCESS && samePeerPair(host,initial);
+#ifdef ORCHARD_PEER_BURST
+    if (append) return orchard_append_commit(&p.outbox,&p.publication,&p.result,now,copied);
+#endif
     if (!orchard_out_commit(&p.outbox,&p.publication,&p.result,now,copied)) return false;
     if (samePeerPair(host,initial)) {
         thread_call_enter(host->mainCall);

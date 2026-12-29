@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#if defined(ORCHARD_PEER_BURST) && !defined(ORCHARD_PEER_PASS)
+#error "A second frame requires a confirmed consecutive completion"
+#endif
 #if defined(ORCHARD_PEER_PASS) && !defined(ORCHARD_PEER_REPLY)
 #error "TX completion handoff requires the guarded reply path"
 #endif

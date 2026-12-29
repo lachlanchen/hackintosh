@@ -2528,6 +2528,41 @@ exact digest for deployment and recovery; do not normalize either file on disk.
 
 ## iPhone sharing
 
+### Bounded second-frame handoff
+
+The [dispatch fixture](../tests/peer_dispatch.inc) shows a second loss
+even after Reply. Submit two distinct IPv6 frames before the first
+MLAN turn. Reply rejected 128 of 128 second frames at the port. This
+is separate from the problem of responding during input delivery.
+
+The opt-in `--burst` build requires `--reply`. The
+[outbox](../radio/peer/PeerOutbox.h) stores at most one additional
+Ethernet frame in the same agreement, never an mbuf. A failed second
+copy preserves the first. Duplicates, a third packet and a new append
+after a deferral are refused. No new timer, station wake, priority,
+channel or extension of the deadline. Applications still need to
+handle backpressure and packet loss.
+
+The [MLAN worker](../radio/peer/PeerEgress.h) retains at most one
+following frame. It requires the original sequence, slot, in-flight
+software buffer identity and a successful post-DMA check. The next
+[publication](../radio/peer/PeerPublish.h) must show that same buffer
+in the one pending 8897 slot, an exact one-step producer advance and
+the same six answers and grant. Actual transmission still needs the
+expected consumer advance, an empty ring and an idle station. The
+integer buffer cookie is never dereferenced or printed.
+
+On the host, [128/128 pairs](../tests/peer_burst.inc) reached mock
+hardware in order, with complete byte comparison, including four
+first-frame ring wraps. The dispatch suite exercised 42 refusals with
+a second frame queued. The [outbox test](../tests/peer_outbox.cpp)
+also exercised 12 rejected appends and 384 concurrent closes. These
+are not measurements of a live radio, a TCP session or a file transfer.
+Retain the build script's LTO for the sanitizer fixtures: a non-LTO
+diagnostic link placed a mismatched sanitizer prefix before
+`wlan_pcie_host_to_card`, despite matching type tags in the LLVM
+input. No function-type or other sanitizer needs to be disabled.
+
 ### Reply: peer traffic in both directions
 
 This USB candidate adds two fixes on top of Flow. Discovery alone is

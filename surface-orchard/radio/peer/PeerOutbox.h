@@ -28,6 +28,17 @@ typedef struct {
 typedef struct {
     uint32_t state;
     orchard_peer_frame_copy frame;
+#ifdef ORCHARD_PEER_BURST
+    // The following packet shares the first packet's agreement and deadline.
+    // It cannot be appended again after either packet has yielded.
+    struct {
+        unsigned count;
+        uint8_t bytes[OrchardOutMax];
+    } next;
+    uintptr_t posting; /* equality cookie only, never dereferenced */
+    uint16_t producer, sequence;
+    uint8_t mapped;
+#endif
 } orchard_outbox;
 
 static inline int orchard_out_move(orchard_outbox *q,uint32_t before,uint32_t after)
@@ -38,16 +49,27 @@ static inline int orchard_out_move(orchard_outbox *q,uint32_t before,uint32_t af
 
 /* Only the current producer or consumer may call this, exactly once.
  * Concurrent shutdown wins over returning an empty slot to the producer. */
-static inline void orchard_out_drop(orchard_outbox *q,uint32_t phase)
+static inline void orchard_out_clear(orchard_outbox *q)
 {
     __builtin_memset(&q->frame,0,sizeof(q->frame));
+#ifdef ORCHARD_PEER_BURST
+    __builtin_memset(&q->next,0,sizeof(q->next));
+    q->posting=0;
+    q->mapped=0;
+    q->producer=q->sequence=0;
+#endif
+}
+
+static inline void orchard_out_drop(orchard_outbox *q,uint32_t phase)
+{
+    orchard_out_clear(q);
     orchard_out_move(q,phase,OrchardOutEmpty);
 }
 
 static inline void orchard_out_close(orchard_outbox *q)
 {
     if (q && __atomic_exchange_n(&q->state,OrchardOutClosed,__ATOMIC_ACQ_REL)==OrchardOutReady)
-        __builtin_memset(&q->frame,0,sizeof(q->frame));
+        orchard_out_clear(q);
 }
 
 /* Check the exact published agreement, not just addresses or a nominal
@@ -113,3 +135,42 @@ static inline int orchard_out_commit(orchard_outbox *q,orchard_publication *p,
     orchard_out_drop(q,OrchardOutWriting);
     return 0;
 }
+
+#ifdef ORCHARD_PEER_BURST
+enum { OrchardOutAppending=OrchardOutClosed+1 };
+
+static inline int orchard_append_release(orchard_outbox *q)
+{
+    if (orchard_out_move(q,OrchardOutAppending,OrchardOutReady)) return 1;
+    orchard_out_drop(q,OrchardOutAppending); /* concurrent shutdown */
+    return 0;
+}
+
+static inline uint8_t *orchard_append_begin(orchard_outbox *q,orchard_publication *p,
+        const orchard_peer_registration *r,uint64_t now,unsigned n)
+{
+    if (n<OrchardOutMin || n>OrchardOutMax ||
+        !orchard_out_move(q,OrchardOutReady,OrchardOutAppending)) return 0;
+    if (q->next.count || q->posting || q->frame.after_tx || q->frame.followed ||
+        !orchard_out_current(q,OrchardOutAppending,p,r,now)) {
+        orchard_append_release(q);
+        return 0;
+    }
+    q->next.count=n;
+    return q->next.bytes;
+}
+
+// A failed second copy must not destroy the valid first packet.
+static __attribute__((noinline,unused)) int orchard_append_commit(orchard_outbox *q,orchard_publication *p,
+        const orchard_peer_registration *r,uint64_t now,int copied)
+{
+    const uint8_t *b=q->next.bytes;
+    const unsigned n=q->next.count;
+    const int accept=copied && r && n>=OrchardOutMin && n<=OrchardOutMax &&
+        b[12]==0x86 && b[13]==0xdd && !__builtin_memcmp(b+6,r->local[1],6) &&
+        (n!=q->frame.count || __builtin_memcmp(q->frame.bytes,b,n)) &&
+        orchard_out_current(q,OrchardOutAppending,p,r,now);
+    if (!accept) __builtin_memset(&q->next,0,sizeof(q->next));
+    return orchard_append_release(q) && accept;
+}
+#endif
