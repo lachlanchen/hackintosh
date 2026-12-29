@@ -11,7 +11,7 @@ import check_gp106_vbios as bios
 from compare_gp106_pascal import read_private
 
 
-def build(work, sanitizer, nvgpu, port_headers=None, *, poll=False, decode=False):
+def build(work, sanitizer, nvgpu, port_headers=None, *, poll=False, decode=False, post=False):
     flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize="+sanitizer, "-fno-sanitize-recover=all"]
     cxx = ["/usr/bin/clang++", "-std=c++17", *flags, "-include", "gpu/gp106/NestedProfile.hpp"]
     reference = bios.nvgpu_reference(nvgpu, work, flags) if nvgpu else []
@@ -28,9 +28,16 @@ def build(work, sanitizer, nvgpu, port_headers=None, *, poll=False, decode=False
         if not poll:
             raise ValueError("The nested decode pass needs the message-disabled poller")
         port.extend(["-DORCHARD_PMU_DECODE", "-DORCHARD_NESTED_DECODE"])
+    survey_sources = []
+    if post:
+        if not decode:
+            raise ValueError("The post survey needs the nested decode owner")
+        port.extend(["-DORCHARD_NESTED_POST", "-DORCHARD_PMU_POST", "-DORCHARD_CAPACITY_ONLY",
+                     "-DORCHARD_INVENTORY_ONLY", "-DORCHARD_ENGINE_PATHS"])
+        survey_sources = ["gpu/gp106/FrameProbe.cpp", "gpu/gp106/FrameArena.cpp"]
     subprocess.run([*cxx, *reference, *port, "-DORCHARD_PMU_SEQUENCE", "tests/gp106_vbios.cpp",
                     "gpu/gp106/Vbios.cpp", "gpu/gp106/Devinit.cpp", "gpu/gp106/PmuSequence.cpp",
-                    "-Wl,-dead_strip", "-o", test],
+                    *survey_sources, "-Wl,-dead_strip", "-o", test],
                    check=True, timeout=600, cwd=bios.ROOT)
     subprocess.run([test, "--nested"], check=True, timeout=300)
     # The real input must not reach a test pin, reference code or a recorder.
@@ -67,12 +74,13 @@ def main():
     parser.add_argument("--port-headers", type=Path, help="Use the host-only PCI fixture headers")
     parser.add_argument("--poll", action="store_true", help="Run through the message-disabled PCI owner")
     parser.add_argument("--decode", action="store_true", help="Exercise four PCI command changes on the fixture")
+    parser.add_argument("--post", action="store_true", help="Read back engine inventory and capacity on the fixture")
     parser.add_argument("--nvgpu", type=Path, help="Pinned drivers/gpu/nvgpu source (generated data only)")
     parser.add_argument("--image", type=Path, help="Optional private 576 KiB capture for a counts-only survey")
     args = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     with tempfile.TemporaryDirectory() as tmp:
-        reader = build(Path(tmp), args.sanitizer, args.nvgpu, args.port_headers, poll=args.poll, decode=args.decode)
+        reader = build(Path(tmp), args.sanitizer, args.nvgpu, args.port_headers, poll=args.poll, decode=args.decode, post=args.post)
         check(reader, bytes(bios.BOARD_BYTES), matched=False)
         if args.image:
             try:

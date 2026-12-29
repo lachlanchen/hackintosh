@@ -82,6 +82,11 @@ struct Source {
     IODeviceMemory *bar=nullptr;
     IOMemoryMap *pages[pageCount]{};
 
+#ifdef ORCHARD_NESTED_POST
+    Config pollingState() const {
+        return d.fence ? d.fence->sample(d.pci) : Config{false,0xffff,-1};
+    }
+#endif
 #ifdef ORCHARD_PMU_FENCED
     Config state(uint64_t generation,uint32_t base,uint16_t command,WindowBudget &timeLeft) {
         auto permit=[&]() {

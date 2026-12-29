@@ -150,6 +150,23 @@ class Decode final {
         frame::Survey measured{};
         PostFence(Decode &o,IODeviceMemory &b):SurveyFence(b),owner(o) {}
         uint32_t expectedMarker() const override { return owner.work.posted; }
+#ifdef ORCHARD_NESTED_POST
+        // Keep the same power capability and disabled message controls
+        // across the change from programming to read-only BAR mappings.
+        Config sample(IOPCIDevice &device) const override {
+            auto &w=owner.work;
+            Config state{false,0xffff,-1};
+            IOLockLock(&owner.commands);
+            if (&device==&w.d.pci && owner.bar==&bar && w.pci.expected==enabled &&
+                w.live(w.closed) && owner.live() && owner.timed()) {
+                const auto read=owner.pollingState();
+                if (read.card && read.command==enabled && !read.power &&
+                    w.live(w.closed) && owner.live() && owner.timed()) state=read;
+            }
+            IOLockUnlock(&owner.commands);
+            return state;
+        }
+#endif
 #ifdef ORCHARD_COLD_COPY
         bool allowsSlots(const frame::RouteEvidence &) const override { return false; }
 #endif

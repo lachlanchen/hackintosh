@@ -12,11 +12,17 @@
 #if defined(ORCHARD_NESTED_DECODE) && (!defined(ORCHARD_NESTED_POLL) || !defined(ORCHARD_PMU_DECODE))
 #error "Nested PCI decode requires the isolated nested poller"
 #endif
+#if defined(ORCHARD_NESTED_POST) && (!defined(ORCHARD_NESTED_DECODE) || !defined(ORCHARD_PMU_POST) || \
+    !defined(ORCHARD_CAPACITY_ONLY) || !defined(ORCHARD_INVENTORY_ONLY) || !defined(ORCHARD_ENGINE_PATHS) || \
+    defined(ORCHARD_PMU_FENCED) || defined(ORCHARD_POWER_VISIT))
+#error "Only the nested decoder can own the isolated post inventory"
+#endif
 #if defined(ORCHARD_NESTED_PORT)
 #if !defined(ORCHARD_GP106_NESTED) || !defined(ORCHARD_PMU_PORT) || defined(ORCHARD_COLD_COPY) || \
     defined(ORCHARD_PMU_HOST) || (defined(ORCHARD_PMU_POLL) != defined(ORCHARD_NESTED_POLL)) || \
     (defined(ORCHARD_PMU_DECODE) != defined(ORCHARD_NESTED_DECODE)) || defined(ORCHARD_ROUTE_PROBE) || \
-    defined(ORCHARD_PMU_POST) || defined(ORCHARD_PMU_ROUTES) || defined(ORCHARD_COPY_CARD)
+    (defined(ORCHARD_PMU_POST) != defined(ORCHARD_NESTED_POST)) || defined(ORCHARD_PMU_ROUTES) || \
+    defined(ORCHARD_COPY_CARD)
 #error "Separate nested port only; no generic writer, controller or copy path"
 #endif
 #elif defined(ORCHARD_GP106_NESTED) && (defined(ORCHARD_PMU_PORT) || defined(ORCHARD_COLD_COPY))

@@ -5016,6 +5016,33 @@ concurrent revocation. The optional saved window was still only input
 to a separate survey. No trusted board firmware, PRE_OS, service,
 hardware write, VRAM access or GPU computation is implied by the test.
 
+##### Nested post inventory
+
+**December 30, 24G720, host only.** After the programming maps have
+been released, the [decode owner](../gpu/gp106/PmuDecode.hpp) can now
+supply the [read-only survey](../gpu/gp106/FrameProbe.cpp) with the
+**same** device, power capability, generation and exclusive command
+lock. Only the closed poller at command 0x402 is eligible. The three
+new map requests are for identity, TOP and the capacity register, not
+framebuffer data. The owner must park the device before publishing a
+result. Unknown engine tables have no capacity, time or domain receipt.
+An independent version report from [another Surface Book 2](https://www.reddit.com/r/Surface/comments/bs2c4y/)
+agrees on 86.06.62.00.01 and the subsystem, not the firmware bytes.
+
+```sh
+bash scripts/build_gp106.sh nested-post --nvgpu "$NVGPU"
+bash scripts/build_gp106.sh nested-post-tsan --nvgpu "$NVGPU" --image "$PRIVATE_WINDOW"
+python3 -B tools/gp106_imports.py nested-post "$BUILD/NestedPost.o"
+```
+
+The address/undefined and thread sanitizer runs matched the pinned
+object. All 27 imports resolved against the running BootKC; maximum
+static function frame 840 bytes. The four-capability fixture used
+480,240 PCI reads and 9,792 PPWR writes. All 79 failed power searches
+and 75 interrupted inventory cases withheld the result. The independent
+reader still denied the saved window programming authority. No device
+service, copy channel, user client, GPU request or CUDA runtime here.
+
 #### Controller status
 
 ##### Wake and Join

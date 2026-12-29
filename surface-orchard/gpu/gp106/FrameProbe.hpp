@@ -2,6 +2,9 @@
 #pragma once
 #include "FrameArena.hpp"
 #include "Qualification.hpp"
+#ifdef ORCHARD_NESTED_POST
+#include "Aperture.hpp"
+#endif
 #if defined(ORCHARD_PMU_POST) || defined(ORCHARD_COPY_CARD)
 #include "AfterInit.hpp"
 #endif
@@ -172,6 +175,9 @@ struct SurveyFence {
     IODeviceMemory &bar;
 #ifdef ORCHARD_PMU_POST
     virtual uint32_t expectedMarker() const=0;
+#ifdef ORCHARD_NESTED_POST
+    virtual Config sample(IOPCIDevice &) const=0;
+#endif
 #endif
 #ifdef ORCHARD_COPY_CARD
     virtual bool allowsSlots(const RouteEvidence &) const=0;
