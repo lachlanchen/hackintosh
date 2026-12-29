@@ -14,13 +14,7 @@ enum BootBluetooth {
     static let flag = "SkipBluetoothAutomaticFirmwareUpdate"
     enum Stop: Error { case platform, identity, read, service, files, changed }
     // Only the reviewed HS06 host transport profiles, never the legacy fixup.
-    static let hostStations: Set<String> = [
-        "22196e31dbc73180971326d09cc366e6",
-        "37be3e25816b3808af92a9ea56bd05a1",
-        "f2fead520cf13ee3acccc95f1fd9e47f",
-        "a1f1e18829343288b62e89ceb6d3889a",
-        "d4bfc7d263c731398c5109fad4492688"
-    ]
+    static let hostStations = StationCatalog.keys(StationCatalog.host)
 
     static func text(_ key: String) -> String? {
         var bytes = [CChar](repeating: 0, count: 4096)

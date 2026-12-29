@@ -671,17 +671,17 @@ def binding_complete(data, node):
     """A Skywalk name alone is not a completed desktop bind."""
     if ("OrchardPeerHandoff" in node or data.get("auto_wake") is True or
             data.get("auto_join") is True or data.get("auto_flow") is True or
-            data.get("auto_reply") is True) and (
+            data.get("auto_reply") is True or data.get("auto_burst") is True) and (
             type(node.get("OrchardPeerHandoff")) is not int or node["OrchardPeerHandoff"] != 1):
         return False
     key = "OrchardPeerBindHistory"
-    if not any(key in data for key in ("auto_late", "auto_relay", "auto_mesh", "auto_start", "auto_wake", "auto_join", "auto_flow", "auto_reply")):
+    if not any(key in data for key in ("auto_late", "auto_relay", "auto_mesh", "auto_start", "auto_wake", "auto_join", "auto_flow", "auto_reply", "auto_burst")):
         return key not in node  # Pre-desktop builds do not publish these steps.
     profile = automatic_profile(data)
     if (data.get("fusion_trial") != "auto" or type(node.get("OrchardPeerStartHistory")) is not int or
             node["OrchardPeerStartHistory"] != 11):
         return False
-    if profile in ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg", "join.cfg", "flow.cfg", "reply.cfg"):
+    if profile in ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg", "join.cfg", "flow.cfg", "reply.cfg", "burst.cfg"):
         return type(node.get(key)) is int and node[key] == 3
     return profile in ("run.cfg", "visit.cfg", "steady.cfg") and key not in node
 

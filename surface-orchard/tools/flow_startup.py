@@ -1,4 +1,4 @@
-"""File-only updates for Flow and Reply. No launch, controller action, or authorization for live tests."""
+"""File-only updates for Flow, Reply and Burst. No launch, controller action, or authorization for live tests."""
 import argparse
 import fcntl
 from hashlib import sha256
@@ -23,6 +23,8 @@ JOBS = ((power, power.HELPER.with_name("boot-power-v4")),
         (bt, bt.HELPER.with_name("boot-bluetooth-v3")))
 REPLY_JOBS = ((power, power.HELPER.with_name("boot-power-v5")),
               (bt, bt.HELPER.with_name("boot-bluetooth-v4")))
+BURST_JOBS = ((power, power.HELPER.with_name("boot-power-v6")),
+              (bt, bt.HELPER.with_name("boot-bluetooth-v5")))
 
 
 def tools_intact():
@@ -97,48 +99,57 @@ def archives():
         station.signed(backup)
 
 
-def transition(reply):
-    if reply:
-        rows = [(job, backup, job.FLOW_PIN, job.REPLY_PIN) for job, backup in REPLY_JOBS]
-        return rows, defaults.FLOW_MENU, defaults.REPLY_MENU
-    rows = [(job, backup, job.PIN, job.FLOW_PIN) for job, backup in JOBS]
-    return rows, defaults.JOIN_MENU, defaults.FLOW_MENU
+def transitions():
+    return (
+        ([(job, file, job.PIN, job.FLOW_PIN) for job, file in JOBS],
+         defaults.JOIN_MENU, defaults.FLOW_MENU),
+        ([(job, file, job.FLOW_PIN, job.REPLY_PIN) for job, file in REPLY_JOBS],
+         defaults.FLOW_MENU, defaults.REPLY_MENU),
+        ([(job, file, job.REPLY_PIN, job.BURST_PIN) for job, file in BURST_JOBS],
+         defaults.REPLY_MENU, defaults.BURST_MENU),
+    )
+
+
+def transition(reply=False, burst=False):
+    require(not (reply and burst), "Select one upgrade pair")
+    return transitions()[2 if burst else 1 if reply else 0]
 
 
 def backup_menu(path, pin):
     return path.with_name("OrchardWiFi.previous-" + pin[:16])
 
 
-def ready(*, reply=False):
+def ready(*, reply=False, burst=False):
     wake.ready()
     archives()
     active, old = menu_state()
-    require(active == defaults.REPLY_MENU or (not reply and active == defaults.FLOW_MENU),
-            "Unexpected menu revision")
-    require(sha256(menu.verify(old)).hexdigest() == defaults.JOIN_MENU, "Missing Join menu backup")
-    for job, backup in JOBS:
-        power.verify(backup, job.PIN, 0o755)
-        station.signed(backup)
-    if active == defaults.REPLY_MENU:
-        require(sha256(menu.verify(backup_menu(old, defaults.FLOW_MENU))).hexdigest() == defaults.FLOW_MENU,
-                "Missing Flow menu backup")
-        for job, backup in REPLY_JOBS:
-            wake.installed(job, job.REPLY_PIN)
-            power.verify(backup, job.FLOW_PIN, 0o755)
+    chain = transitions()
+    menus = [target for _, _, target in chain]
+    required = transition(reply, burst)[2]
+    require(active in menus[menus.index(required):], "Unexpected menu revision")
+    # Verify each earlier menu and both signed job backups, not only the
+    # most recent pair. Never mix a power helper with a different BT pair.
+    for rows, previous, target in chain:
+        stored = backup_menu(old, previous)
+        require(sha256(menu.verify(stored)).hexdigest() == previous, "Missing prior menu backup")
+        for job, backup, before, after in rows:
+            power.verify(backup, before, 0o755)
             station.signed(backup)
-    else:
-        for job, _ in JOBS:
-            wake.installed(job, job.FLOW_PIN)
+            if target == active:
+                wake.installed(job, after)
+        if target == active:
+            return
+    raise ValueError("No confirmed startup set")
 
 
 def reply_ready():
     ready(reply=True)
 
 
-def restore(*, reply=False):
-    rows, before, after = transition(reply)
+def restore(*, reply=False, burst=False):
+    rows, before, after = transition(reply, burst)
     active, old = menu_state()
-    if reply:
+    if reply or burst:
         old = backup_menu(old, before)
     require(active == before or
             (active == after and sha256(menu.verify(old)).hexdigest() == before),
@@ -160,8 +171,8 @@ def restore(*, reply=False):
     prior.ready()
 
 
-def replace(sources, candidate, guard, *, reply=False):
-    rows, before, _ = transition(reply)
+def replace(sources, candidate, guard, *, reply=False, burst=False):
+    rows, before, _ = transition(reply, burst)
     guard()
     for job, backup, previous, _ in rows:
         wake.installed(job, previous)
@@ -175,21 +186,23 @@ def replace(sources, candidate, guard, *, reply=False):
             wake.installed(job, current)
         require(menu_state()[0] == before, "Concurrent menu change")
         menu.install(candidate, restart=False)
-        if reply:
-            reply_ready()
-        else:
-            ready()
+        ready(reply=reply, burst=burst)
         guard()
     except BaseException:
-        restore(reply=reply)
+        restore(reply=reply, burst=burst)
         raise
 
 
-def update(builds, *, write, reply=False):
-    stage, base, check = ((reply_stage, mesh.FLOW, mesh.check_flow) if reply
-                          else (flow, mesh.JOIN, mesh.check_join))
-    rows, previous_menu, current_menu = transition(reply)
-    stage.main("private")
+def update(builds, *, write, reply=False, burst=False):
+    if burst:
+        stage, base, check = reply_stage, mesh.REPLY, mesh.check_reply
+    elif reply:
+        stage, base, check = reply_stage, mesh.FLOW, mesh.check_flow
+    else:
+        stage, base, check = flow, mesh.JOIN, mesh.check_join
+    options = {"burst": True} if burst else {}
+    rows, previous_menu, current_menu = transition(reply, burst)
+    stage.main("private", **options)
     prior.ready()
     require(len(builds) == len(rows) and menu_state()[0] == previous_menu,
             "Need two new builds and the preceding installed desktop")
@@ -199,7 +212,7 @@ def update(builds, *, write, reply=False):
         if os.path.lexists(backup):
             power.verify(backup, previous, 0o755)
             station.signed(backup)
-    candidate = stage.helper("OrchardWiFi")
+    candidate = stage.helper("OrchardWiFi", **options)
     require(sha256(menu.verify(candidate)).hexdigest() == current_menu, "Unexpected menu build")
     before = live()
     pair = mesh.stage_clean.paired()
@@ -207,11 +220,11 @@ def update(builds, *, write, reply=False):
     mesh.lease.checked_entry(pair[0][0], base, mesh.inventory(base.profile), check)
 
     def guard():
-        require(stage.helper("OrchardWiFi") == candidate and live() == before and
+        require(stage.helper("OrchardWiFi", **options) == candidate and live() == before and
                 mesh.stage_clean.paired() == pair, "Devices, desktop or recovery changed")
 
     if write:
-        replace(sources, candidate, guard, reply=reply)
+        replace(sources, candidate, guard, reply=reply, burst=burst)
     else:
         guard()
 
@@ -252,8 +265,9 @@ def undo_direct():
 ACTIONS = ("review", "upgrade", "verify", "restore", "review-direct", "install-direct", "undo-direct")
 
 
-def run(action, builds, *, reply=False):
-    require(not reply or action in ("review", "upgrade", "verify", "restore"), "Not a Reply action")
+def run(action, builds, *, reply=False, burst=False):
+    transition(reply, burst)
+    require(not (reply or burst) or action in ("review", "upgrade", "verify", "restore"), "Not a profile action")
     require(os.getuid() == os.geteuid() != 0 and os.stat("/dev/console").st_uid == os.getuid() and
             action in ACTIONS and bool(builds) == (action in ("review", "upgrade", "review-direct", "install-direct")),
             "Use the signed-in desktop account")
@@ -265,22 +279,24 @@ def run(action, builds, *, reply=False):
         elif action in ("review-direct", "install-direct"):
             direct(builds, write=action == "install-direct")
         elif action == "restore":
-            require(reply or not any(digest(station.RADIO/name) == pin for name, pin in station.DIRECT.new.items()),
+            require(reply or burst or not any(digest(station.RADIO/name) == pin for name, pin in station.DIRECT.new.items()),
                     "Undo direct station helpers before rolling back Flow")
             tools_intact()
             quiet_jobs()
-            restore(reply=reply)
+            restore(reply=reply, burst=burst)
         elif action == "verify":
-            ready(reply=reply)
+            ready(reply=reply, burst=burst)
         else:
-            update(builds, write=action == "upgrade", reply=reply)
-    print(f"{'Reply' if reply else 'Flow'} {action} complete. No service restart, firmware action or boot selection.")
+            update(builds, write=action == "upgrade", reply=reply, burst=burst)
+    print(f"{'Burst' if burst else 'Reply' if reply else 'Flow'} {action} complete. No service restart, firmware action or boot selection.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("action", choices=ACTIONS)
     parser.add_argument("builds", nargs="*", type=Path)
-    parser.add_argument("--reply", action="store_true", help="select Flow to Reply as the update pair")
+    release = parser.add_mutually_exclusive_group()
+    release.add_argument("--burst", action="store_true", help="select Reply to Burst as the update pair")
+    release.add_argument("--reply", action="store_true", help="select Flow to Reply as the update pair")
     args = parser.parse_args()
-    run(args.action, args.builds, reply=args.reply)
+    run(args.action, args.builds, reply=args.reply, burst=args.burst)

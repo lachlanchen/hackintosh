@@ -1,5 +1,53 @@
 # One boot for three attended tests
 
+## Burst
+
+**December 29, 2026. Original Surface and 24G720 only.** Burst changes
+one of Reply's 392 files. The station can now keep a [second peer
+frame](NATIVE-WIFI.md#bounded-second-frame-handoff) while the first
+leaves the port. The other 391 files, including the passive GTX
+status driver, are unchanged. **No live transfer, Clipboard, CUDA
+or infrared video result.** There is no automatic peer or GTX request.
+
+The [shared station list](DAILY-USE.md) keeps Wi-Fi, the Host Bluetooth
+startup path and Hotspot in sync. Color cameras are available on demand;
+touch and the 400 ms USB typing guard do not wait for a peer, camera
+or GPU operation. The old Join peer request is still disabled.
+
+**Original Kingston only.** The shortcut is `configfile /burst.cfg`;
+no second letter. Check `./orchard check-defaults --burst --usb "$KINGSTON"`.
+An integrity error, storage fault or display failure blocks hardware
+tests even if the USB files verify. Keep the keyboard base, charger
+and independent adapter connected. Sign in promptly. Check
+`./orchard startup` on the new desktop before any attended operation.
+For the internal boot, power off and remove the stick.
+
+**Private build procedure.** Add `--burst` to the Reply build (keep
+`--reply`). Build two separate folders and verify before publication:
+
+```sh
+python3 -B tools/stage_reply.py --burst prepare --radios "$R1" "$R2"
+python3 -B tools/stage_reply.py --burst private
+python3 -B tools/flow_startup.py --burst review "$POWER" "$BLUETOOTH"
+```
+
+On the reviewed machine, `--burst upgrade` uses the same helper paths.
+`--burst verify` and `--burst restore` take no paths. Each previous
+menu and signed helper pair must match. The update changes files only.
+`tools/stage_reply.py --burst publish` requires the existing Reply
+entry and checked startup set. Use `--burst check` to read back without
+publishing. Seven synthetic firmware runs retained the original boot
+argument record. They did not run macOS or the radio.
+
+The two independent station builds were byte-identical. All 922
+regressions passed with the Burst executable on the original desktop.
+The menu, power and Bluetooth helpers and their old copies verified
+without reloading any service. USB publication matched the complete
+prior SB2 inventory plus Burst and preserved every earlier shortcut.
+A separate readback verified both entries, the 1,042 recovery files
+and rollback tools. The [plain system integrity issue](references/STALLS.md#plain-desktop-december-29)
+still applies. Media checks are not a hardware-test permit.
+
 ## Reply
 
 **December 29, 2026. USB only, 24G720.** No physical boot yet.

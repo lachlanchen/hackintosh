@@ -111,6 +111,11 @@ enum HostTest {
     }
 
     static func main() throws {
+        for id in StationCatalog.independent {
+            let key = id.filter { $0 != "-" }.lowercased()
+            precondition(BootBluetooth.hostStations.contains(key) == !StationCatalog.earlier.contains(id))
+        }
+        precondition(!BootBluetooth.hostStations.contains(String(repeating: "0", count: 32)))
         precondition(getuid() != 0)
         registry()
         service()

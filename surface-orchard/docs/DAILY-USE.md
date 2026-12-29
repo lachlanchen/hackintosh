@@ -13,14 +13,28 @@ One plain boot [stopped before firmware](#wake-files). On the next two
 plain starts the revised helpers published the Wi-Fi port at 182 and
 183 seconds of uptime. Both passed an interface-bound HTTP 200 check.
 These were **login fallback** runs, not proof of pre-login Wi-Fi.
+On the second desktop, `./orchard wifi-link --https --sustain`
+returned six HTTP 200 responses over two minutes with the same recorded
+join, the Marvell source address and the separate primary route intact.
+That confirms sampled Wi-Fi traffic, not an iPhone hotspot.
 HCI connected but Apple's Bluetooth service still failed verification.
 Keep using the working connection. Do not replay a radio request or
-authorize a hardware trial from that result. [Reply](FUSION.md#reply)
-and [Flow](FUSION.md#flow) are independently selected, unbooted USB builds.
-On those two entries, sign in promptly on AC without sleep.
+authorize a hardware trial from that result. [Burst](FUSION.md#burst),
+[Reply](FUSION.md#reply) and [Flow](FUSION.md#flow) are independently
+selected USB builds, not yet booted. On those entries, sign in promptly
+on AC without sleep.
 For Join, sign in promptly and leave the
 independent adapter connected. Never remove pending directories to force
 another attempt.
+
+The [station catalog](../menu/StationCatalog.swift) is shared by the
+Wi-Fi menu, pre-login power helper, USB Bluetooth helper and Hotspot
+app. It identifies the loaded driver, not a filename on the stick.
+Wi-Fi power accepts 19 reviewed independent desktop stations in
+addition to the original bindings. Six match the USB Host startup path;
+five of those support the mixed-mode hotspot check. The internal
+binding keeps its own firmware and Bluetooth paths. Renaming an old
+manual trial does not equip it with automatic startup.
 
 macOS 15.7.7 (24G720), Surface Book 2 15-inch. The [normal station
 pair](NATIVE-WIFI.md#normal-station-recovery) has been installed and
@@ -118,7 +132,8 @@ For this workspace with the original Xcode and the macOS 15.2 SDK:
 ```sh
 work=$(mktemp -d build/boot-power.XXXXXXXX)
 xcrun swiftc -swift-version 5 -O -warnings-as-errors -framework IOKit -framework CoreWLAN \
-  menu/StationLink.swift menu/AutoJoin.swift menu/NativePower.swift radio/BootPower.swift \
+  menu/StationCatalog.swift menu/StationLink.swift menu/AutoJoin.swift \
+  menu/NativePower.swift radio/BootPower.swift \
   -o "$work/boot-power"
 codesign --sign - --identifier art.lazying.surface-orchard.boot-power "$work/boot-power"
 "$work/boot-power" --inspect
@@ -465,8 +480,9 @@ app="$(bash scripts/build_hotspot.sh)" && open "$app"
 This builds and checks an ad hoc signed app on the logged-in Mac with
 Xcode. It does not install a driver. **Find Networks** lists visible,
 uniquely named WPA2 Personal candidates, even while you are connected.
-It will not disconnect the current network. Build 11 recognizes
-some WPA2/WPA3 Personal advertisements on **Wake, Join, Flow and Reply, 24G720**.
+It will not disconnect the current network. Build 12 recognizes
+some WPA2/WPA3 Personal advertisements on **Wake, Join, Flow, Reply
+and Burst, 24G720**.
 It still uses WPA2, not WPA3. Other driver builds, including the
 original internal station, retain the WPA2-only check.
 
@@ -493,14 +509,18 @@ the result and press **Join** again. Edits, stale scan results and a
 cancelled switch cannot silently resume a pending connection.
 
 The [local updater](../tools/update_hotspot.py) checks two separate
-matching builds and the exact installed version 10. Its default is a
-dry run. With both builds supplied and `--apply`, it exchanges the
+matching builds and the exact prior installation. Use `--burst` for
+the 11 to 12 pair, no release switch for 10 to 11 or `--previous` for
+9 to 10. Its default is a dry run. With both builds supplied and
+`--apply`, it exchanges the
 app with a verified copy and retains the original in a private
 non-app directory. Use `--restore --apply` without build arguments
-for rollback. Only select `--previous` for the 9/10 pair. On the
+and the same release switch for rollback. On the
 original desktop a copy of the signed app passed 10 to 11, back to 10
 and forward to 11. The installed app and its version 10 rollback were
-then verified. This did not disconnect Wi-Fi or test an iPhone join.
+then verified. The 11 to 12 pair also passed the two-build check and
+the installed version 12 and its version 11 rollback were read back.
+This did not disconnect Wi-Fi or test an iPhone join.
 These hashes are for this Mac, not a public installer.
 Neither updating nor the app's compatibility check proves a tethered
 connection; verify link, DHCP and traffic separately.

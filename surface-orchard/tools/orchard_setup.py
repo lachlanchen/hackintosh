@@ -103,7 +103,7 @@ def main(argv=None):
     defaults.add_argument("--usb", type=Path, metavar="MOUNT",
                           help="also check Kingston boot files, menus and automatic profiles")
     profile = defaults.add_mutually_exclusive_group()
-    for trial in ("run", "visit", "steady", "relay", "mesh", "wake", "join", "flow", "reply"):
+    for trial in ("run", "visit", "steady", "relay", "mesh", "wake", "join", "flow", "reply", "burst"):
         profile.add_argument("--" + trial, action="store_true",
                              help=f"with --usb, verify {trial.title()} media and local peer, GTX and passive IR tools")
     defaults.add_argument("--efi", type=Path, metavar="MOUNT",
@@ -344,8 +344,10 @@ def main(argv=None):
         return run(args.usb, start=args.start, finder=args.finder, local=args.local)
     if args.action == "check-defaults":
         from check_defaults import check
-        if (args.run or args.visit or args.steady or args.relay or args.mesh or args.wake or args.join or args.flow or args.reply) and args.usb is None:
+        if (args.run or args.visit or args.steady or args.relay or args.mesh or args.wake or args.join or args.flow or args.reply or args.burst) and args.usb is None:
             p.error("Desktop profile checks need --usb MOUNT")
+        if args.burst:
+            return check(args.efi, usb=args.usb, burst=True)
         if args.reply:
             return check(args.efi, usb=args.usb, reply=True)
         if args.flow:

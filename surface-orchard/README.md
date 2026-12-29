@@ -32,6 +32,18 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
+**December 29: [Burst USB build](docs/FUSION.md#burst).** The
+[peer driver](docs/NATIVE-WIFI.md#bounded-second-frame-handoff) now
+retains a second frame while the first leaves the port. On the host
+the second frame passed in 128/128 pairs, previously 0/128. This is
+**not** a completed AirDrop transfer. The original Kingston and the
+matching desktop helpers passed readback. No physical Burst boot yet.
+The [startup tools](docs/DAILY-USE.md) now share a single list of
+supported radio builds. The [Hotspot app](docs/DAILY-USE.md#iphone-hotspot)
+includes the new driver. On plain boot, six real HTTPS checks used
+the same Marvell Wi-Fi connection over two minutes. This was not an
+iPhone tether or proof of pre-login association.
+
 **December 29: [Reply](docs/FUSION.md#reply).** A [receive lock and a
 transmit handoff](docs/NATIVE-WIFI.md#reply-peer-traffic-in-both-directions)
 dropped replies even when the peer had already been discovered. Two

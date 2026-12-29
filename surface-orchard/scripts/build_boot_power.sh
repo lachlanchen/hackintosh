@@ -6,7 +6,7 @@ export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer
 mkdir -p build
 stage=$(mktemp -d "$PWD/build/boot-power.XXXXXXXX")
 flags=(-swift-version 5 -O -warnings-as-errors -framework IOKit -framework CoreWLAN)
-sources=(menu/StationLink.swift menu/AutoJoin.swift menu/NativePower.swift radio/BootPower.swift)
+sources=(menu/StationCatalog.swift menu/StationLink.swift menu/AutoJoin.swift menu/NativePower.swift radio/BootPower.swift)
 xcrun swiftc "${flags[@]}" "${sources[@]}" -D BOOT_POWER_TEST tests/boot_power.swift -o "$stage/check"
 "$stage/check"
 for build in first second; do

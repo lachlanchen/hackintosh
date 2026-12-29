@@ -7,26 +7,7 @@ enum RadioBuild {
     var manualTrial: Bool { self == .compute || self == .fusion }
     enum Refresh { case none, snapshot, scan }
     static let recovery = "7fea12995fcf3d868d5e4526459c9cb3"
-    static let independent: Set<String> = [
-        "5c1d314c276b3a89a1138c0ed5fb4c48",
-        "405b7f38073c362aadec1c4a0c2bff0d",
-        "0648bd425e2132aa9163aea7bf60b2a6",
-        "42ac50227a8134869da93f556b4505a1",
-        "94acd24eb1ce348a9bf6ef09f62de9f8",
-        "ca614538801e3b7e87e98ed405a14e18",
-        "0e0aae4555ce35f2babadd1621fda0b2",
-        "e6588b89b3f834d5855bf7b4c521d8cc",
-        "c6f78cb2994a35d08ff4e202510e9caa",
-        "4593175eb4b1352aad7b4b422f1434b3",
-        "e6619b6190e239c294d131b42a53075a",
-        "700e9ef601b23aa3a7673e074272b199",
-        "fdb2e7775e82324cb6766380707393e0",
-        "22196e31dbc73180971326d09cc366e6",
-        "37be3e25816b3808af92a9ea56bd05a1",
-        "f2fead520cf13ee3acccc95f1fd9e47f",
-        "a1f1e18829343288b62e89ceb6d3889a",
-        "d4bfc7d263c731398c5109fad4492688"
-    ]
+    static let independent = StationCatalog.keys(StationCatalog.independent)
 
     static func identify(build: String, uuid: Data) -> RadioBuild {
         guard build == "24G720" else { return .unknown }

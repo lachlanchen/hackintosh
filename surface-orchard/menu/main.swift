@@ -1022,18 +1022,10 @@ if CommandLine.arguments.contains("--test-refresh") {
     independent.removeValue(forKey: gpuKey)
     independent.removeValue(forKey: cameraKey)
     precondition(RadioBuild.profile(build: "24G720", drivers: independent) == daily)
-    for id in ["405B7F38-073C-362A-ADEC-1C4A0C2BFF0D", "0648BD42-5E21-32AA-9163-AEA7BF60B2A6",
-               "42AC5022-7A81-3486-9DA9-3F556B4505A1", "94ACD24E-B1CE-348A-9BF6-EF09F62DE9F8",
-               "CA614538-801E-3B7E-87E9-8ED405A14E18", "0E0AAE45-55CE-35F2-BABA-DD1621FDA0B2",
-               "E6588B89-B3F8-34D5-855B-F7B4C521D8CC",
-               "C6F78CB2-994A-35D0-8FF4-E202510E9CAA", "4593175E-B4B1-352A-AD7B-4B422F1434B3",
-               "E6619B61-90E2-39C2-94D1-31B42A53075A",
-               "700E9EF6-01B2-3AA3-A767-3E074272B199",
-               "FDB2E777-5E82-324C-B676-6380707393E0", "22196E31-DBC7-3180-9713-26D09CC366E6",
-               "37BE3E25-816B-3808-AF92-A9EA56BD05A1", "F2FEAD52-0CF1-3EE3-ACCC-C95F1FD9E47F",
-               "A1F1E188-2934-3288-B62E-89CEB6D3889A", "D4BFC7D2-63C7-3139-8C51-09FAD4492688"] {
+    for id in StationCatalog.independent {
         var observer = UUID(uuidString: id)!.uuid
         var policyID = Data(bytes: &observer, count: 16)
+        let key = policyID.map { String(format: "%02x", $0) }.joined()
         independent[wifiKey] = ["OSBundleUUID": policyID]
         precondition(RadioBuild.profile(build: "24G720", drivers: independent) == daily)
         var complete = revised
@@ -1046,6 +1038,7 @@ if CommandLine.arguments.contains("--test-refresh") {
         policyID[0] ^= 1
         independent[wifiKey] = ["OSBundleUUID": policyID]
         precondition(RadioBuild.profile(build: "24G720", drivers: independent) == .init(.unknown))
+        if CommandLine.arguments.contains("--test-station-keys") { print(key) }
     }
     independent[wifiKey] = ["OSBundleUUID": Data(bytes: &automatic, count: 16)]
     independent["art.lazying.driver.OrchardRadioQualification"] = [:]
@@ -1249,7 +1242,11 @@ if CommandLine.arguments.contains("--test-autojoin") {
             policy.schedule(0) { _, _ in preconditionFailure("timer enabled after forget") }
             prefs.removePersistentDomain(forName: domain)
             print("PASS: exact WPA2 identity, missing secret, cancellation, busy/active guards, three checks, forget")
-            print(RadioBuild.running() == .normal ? "Driver matches normal pins" : "Driver not approved for auto-join")
+            switch RadioBuild.running() {
+            case .normal: print("Driver matches Orchard saved-network auto-join")
+            case .nativeTrial: print("Apple Wi-Fi manages auto-join; no Orchard password request")
+            default: print("No approved Orchard saved-network auto-join profile")
+            }
             exit(0)
         }
     }

@@ -97,9 +97,12 @@ def build_menu(root, identity):
     subprocess.run(["/usr/bin/codesign", "--force", "-s", "-", "--identifier", LABEL, binary],
                    check=True, timeout=15)
     contents = verify_menu(binary)
-    require(UUID(identity).hex.encode() in contents and identity.encode() in contents,
+    # The shared catalog embeds each UUID once. Require the actual classifier
+    # to accept the exact bytes and reject the adjacent negative fixture.
+    keys = subprocess.check_output([binary, "--test-refresh", "--test-station-keys"], timeout=30).splitlines()
+    require(identity.encode() in contents and keys.count(UUID(identity).hex.encode()) == 1,
             "Missing isolated station or profile test")
-    for mode in ("refresh", "native-power", "airpods", "autojoin"):
+    for mode in ("native-power", "airpods", "autojoin"):
         subprocess.run([binary, "--test-" + mode], check=True, timeout=30)
     require(verify_menu(binary) == contents, "Menu changed during checks")
     return binary

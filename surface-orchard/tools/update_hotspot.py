@@ -25,6 +25,10 @@ ELEVEN = TEN | {
     BINARY: "90c4bef1a82d2b7196807e1a7b1642e40d65ac7407a9cd77fddcba2bf3568ecb",
     "Contents/Info.plist": "65ab5b738309a6195383d3537907c837f37b7e8efc4aa4f0ee07cdbda06244d6",
 }
+TWELVE = ELEVEN | {
+    BINARY: "99773c498399792a4fd95f1a9477b59c07fe2c06c3ab79aea3f28c1d21a3e3e2",
+    "Contents/Info.plist": "2ee8b1bcc32d9f7b1b48d5de8271946443a7864324c72cd0e3a20d99152a4d81",
+}
 
 
 def check(path, pins):
@@ -39,9 +43,11 @@ def idle():
                            capture_output=True, timeout=5).returncode == 1, "Quit Orchard Hotspot first")
 
 
-def update(pair, *, restore=False, apply=False, previous=False):
-    pending = private_folder() / ("hotspot-9-rollback" if previous else "hotspot-10-rollback")
-    before, after = (NINE, TEN) if previous else (TEN, ELEVEN)
+def update(pair, *, restore=False, apply=False, previous=False, burst=False):
+    require(not (previous and burst), "Choose one Hotspot release pair")
+    version = 9 if previous else 11 if burst else 10
+    pending = private_folder() / f"hotspot-{version}-rollback"
+    before, after = {9: (NINE, TEN), 10: (TEN, ELEVEN), 11: (ELEVEN, TWELVE)}[version]
     if restore:
         before, after = after, before
     check(TARGET, before)
@@ -82,8 +88,10 @@ if __name__ == "__main__":
     parser.add_argument("builds", type=Path, nargs="*")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--restore", action="store_true")
-    parser.add_argument("--previous", action="store_true", help="select the 9 to 10 pair instead")
+    release = parser.add_mutually_exclusive_group()
+    release.add_argument("--previous", action="store_true", help="select the 9 to 10 pair instead")
+    release.add_argument("--burst", action="store_true", help="select the 11 to 12 pair instead")
     args = parser.parse_args()
     update([p.absolute() for p in args.builds], restore=args.restore, apply=args.apply,
-           previous=args.previous)
+           previous=args.previous, burst=args.burst)
     print("Hotspot files verified." if not args.apply else "Hotspot app swapped and read back. No join.")

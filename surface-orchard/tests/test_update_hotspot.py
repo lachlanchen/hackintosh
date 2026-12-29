@@ -23,6 +23,21 @@ class HotspotSwap(unittest.TestCase):
         self.idle = self.enterContext(patch.object(app, "idle"))
         self.verify = self.enterContext(patch.object(app.subprocess, "run"))
 
+    def test_burst_keeps_prior_rollback(self):
+        app.update(self.pair, apply=True)
+        for path in self.pair:
+            (path / app.BINARY).write_bytes(b"12")
+        with patch.object(app, "TWELVE", app.inventory(self.pair[0])):
+            with self.assertRaises(ValueError):
+                app.update(self.pair, previous=True, burst=True)
+            app.update(self.pair, burst=True, apply=True)
+            self.assertEqual(app.inventory(self.target), app.TWELVE)
+            self.assertEqual(app.inventory(self.rollback), app.TEN)
+            app.update([], burst=True, apply=True, restore=True)
+            self.assertEqual(app.inventory(self.target), app.ELEVEN)
+            app.update([], restore=True, apply=True)
+            self.assertEqual(app.inventory(self.target), app.TEN)
+
     def test_restore_and_then_reapply(self):
         app.update(self.pair)
         self.assertFalse(self.rollback.exists())

@@ -13,11 +13,10 @@ struct Station: Equatable {
 
     // Only these reviewed 24G720 builds include the mixed beacon parser.
     // A port name, native marker, or station revision alone isn't enough.
+    private static let mixedDrivers = StationCatalog.keys(StationCatalog.mixed)
     static func supportsTransition(build: String, radio: Data?) -> Bool {
         guard build == "24G720", let radio, radio.count == 16 else { return false }
-        return ["37be3e25816b3808af92a9ea56bd05a1", "f2fead520cf13ee3acccc95f1fd9e47f",
-                "a1f1e18829343288b62e89ceb6d3889a", "d4bfc7d263c731398c5109fad4492688"]
-            .contains(radio.map { String(format: "%02x", $0) }.joined())
+        return mixedDrivers.contains(radio.map { String(format: "%02x", $0) }.joined())
     }
 
     static func transitionDriver() -> Bool {

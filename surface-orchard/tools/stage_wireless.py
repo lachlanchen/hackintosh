@@ -150,6 +150,9 @@ def check_relay(folder, files):
 
 
 def desktop(profile):
+    if profile == "burst.cfg":
+        from stage_mesh import BURST, check_burst
+        return BURST, check_burst
     if profile == "reply.cfg":
         from stage_mesh import REPLY, check_reply
         return REPLY, check_reply

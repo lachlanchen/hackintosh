@@ -63,7 +63,7 @@ def clients(*, folder=DESKTOP, pins=CLIENTS, identity=mesh.devices.WAKE_UUID, du
 
 
 def verify(folder, files, *, check=mesh.check_wake, radio=RADIO, station_uuid=mesh.devices.WAKE_UUID,
-           gpu_uuid=mesh.devices.SETTLE_UUID, limits=False, lines=False, reply=False):
+           gpu_uuid=mesh.devices.SETTLE_UUID, limits=False, lines=False, reply=False, burst=False):
     check(folder, files)
     lease.base.validation(folder)
     station = folder / review.WIFI_BIN
@@ -76,7 +76,7 @@ def verify(folder, files, *, check=mesh.check_wake, radio=RADIO, station_uuid=me
             "Missing stable-AC or desktop handoff checks")
     review.peer.check_linked_subtypes(linked, peer_subtype=True)
     review.peer.check_bind_symbols(linked.symbols, relay=True, bind_guard=True, hotspot=True,
-                                   late_notice=True, tx_yield=True, child_id=True, flow=lines, reply=reply)
+                                   late_notice=True, tx_yield=True, child_id=True, flow=lines, reply=reply, burst=burst)
     review.verify_gpu(folder/review.GPU, power_settle=not (limits or lines), power_limits=limits, power_lines=lines)
     identifier = subprocess.check_output(["/usr/bin/xcrun", "dwarfdump", "-u", folder/review.GPU_BIN],
                                          text=True, timeout=15).split()

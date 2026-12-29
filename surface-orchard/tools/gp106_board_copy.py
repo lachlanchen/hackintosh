@@ -77,7 +77,7 @@ def check_live(*, power=False):
              and not any(k in login for k in ("auto_peer", "auto_ready", "auto_share", "auto_wireless",
                                                "auto_home36", "auto_map", "auto_policy", "auto_late",
                                                "auto_visit", "auto_steady", "auto_relay", "auto_mesh", "auto_start",
-                                               "auto_wake", "auto_join", "auto_flow", "auto_reply")))
+                                               "auto_wake", "auto_join", "auto_flow", "auto_reply", "auto_burst")))
     require(early or state.automatic_profile(login) == profile, "Login and loaded station disagree")
     return login, profile
 
@@ -118,7 +118,7 @@ def power_status(usb=None, *, local=False):
     options = {"power": True, "settle": initial[1] == "wake.cfg"}
     if initial[1] == "join.cfg":
         options["limits"] = True
-    if initial[1] in ("flow.cfg", "reply.cfg"):
+    if initial[1] in ("flow.cfg", "reply.cfg", "burst.cfg"):
         options["lines"] = True
     helper = reader(root, **options)
     mounts, pair = verified_media(usb, profile=initial[1], live=True)

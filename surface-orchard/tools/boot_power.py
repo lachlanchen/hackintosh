@@ -18,6 +18,7 @@ THIRD = "fecedad37641294ad247ded3da8993c26d9c60a4a6405ba2ca2192facf0eeeea"
 PIN = "74369c64e103b33d6d7baed7a791b086edff21a36a6ac430d722c663c3fd7804"
 FLOW_PIN = "1f7aa61b66321cb3ef18074fda011affd84f5f93cb0cf8366593189dbe89fa26"
 REPLY_PIN = "b0fa6fb8922bf2d51639b71c836fe1ab1f094ae8ed0107fa876cf66f6f9f9bf6"
+BURST_PIN = "e48b28f7c5811c86befe4960b757032aea3987c1cbd11ad2ba7f2b508f009e8a"
 
 
 def job():
@@ -131,7 +132,7 @@ def run(action, source=None):
         return
     if action == "check" and HELPER.is_file() and not HELPER.is_symlink():
         pin = sha256(HELPER.read_bytes()).hexdigest()
-        if pin in (FLOW_PIN, REPLY_PIN):
+        if pin in (FLOW_PIN, REPLY_PIN, BURST_PIN):
             files[0] = (HELPER, pin, 0o755)
     for row in files:
         verify(*row)

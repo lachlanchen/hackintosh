@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
-from uuid import UUID
 
 import independent_devices as devices
 import join_startup as install
@@ -30,18 +29,11 @@ class Join(unittest.TestCase):
                 self.assertIn(key, peer_start.BIND_PROFILES)
                 trial, _, check = profiles[name]
                 self.assertEqual(stage_wireless.desktop(key), (trial, check))
-                radios.append(UUID(devices.DESKTOP[key]).hex)
-        station = (Path(__file__).resolve().parents[1] / "hotspot/Station.swift").read_text()
-        mixed = station.split("static func supportsTransition(", 1)[1].split("return [", 1)[1]
-        ids, _ = json.JSONDecoder().raw_decode("[" + mixed)
+                radios.append(devices.DESKTOP[key])
+        catalog = (Path(__file__).resolve().parents[1] / "menu/StationCatalog.swift").read_text()
+        mixed = catalog.split("static let mixed = ", 1)[1]
+        ids, _ = json.JSONDecoder().raw_decode(mixed)
         self.assertCountEqual(ids, radios)
-        for file, marker in (("menu/AutoJoin.swift", "static let independent:"),
-                             ("radio/BootBluetooth.swift", "static let hostStations:")):
-            source = (Path(__file__).resolve().parents[1] / file).read_text()
-            raw = source.split(marker, 1)[1].split("= [", 1)[1]
-            registered, _ = json.JSONDecoder().raw_decode("[" + raw)
-            self.assertTrue(set(radios) <= set(registered), file)
-            self.assertEqual(len(set(registered)), len(registered), file)
 
     def test_future_station_keeps_working_devices_even_with_new_profile_pin(self):
         fixed = {str(i): "1"*64 for i in range(386)}
@@ -72,12 +64,13 @@ class Join(unittest.TestCase):
         root = Path("test-only")
         profiles = daily.direct_profiles()
         chain = daily.automatic_chain(profiles)
+        self.assertEqual(chain["burst"], "reply")
         self.assertEqual(chain["reply"], "flow")
         self.assertEqual(chain["flow"], "join")
         self.assertEqual(chain["join"], "wake")
         self.assertEqual(chain["wake"], "host")
         self.assertEqual(chain["host"], "port")
-        self.assertEqual(daily.automatic_chain(profiles | {"future": None})["future"], "reply")
+        self.assertEqual(daily.automatic_chain(profiles | {"future": None})["future"], "burst")
         files, shortcuts = {}, {}
         for slug, (trial, _, verify) in list(profiles.items()):
             files[slug + "/x"] = "1"*64

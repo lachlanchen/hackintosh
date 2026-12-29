@@ -16,6 +16,32 @@ from stage_daily import fingerprint
 
 
 class Flow(unittest.TestCase):
+    def test_burst_requires_reply_and_its_own_clients(self):
+        wifi, gpu = flow.review.WIFI_BIN, flow.review.GPU_BIN
+        stable = {str(i): "1"*64 for i in range(390)}
+        source = stable | {wifi: reply.RADIO, gpu: flow.POWER_LINES[1]}
+        result = source | {wifi: reply.BURST_RADIO}
+        with (patch.object(flow.mesh, "REPLY_TREE", fingerprint(source)),
+              patch.object(flow.mesh, "BURST_TREE", fingerprint(result)),
+              patch("stage_daily.DAILY_DEVICES", fingerprint(stable))):
+            self.assertEqual(reply.project(source, result[wifi], burst=True), result)
+            self.assertRaises(ValueError, reply.project, source, source[wifi], burst=True)
+            self.assertRaises(ValueError, reply.project, source, result[wifi])
+            for key in ("5", wifi, gpu):
+                self.assertRaises(ValueError, reply.project, source | {key: "0"*64}, result[wifi], burst=True)
+        self.assertEqual(auto.POWER_PROFILES["burst.cfg"], auto.LINES_UUID)
+        self.assertRaises(ValueError, reply.helper, "../request-peer", burst=True)
+        peer_start.require_start("burst.cfg")
+        with patch.object(reply, "helper", return_value="new") as read:
+            self.assertEqual(peer_start.reader(Path("/invalid"), "burst.cfg"), "new")
+            read.assert_called_once_with("request-peer", burst=True)
+        with (patch.object(current.defaults, "agent", return_value=True),
+              patch.object(current.defaults, "existing", return_value=(None, b"menu")),
+              patch.object(current.defaults, "REPLY_MENU", sha256(b"menu").hexdigest())):
+            self.assertTrue(current.defaults.menu(reply=True))
+            self.assertFalse(current.defaults.menu(burst=True))
+        self.assertRaises(ValueError, current.transition, reply=True, burst=True)
+
     def test_reply_changes_only_the_station_and_requires_matching_clients(self):
         wifi, gpu = flow.review.WIFI_BIN, flow.review.GPU_BIN
         stable = {str(i): "1"*64 for i in range(390)}
@@ -51,6 +77,13 @@ class Flow(unittest.TestCase):
             for v in (0, True, "1", 4):
                 self.assertFalse(binding_complete(scan, node | {k: v}))
         self.assertFalse(binding_complete(scan | {"auto_flow": True}, node))
+        del scan["auto_reply"]
+        scan["auto_burst"] = True
+        self.assertTrue(binding_complete(scan, node))
+        self.assertFalse(binding_complete(scan | {"auto_reply": True}, node))
+        for k in node:
+            self.assertFalse(binding_complete(scan, {key: v for key, v in node.items() if key != k}))
+            self.assertFalse(binding_complete(scan, node | {k: True}))
 
     def test_join_device_set_and_exact_new_binaries(self):
         wifi, gpu = flow.review.WIFI_BIN, flow.review.GPU_BIN
@@ -107,10 +140,16 @@ class Flow(unittest.TestCase):
     def test_reply_rollback_preserves_flow(self):
         self.install_failures(reply=True)
 
-    def install_failures(self, *, reply):
-        old_menu, new_menu = ("FLOW_MENU", "REPLY_MENU") if reply else ("JOIN_MENU", "FLOW_MENU")
-        previous = lambda job: job.FLOW_PIN if reply else job.PIN
-        target_pin = lambda job: job.REPLY_PIN if reply else job.FLOW_PIN
+    def test_burst_rollback_preserves_reply(self):
+        self.install_failures(reply=False, burst=True)
+
+    def install_failures(self, *, reply, burst=False):
+        jobs_name, old_menu, new_menu, before, after = (
+            ("BURST_JOBS", "REPLY_MENU", "BURST_MENU", "REPLY_PIN", "BURST_PIN") if burst else
+            ("REPLY_JOBS", "FLOW_MENU", "REPLY_MENU", "FLOW_PIN", "REPLY_PIN") if reply else
+            ("JOBS", "JOIN_MENU", "FLOW_MENU", "PIN", "FLOW_PIN"))
+        previous = lambda job: getattr(job, before)
+        target_pin = lambda job: getattr(job, after)
         power, bt = current.power, current.bt
         old, new = b"prior", b"next"
         oldpin, newpin = (sha256(b).hexdigest() for b in (old, new))
@@ -147,7 +186,7 @@ class Flow(unittest.TestCase):
 
                 guard = Mock(side_effect=[None, ValueError("after") if failure == "after" else None])
                 with (patch.object(power, "HELPER", first), patch.object(bt, "HELPER", second),
-                      patch.object(current, "REPLY_JOBS" if reply else "JOBS", jobs), patch.object(power, "swap", side_effect=swap),
+                      patch.object(current, jobs_name, jobs), patch.object(power, "swap", side_effect=swap),
                       patch.object(current, "digest", side_effect=lambda p: p.read_text()),
                       patch.object(current, "menu_state", side_effect=lambda: (sha256(active.read_bytes()).hexdigest(), saved)),
                       patch.object(current.menu, "install", side_effect=install),
@@ -160,9 +199,9 @@ class Flow(unittest.TestCase):
                       patch.object(bt, "publish", side_effect=AssertionError("no live install"))):
                     args = ({power: first, bt: second}, updated, guard)
                     if failure:
-                        self.assertRaisesRegex(ValueError, failure, current.replace, *args, reply=reply)
+                        self.assertRaisesRegex(ValueError, failure, current.replace, *args, reply=reply, burst=burst)
                     else:
-                        current.replace(*args, reply=reply)
+                        current.replace(*args, reply=reply, burst=burst)
                     self.assertEqual(active.read_bytes(), old if failure else new)
                     for job, _ in jobs:
                         self.assertEqual(job.HELPER.read_text(), previous(job) if failure else target_pin(job))
