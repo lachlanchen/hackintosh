@@ -290,6 +290,23 @@ static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
         assert(!probe && !readback && !pending && !pair && !secondary);
         orchard_prediction *s=&timed->prediction;
         const unsigned slot=s->clock_active;
+#ifdef ORCHARD_PEER_LATCH
+        if (slot>=OrchardLatchBase) {
+            const unsigned n=slot-OrchardLatchBase;
+            assert(s->measure && n<OrchardLatchCount && r==&s->edges[n].request);
+            assert(orchard_host_clock_return(timed,&adapter,&overlap.request,status)==ORCHARD_FOREIGN);
+            assert(orchard_host_clock_return(timed,NULL,r,status)==ORCHARD_STALE);
+            assert(orchard_host_clock_return(timed,&card,r,status)==ORCHARD_STALE);
+            assert(orchard_host_clock_return(timed,&adapter,&s->edges[n^1].request,status)==ORCHARD_STALE);
+            assert(orchard_host_clock_return(timed,&adapter,r,MLAN_STATUS_PENDING)==ORCHARD_STALE);
+            assert(s->clock_active==slot);
+            assert(orchard_host_clock_return(timed,&adapter,r,status)==ORCHARD_DELIVERED);
+            assert(orchard_host_clock_return(timed,&adapter,r,status)==ORCHARD_STALE);
+            assert(!s->clock_active);
+            ++completions;
+            return MLAN_STATUS_SUCCESS;
+        }
+#endif
         assert(slot>=1 && slot<=10);
         orchard_clock_pair *clocks=slot>=9 ? &timed->watch.clocks : slot>=7 ? &s->local.clocks :
             slot<=2 ? &s->calibration : &s->anchors[(slot-3)/2];

@@ -6,6 +6,9 @@
 #endif
 #include "PeerPrediction.h"
 #include "PeerPhase.h"
+#ifdef ORCHARD_PEER_LATCH
+#include "PeerLatchReply.h"
+#endif
 
 /* The host knows only the first registration token and the pinned
  * renewal. Never read MLAN state from that thread. Reserve six IDs for
@@ -18,13 +21,17 @@ static inline int orchard_predict_arm_clock(orchard_probe *p,void *adapter,t_ptr
     return orchard_predict_move(&p->prediction,OrchardPredictMeasured,OrchardPredictReading);
 }
 
-/* Keep ownership of all ten addresses through adapter teardown. A
+/* Keep ownership of all clock addresses through adapter teardown. A
  * completion can run under the command lock, including during cancel.
  * It never waits, starts another command or releases the allocation. */
 static inline int orchard_predict_clock_return(orchard_probe *p,mlan_adapter *a,
                                                 const mlan_ioctl_req *r,mlan_status status)
 {
     if (!p || !r) return ORCHARD_FOREIGN;
+#ifdef ORCHARD_PEER_LATCH
+    const int latched=orchard_latch_complete(p,a,r,status);
+    if (latched!=ORCHARD_FOREIGN) return latched;
+#endif
     // A late address response belongs to this mailbox even after a stop.
     const int delivered=orchard_mailbox_complete(&p->watch.box,a,r,status);
     if (delivered!=ORCHARD_FOREIGN) return delivered;
@@ -71,6 +78,9 @@ static inline int orchard_predict_clock_drained(mlan_adapter *a)
 }
 
 #include "PeerPhaseWorker.h"
+#ifdef ORCHARD_PEER_LATCH
+#include "PeerLatchWorker.h"
+#endif
 
 /* End of the real main loop, outside the command lock. Only a pending
  * command needs process_start; a busy bus or equal time waits for the
@@ -83,6 +93,11 @@ static inline int orchard_worker_clock(mlan_adapter *a)
     orchard_prediction *s=&p->prediction;
     const t_u32 phase=__atomic_load_n(&s->target.phase,__ATOMIC_ACQUIRE);
     if (phase==OrchardPredictArmed) return orchard_worker_phase(a,p);
+#ifdef ORCHARD_PEER_LATCH
+    if (phase==OrchardPredictReceived && s->measure &&
+        !__atomic_load_n(&s->clock_active,__ATOMIC_ACQUIRE) &&
+        orchard_predict_move(s,phase,OrchardPredictOwned)) return orchard_latch_query(a,p,phase);
+#endif
     const int projection=phase==OrchardPredictReading, lead=phase==OrchardPredictLead;
     if ((!projection && !lead && phase!=OrchardPredictTrail) ||
         __atomic_load_n(&s->clock_active,__ATOMIC_ACQUIRE) ||
@@ -111,6 +126,10 @@ static inline int orchard_worker_clock(mlan_adapter *a)
     const t_ptr sequence=p->token+(projection ? (s->cross_serial ? 7 : 3) : 3+2*s->count);
     const enum orchard_pair_state state=orchard_pair_review(pair,sta,sequence,MTRUE);
     if (state==ORCHARD_PAIR_READY) {
+#ifdef ORCHARD_PEER_LATCH
+        if (!projection && s->measure && !orchard_latch_aligned(p,pair))
+            return orchard_predict_publish(s,OrchardPredictRetired);
+#endif
         if (projection) orchard_predict_project_owned(a,p,pair,MTRUE);
         else orchard_predict_cross_owned(a,p,pair,&s->witnesses[0],&s->witnesses[1],MTRUE);
         return 0;
@@ -124,6 +143,10 @@ static inline int orchard_worker_clock(mlan_adapter *a)
     const unsigned i=pair->issued;
     if (lead && i) {
         const orchard_clock_sample *first=&pair->io[0].sample;
+#ifdef ORCHARD_PEER_LATCH
+        if (s->measure && first->token==sequence && first->before_ns>prior)
+            return orchard_latch_query(a,p,phase);
+#endif
         (void)orchard_predict_publish(s,first->token==sequence && first->before_ns>prior ?
             OrchardPredictListening : OrchardPredictRetired);
         return 0;

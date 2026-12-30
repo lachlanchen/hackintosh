@@ -186,6 +186,9 @@ uint32_t homeTurn(Context *host,uint64_t token,bool first,bool &pending) {
         s.ppm=1000;
         s.worst_ns=1000000;
         s.bracketed=MTRUE;
+#ifdef ORCHARD_PEER_LATCH
+        s.measure=MTRUE;
+#endif
         s.last_ns=now;
         __atomic_store_n(&s.home,OrchardHomeQueued,__ATOMIC_RELEASE);
         if (!postObservation(host,initial,OrchardPredictQueued)) return 0;
@@ -360,6 +363,9 @@ bool queueReceipts(Context *host,const orchard_peer_registration &initial,
     }
     auto &s=host->peerRenew.prediction;
     t_u32 prior=OrchardPredictReceived;
+#ifdef ORCHARD_PEER_LATCH
+    if (__atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE)!=prior || s.measure) return false;
+#endif
     if (!__atomic_compare_exchange_n(&s.target.phase,&prior,OrchardPredictOwned,false,
                                      __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return false;
     if (!orchard_witness_ready(&s,proof.window,&events[0],&events[1],now)) {

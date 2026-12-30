@@ -1,0 +1,33 @@
+--- a/nxp-mwifiex/mlan/mlan_sta_cmd.c
++++ b/nxp-mwifiex/mlan/mlan_sta_cmd.c
+@@ -40 +40,2 @@
+-#include "mlan_11h.h"
++#include "mlan_11h.h"
++#include "PeerLatchReply.h"
+@@ -4005,2 +4006,8 @@
+-	case HostCmd_CMD_GET_TSF:
+-		ret = wlan_cmd_get_tsf(pmpriv, cmd_ptr, cmd_action);
++	case HostCmd_CMD_GET_TSF:
++		if (pmpriv->bss_index) {
++			ret = orchard_latch_get(pmpriv, cmd_ptr, cmd_action,
++					       pioctl_buf, pdata_buf) ?
++				MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE;
++			break;
++		}
++		ret = wlan_cmd_get_tsf(pmpriv, cmd_ptr, cmd_action);
+--- a/nxp-mwifiex/mlan/mlan_sta_cmdresp.c
++++ b/nxp-mwifiex/mlan/mlan_sta_cmdresp.c
+@@ -38 +38,2 @@
+-#include "PeerActionReply.h"
++#include "PeerActionReply.h"
++#include "PeerLatchReply.h"
+@@ -3800,2 +3801,7 @@
+-	case HostCmd_CMD_GET_TSF:
+-		ret = wlan_ret_get_tsf(pmpriv, resp, pioctl_buf);
++	case HostCmd_CMD_GET_TSF:
++		if (pmpriv->bss_index) {
++			ret = orchard_latch_reply(pmpriv, resp, pioctl_buf) ?
++				MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE;
++			break;
++		}
++		ret = wlan_ret_get_tsf(pmpriv, resp, pioctl_buf);

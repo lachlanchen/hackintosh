@@ -18,6 +18,21 @@
 #include "PeerManagement.h"
 #include "PeerActionIO.h"
 
+#ifdef ORCHARD_PEER_LATCH
+#if !defined(ORCHARD_PEER_INTENT) || !defined(ORCHARD_PEER_FUSION)
+#error "Secondary TSF is limited to the isolated sync-demand driver"
+#endif
+// One unique command address per edge. No request points into a packet,
+// station timing allocation, or memory supplied from outside this owner.
+enum { OrchardLatchBase=12, OrchardLatchCount=4 };
+enum { OrchardLatchEmpty, OrchardLatchSent, OrchardLatchEcho, OrchardLatchDone, OrchardLatchFailed };
+typedef struct {
+    mlan_ioctl_req request;
+    t_u32 body,state;
+    t_u64 before_ns,after_ns,us;
+} orchard_peer_latch;
+#endif
+
 // Readable from the off-gate pump. No address, frame or timestamps.
 enum {
     OrchardHomeQueued=1u, OrchardHomeOpened=2u, OrchardHomePacket=4u,
@@ -63,6 +78,10 @@ typedef struct {
     void (*wake)(void *,t_ptr,t_u64,t_u64,t_u64);
     void *wake_context;
     orchard_cross_event witnesses[2];
+#ifdef ORCHARD_PEER_LATCH
+    orchard_peer_latch edges[OrchardLatchCount];
+    t_u32 measure;
+#endif
     t_u32 clock_active;
     t_u8 country[COUNTRY_CODE_LEN],count,bracketed;
 } orchard_prediction;

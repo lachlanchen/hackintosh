@@ -279,9 +279,15 @@ static inline int orchard_predict_witness(mlan_adapter *a,t_ptr token,unsigned w
     if (!a || !token || !window || window>2 || !x || !y ||
         a->mlan_processing || a->mlan_rx_processing) return 0;
     orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
-    if (!p || p->token!=token ||
-        !orchard_predict_move(&p->prediction,OrchardPredictReceived,OrchardPredictOwned)) return 0;
+    if (!p || p->token!=token) return 0;
     orchard_prediction *s=&p->prediction;
+#ifdef ORCHARD_PEER_LATCH
+    // Firmware measurements have an exclusive source. Do not borrow
+    // Received while a reply can still be completing on the main worker.
+    if (__atomic_load_n(&s->target.phase,__ATOMIC_ACQUIRE)!=OrchardPredictReceived ||
+        s->measure) return 0;
+#endif
+    if (!orchard_predict_move(s,OrchardPredictReceived,OrchardPredictOwned)) return 0;
     if (!s->bracketed || window!=s->count+1u) {
         (void)orchard_predict_publish(s,OrchardPredictReceived);
         return 0;

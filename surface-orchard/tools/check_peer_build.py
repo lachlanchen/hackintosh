@@ -528,7 +528,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False,
           peer_start=False, late=False, home_receipts=False, single_visit=False, steady=False, relay=False,
           bind_guard=False, hotspot=False, late_notice=False, tx_yield=False, child_id=False, wake=False, join=False,
-          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False, try_publish=False, try_session=False, rx_quality=False, rx_info=False, tx_overlap=False, peer_intent=False):
+          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False, try_publish=False, try_session=False, rx_quality=False, rx_info=False, tx_overlap=False, peer_intent=False, peer_latch=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -573,7 +573,12 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not rx_info or rx_quality, "Radio header RX requires timing diagnostics")
     require(not tx_overlap or rx_info, "Overlapping TX requires radio header RX")
     require(not peer_intent or tx_overlap, "Apple sync demand requires overlapping TX")
+    require(not peer_latch or peer_intent, "Paired clock requires sync demand")
     revision = stage(source, reference, tmp)
+    if peer_latch:
+        require(revision==18 and device and channel_map, "Only the mapped peer trial supports secondary reads")
+        subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/peer-latch.patch"],
+                       cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
     board = None
     if board_source is not None:
         from peer_board import Board, BASE
@@ -733,6 +738,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
 
     # stage_owner recompiles PeerPort.cpp for the final network controller.
     direct = ["-DWIFI_DIRECT_SUPPORT", "-DORCHARD_PEER_FIXTURE", *port_flags, *standby_flags]
+    if peer_latch:
+        direct.append("-DORCHARD_PEER_LATCH")
     if home36:
         direct.append("-DORCHARD_HOME_36")
     if rx_evidence:

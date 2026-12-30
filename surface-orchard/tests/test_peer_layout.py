@@ -147,6 +147,16 @@ class PeerLayoutTests(unittest.TestCase):
                 check_bind_symbols(extended, rx_info=True, tx_overlap=True, **baseline)
                 asked = extended | {"__ZN16OrchardPeerOwner13listenStandbyEv", "__ZN15OrchardPeerPort15resumeRequestedEv"}
                 check_bind_symbols(asked, rx_info=True, tx_overlap=True, peer_intent=True, **baseline)
+                latches = {"_orchard_latch_query", "_orchard_latch_reply"}
+                sync = dict(baseline, rx_info=True, tx_overlap=True, peer_intent=True)
+                check_bind_symbols(asked | latches, peer_latch=True, **sync)
+                for one in latches:
+                    with self.assertRaisesRegex(ValueError, "Mismatched secondary clock"):
+                        check_bind_symbols(asked | {one}, peer_latch=True, **sync)
+                    with self.assertRaisesRegex(ValueError, "Mismatched secondary clock"):
+                        check_bind_symbols(asked | {one}, **sync)
+                with self.assertRaisesRegex(ValueError, "Paired clock requires sync demand"):
+                    check_bind_symbols(extended | latches, rx_info=True, tx_overlap=True, peer_latch=True, **baseline)
                 for missing in asked-extended:
                     with self.assertRaisesRegex(ValueError, "Mismatched Apple sync demand"):
                         check_bind_symbols(asked-{missing}, rx_info=True, tx_overlap=True, peer_intent=True, **baseline)

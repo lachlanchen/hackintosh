@@ -596,9 +596,80 @@ static mlan_status predict_clock(void *ctx,t_u64 *stamp)
     return MLAN_STATUS_SUCCESS;
 }
 
+#ifdef ORCHARD_PEER_LATCH
+/* The secondary BSS must run its own GET, dispatch and completion.
+ * Neither the controller nor the arrival timestamp supplies this value. */
+enum latch_fault { LatchOK, LatchTag, LatchShort, LatchDeclined, LatchLate, LatchZero, LatchRole,
+    LatchToken, LatchLink, LatchOld, LatchSent, LatchType, LatchSize, LatchStatus,
+    LatchFilled, LatchOverflow, LatchReversed, LatchFar, LatchOffset, LatchSerial, LatchGeneration,
+    LatchEpoch, LatchPrecision, LatchBody, LatchMoved, LatchShift, LatchCount };
+
+static void firmware_edge(orchard_probe *p,unsigned n,t_u64 us,enum latch_fault fault)
+{
+    orchard_prediction *s=&p->prediction;
+    assert(n<OrchardLatchCount && s->count==n/2 && s->measure && !s->clock_active);
+    orchard_peer_latch *edge=&s->edges[n];
+    const unsigned phase=n%2 ? OrchardPredictReceived : OrchardPredictLead;
+    assert(s->target.phase==phase && !edge->state && !timed && !pair && !pending);
+    const t_u64 before_ns=now;
+    const int before=completions;
+    prediction_commands();
+    writes=0;
+    timed=p;
+    predict_main();
+    assert(writes==6 && timer && mapped && !locked && adapter.curr_cmd==&node);
+    assert(node.priv==adapter.priv[1] && node.pioctl_buf==&edge->request);
+    assert(HostCmd_GET_BSS_TYPE(load16(out+8))==MLAN_BSS_TYPE_WIFIDIRECT);
+    assert(!HostCmd_GET_BSS_NO(load16(out+8)) && !load16(out+10));
+    for (unsigned i=12;i<20;++i) assert(!out[i]);
+    assert(s->clock_active==OrchardLatchBase+n && edge->state==OrchardLatchSent);
+    assert(s->target.phase==phase && edge->before_ns==before_ns && !edge->us && !edge->after_ns);
+    predict_main();
+    assert(writes==6 && s->clock_active==OrchardLatchBase+n);
+    if (n%2) {
+        orchard_cross_event event={0};
+        assert(!orchard_predict_witness(&adapter,p->token,n/2+1,&event,&event));
+        assert(s->target.phase==phase && s->clock_active==OrchardLatchBase+n);
+    }
+    clock_response(us,fault==LatchTag ? Tag : fault==LatchShort ? Short :
+        fault==LatchDeclined ? Failed : fault==LatchLate ? Late : fault==LatchZero ? Invalid : Valid);
+    switch (fault) {
+    case LatchRole: in[9]^=0x20; break;
+    case LatchToken: edge->request.reserved_1^=1; break;
+    case LatchLink: node.orchard_association^=1; break;
+    case LatchOld: node.orchard_cmd[1]^=1; break;
+    case LatchSent: out[19]^=1; break;
+    case LatchType: edge->request.bss_index=0; break;
+    case LatchSize: edge->request.buf_len=sizeof(mlan_ds_misc_cfg); break;
+    case LatchStatus: edge->request.buf_len_needed=1; break;
+    case LatchFilled: edge->request.data_read_written=1; break;
+    case LatchOverflow: __builtin_memset(in+12,0xff,8); break;
+    default: break;
+    }
+    adapter.cmd_sent=MFALSE;
+    adapter.data_sent=MTRUE;
+    mlan_process_pcie_interrupt_cb(&adapter,RX_CMD_RESP);
+    assert(!adapter.mlan_processing && !adapter.cmd_resp_received && adapter.data_sent);
+    adapter.data_sent=MFALSE;
+    assert(!locked && !timer && !mapped && completions==before+1 && !adapter.curr_cmd &&
+           card.cmdrsp_buf==&rx && !s->clock_active && writes==8);
+    timed=NULL;
+    if (fault==LatchOK) {
+        assert(edge->state==OrchardLatchDone && edge->us==us && edge->after_ns==now);
+        assert(s->target.phase==(n%2 ? OrchardPredictTrail : OrchardPredictListening));
+    } else if (fault==LatchReversed || fault==LatchFar) {
+        assert(edge->state==OrchardLatchDone && edge->us==us && edge->after_ns==now);
+        assert(s->target.phase==OrchardPredictRetired);
+    } else {
+        assert(s->target.phase==OrchardPredictRetired && !edge->after_ns);
+        assert(fault==LatchLate || (edge->state==OrchardLatchFailed && !edge->us));
+    }
+}
+#endif
+
 /* Compare delivery between worker turns with PCIe interrupt dispatch,
  * including removal on the same turn as the fourth timing response. */
-enum anchor_path { SplitCommand, BusyStation, FreeStation };
+enum anchor_path { SplitCommand, BusyStation, FreeStation, RejectedClock };
 static void predict_anchor(orchard_probe *p,unsigned window,unsigned leg,t_u64 us,
                            enum fault response,enum anchor_path path)
 {
@@ -622,7 +693,7 @@ static void predict_anchor(orchard_probe *p,unsigned window,unsigned leg,t_u64 u
     const int before=completions;
     clock_response(us,response);
     adapter.cmd_sent=MFALSE;
-    if (path==SplitCommand) {
+    if (path==SplitCommand || path==RejectedClock) {
         assert(wlan_pcie_process_cmd_resp(&adapter)==MLAN_STATUS_SUCCESS);
         assert(adapter.cmd_resp_received && writes==8 && !locked && !mapped && !card.cmdrsp_buf);
         adapter.cmd_resp_received=MFALSE;
@@ -662,11 +733,22 @@ static void predict_anchor(orchard_probe *p,unsigned window,unsigned leg,t_u64 u
     if (!leg) {
         predict_main();
         assert(s->target.phase==OrchardPredictLead && !s->clock_active);
+#ifdef ORCHARD_PEER_LATCH
+        if (s->measure) {
+            now+=100000;
+            firmware_edge(p,2*window,now/1000+50,LatchOK);
+            return;
+        }
+#endif
         ++now;
         predict_main();
         assert(s->target.phase==OrchardPredictListening && !s->clock_active);
     } else if (!window) {
         predict_main();
+        if (path==RejectedClock) {
+            assert(s->target.phase==OrchardPredictRetired && !s->clock_active && !s->count);
+            return;
+        }
         assert(s->target.phase==OrchardPredictLead && clocks->consumed && !s->clock_active);
     }
 }
@@ -915,6 +997,56 @@ static void home_listen(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
 }
 
 #ifdef ORCHARD_HOME_RECEIPTS
+#ifdef ORCHARD_PEER_LATCH
+static void home_latch_faults(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
+{
+    binding_clock=0;
+    for (unsigned fault=1;fault<LatchCount;++fault) {
+        adapter.orchard_aw=(orchard_aw_state){0};
+        predict_join(first,p,430+4*fault+(fault&1),1,fault&1,1);
+        orchard_prediction *s=&p->prediction;
+        peer_handoff_home(now,1,0);
+        action_filter(p,1);
+        const t_u64 tsf=now/1000+1000;
+        predict_anchor(p,0,0,tsf-800,Valid,SplitCommand);
+        orchard_peer_binding candidate=s->peer;
+        const t_u8 remote[6]={2,8,0,0,0,2};
+        __builtin_memcpy(candidate.remote,remote,6);
+        now=tsf*1000+50000;
+        predict_packet(&candidate,fields,tsf*1000,1,0,0);
+        assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns);
+        const t_u64 when=fault==LatchReversed ? tsf-10 : fault==LatchFar ? tsf+1001 :
+            fault==LatchOffset ? tsf+650 : tsf+100;
+        firmware_edge(p,1,when,fault>=LatchOffset ? LatchOK : (enum latch_fault)fault);
+        if (fault>=LatchOffset) {
+            orchard_cross_event *w=&s->witnesses[fault&1];
+            switch (fault) {
+            case LatchOffset: break; // Outside station interval despite valid peer ordering.
+            case LatchSerial: ++w->serial; break;
+            case LatchGeneration: ++w->generation; break;
+            case LatchEpoch: ++w->era_ns; break;
+            case LatchPrecision: --w->stamp.late_ns; break;
+            case LatchBody: ++s->edges[0].body; break;
+            case LatchMoved: ++w->before_ns; break;
+            case LatchShift: ++s->edges[1].us; break;
+            default: assert(0);
+            }
+            predict_anchor(p,0,1,tsf+160,Valid,RejectedClock);
+        }
+        assert(!s->count && !s->confirmed_ns && !s->cross_serial && !s->clock_active &&
+               !p->publication.state && !adapter.orchard_aw.local.revision);
+        action_filter(p,-1);
+        peer_handoff_home(now,0,1);
+        assert(station.media_connected && station.port_open && orchard_clock_idle(&adapter));
+        peer_handoff_stop(now,0,0);
+        orchard_aw_disconnected(&adapter.orchard_aw);
+        adapter.orchard_probe_slot=NULL;
+        adapter.orchard_secondary_owner=NULL;
+    }
+    printf("Paired BSS clocks: %u refusals, filter released and station intact. No transmission.\n",LatchCount-1);
+}
+#endif
+
 /* Start with no remote, as the desktop worker does. Synthetic receipt
  * pairs are independent of the station completions counted above. */
 static void home_visit(orchard_probe *first,orchard_probe *p,const t_u8 normal[77])
@@ -942,16 +1074,30 @@ static void home_visit(orchard_probe *first,orchard_probe *p,const t_u8 normal[7
         const unsigned start=trial<3 ? trial : 0;
         const unsigned gap=trial==3 ? 20480 : 16384;
         for (unsigned j=0;j<2;++j) {
-            const t_u64 tsf=anchor+j*gap,device=(tsf+8765432)*1000;
+            const t_u64 tsf=anchor+j*gap;
+#ifdef ORCHARD_PEER_LATCH
+            assert(s->measure);
+            const t_u64 device=tsf*1000;
+#else
+            const t_u64 device=(tsf+8765432)*1000;
+#endif
             fields[4]=56-16*(start+j);
             store16(fields+32,start+j);
             predict_anchor(p,j,0,tsf-800,Valid,FreeStation);
+#ifdef ORCHARD_PEER_LATCH
+            now=tsf*1000+50000;
+#else
             now=tsf*1000+150000;
+#endif
             predict_packet(&candidate,fields,device,1,0,0);
             assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns &&
                    orchard_aw_same_peer(&s->peer,&candidate) && s->pending.timing.home==1 &&
                    orchard_aw_direct_source(&s->pending.timing,&candidate));
+#ifdef ORCHARD_PEER_LATCH
+            firmware_edge(p,2*j+1,tsf+100,LatchOK);
+#else
             predict_cross(&candidate,j,tsf,device,0,NULL,NULL,NULL,InsideClock);
+#endif
             predict_anchor(p,j,1,tsf+160,Valid,FreeStation);
         }
         assert(s->count==2 && s->anchors[0].consumed && s->anchors[1].consumed &&
@@ -1411,6 +1557,9 @@ static void prediction_cases(t_u8 fields[77])
 #ifdef ORCHARD_HOME_RECEIPTS
     assert(ingress.progressed==before_home+HomeLast+1+4 && ingress.received==4);
     puts("Home receipt classes: four station completions, 30 refusals. No timing grant.");
+#ifdef ORCHARD_PEER_LATCH
+    home_latch_faults(&first,&second,fields);
+#endif
     home_visit(&first,&second,fields);
 #else
     assert(ingress.progressed==before_home+HomeLast+1);

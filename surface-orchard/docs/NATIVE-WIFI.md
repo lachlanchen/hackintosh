@@ -2745,6 +2745,50 @@ Both sanitizer builds produced executable SHA-256
 This is not evidence of a fix for a specific freeze, live peer sync,
 AirDrop file delivery or Universal Clipboard.
 
+### Two firmware clocks
+
+The isolated `--peer-latch` build requires [sync demand](#sync-demand-and-early-up).
+It connects a previously missing source of timing observations to the
+desktop listener. No new user command accepts a timestamp, address,
+radio frame or channel. The station's existing GET handler is unchanged.
+
+The [OnePlus bridge](https://github.com/yzddmr6/onepluspad-2pro-macos/blob/7e6ee045c7da64aacc8f24fb7ec8e6a7ea2e34e0/drivers/soc/wifi/Sm8750Wifi/WifiAwdlBridge.h#L491-L504) can anchor a clock with a WMI
+receive timestamp. That chipset and its host-time fallback are not
+evidence for this Marvell. In particular, NXP's [TSFT field](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_shim.c#L2005-L2006)
+uses a host tick count, separate from the [device timestamp](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_shim.c#L2257-L2273).
+NXP's [GET_TSF request](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_misc.c#L7072-L7097) chooses the
+interface by BSS index. The host code cannot guarantee that firmware
+will answer on BSS 1 or that its clock matches the RX descriptor.
+
+For each of two observations the [worker](../radio/peer/PeerLatchWorker.h)
+orders four independent firmware reads:
+
+1. Read the joined station's clock, then the unused secondary BSS clock.
+2. Admit a qualifying action on the existing home channel. Require an
+   independently decoded 64-bit device timestamp with bounded uncertainty.
+3. Read the secondary BSS clock again, then the station's clock. Require
+   the entire receive interval between the two secondary readings, with
+   at most 1 ms between its earliest point and the last secondary edge.
+4. Compare each secondary value, including the whole microsecond of
+   quantization, with its possible interval from the station pair.
+   Recheck the original requests before consuming either measurement.
+
+Each [secondary request](../radio/peer/PeerLatchReply.h) has a distinct
+address through teardown. The completion can run under the command lock;
+it cannot query the clock, schedule I/O or release storage. Only the
+serialized worker advances after the queue drains. A declined request
+cannot fall back to the station, a sender time or host arrival time.
+The original 100 ms observation limit still applies. No change to
+normal Wi-Fi startup, Bluetooth, camera access or the bootloader.
+
+On 24G720 both sanitizer suites produced executable SHA-256
+`bdfc85daeb794c560bfb1931faeb8fb8d273584b94abab6dfe222cacd5f8f0c7`.
+The [PCIe fixture](../tests/peer_prediction.inc) rejected 25 faulty
+transactions and left the simulated station connected with the filter
+removed. Two of four synthetic projections passed. This is not evidence
+of a shared clock on physical firmware, an active local Apple schedule,
+transmission, file delivery or cross-device paste.
+
 ### Overlapping peer output
 
 Optional private build: add `--tx-overlap` to the Wave build switches.
