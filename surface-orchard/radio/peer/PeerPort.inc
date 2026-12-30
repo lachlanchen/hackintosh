@@ -128,6 +128,44 @@ bool OrchardPeerPort::online(ifnet_t fn) const {
         __atomic_load_n(&flagSerial,__ATOMIC_ACQUIRE)==running;
 }
 
+#ifdef ORCHARD_PEER_INTENT
+// BSD may already have set IFF_UP by the time the address readbacks
+// authorize this port. Remember only a serial, never an extra ifnet.
+bool OrchardPeerPort::requestedUp(ifnet_t fn,uint64_t serial) const {
+    constexpr unsigned mask=IFF_UP|IFF_RUNNING|IFF_MULTICAST|IFF_PROMISC|IFF_ALLMULTI;
+    uint8_t mac[6]{};
+    return serial && fn && fn==assigned && fn==getIfnet() && published() && registered() &&
+        peer && station && !isInactive() && !peer->isInactive() && !station->isInactive() &&
+        getController()==peer->card && orchardPeerRole(*this) &&
+        ifnet_index(fn)==index && ifnet_unit(fn)==unit && ifnet_addrlen(fn)==6 &&
+        !ifnet_lladdr_copy_bytes(fn,mac,6) && !memcmp(mac,address,6) &&
+        (ifnet_flags(fn)&mask)==(IFF_UP|IFF_MULTICAST) && fn==getIfnet() && published() &&
+        serial==__atomic_load_n(&flagSerial,__ATOMIC_ACQUIRE);
+}
+
+// The retained network worker, never the Wi-Fi gate, completes an
+// outstanding UP after the pair is admitted. No polling or new demand.
+void OrchardPeerPort::resumeRequested() {
+    Turn turn(*this);
+    if (!turn || !pendingUp || !__atomic_load_n(&accepted,__ATOMIC_ACQUIRE) ||
+        !peer || !peer->queue || peer->queue->inGate() || peer->queue->onThread()) return;
+    const auto serial=pendingUp;
+    pendingUp=0;
+    auto fn=getIfnet();
+    if (running || !requestedUp(fn,serial) || !paired(fn) || !requestedUp(fn,serial)) return;
+    const auto membership=orchard_group_next(&groupSerial);
+    if (!membership || !setFlags(IFF_RUNNING)) return;
+    running=serial;
+    if (online(fn)) {
+        (void)syncGroups(fn,membership,true);
+    } else {
+        running=0;
+        if (fn==getIfnet() && fn==assigned && ifnet_index(fn)==index && ifnet_unit(fn)==unit)
+            (void)setFlags(0,IFF_RUNNING);
+    }
+}
+#endif
+
 SInt32 OrchardPeerPort::performCommand(IONetworkController *controller,unsigned long command,
                                       void *arg,void *) {
     if (command!=SIOCSIFFLAGS && command!=SIOCADDMULTI && command!=SIOCDELMULTI) return EOPNOTSUPP;
@@ -138,6 +176,9 @@ SInt32 OrchardPeerPort::performCommand(IONetworkController *controller,unsigned 
     Turn turn(*this);
     if (!turn) return EBUSY;
     if (!published()) return ENXIO;
+#ifdef ORCHARD_PEER_INTENT
+    pendingUp=0;
+#endif
     running=0;
     groupsQueued=0;
     auto fn=getIfnet();
@@ -146,6 +187,12 @@ SInt32 OrchardPeerPort::performCommand(IONetworkController *controller,unsigned 
         // XNU has already set IFF_UP. Never call the Ethernet superclass:
         // its normal transition can enable/disable the shared station.
         const bool up=ifnet_flags(fn)&IFF_UP;
+#ifdef ORCHARD_PEER_INTENT
+        if (up && !__atomic_load_n(&accepted,__ATOMIC_ACQUIRE) && requestedUp(fn,serial)) {
+            pendingUp=serial;
+            return ENXIO; // not running yet; retain the existing BSD result
+        }
+#endif
         if (up && serial && paired(fn) &&
             (ifnet_flags(fn)&(IFF_MULTICAST|IFF_PROMISC|IFF_ALLMULTI))==IFF_MULTICAST &&
             setFlags(IFF_RUNNING)) {

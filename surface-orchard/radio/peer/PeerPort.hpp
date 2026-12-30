@@ -68,6 +68,11 @@ class OrchardPeerPort final : public IOEthernetInterface {
     bool attached=false,closed=false,busy=false,claimed=false,prepared=false,baseAttached=false;
     bool accepted=false;
     uint64_t flagSerial=0,running=0;
+#ifdef ORCHARD_PEER_INTENT
+    uint64_t pendingUp=0;
+    bool requestedUp(ifnet_t,uint64_t) const;
+    void resumeRequested();
+#endif
     uint64_t groupSerial=0,groupsQueued=0;
     // Identity only. Always borrow a fresh handle from the stack for use.
     ifnet_t assigned=nullptr;

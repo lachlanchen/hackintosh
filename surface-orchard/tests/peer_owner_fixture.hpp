@@ -501,6 +501,13 @@ struct OrchardPeerPort: IONetworkInterface {
             peer->ops.paired(peer->ops.host,peer->binding) && published();
     }
     unsigned inputPacket(mbuf_t,unsigned,unsigned);
+#ifdef ORCHARD_PEER_INTENT
+    unsigned resumed=0;
+    void resumeRequested() {
+        assert(accepted && published() && !peer->controller->work.gate);
+        ++resumed;
+    }
+#endif
     void allowOutput() {
         assert(!accepted && published() && peer->ops.output);
         accepted=true;

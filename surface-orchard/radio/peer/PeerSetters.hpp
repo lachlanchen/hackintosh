@@ -11,6 +11,12 @@ template<class Family, class Owner>
 class OrchardPeerSetters : public Family {
     IOReturn accept(orchard_sync_key key, const void *source) {
         auto &owner = *static_cast<Owner *>(this);
+#ifdef ORCHARD_PEER_INTENT
+        // A refused idle request is not a change to a live agreement.
+        // Invalidating a still unbound peer closes its future TX queues.
+        if (!owner.queue || !owner.queue->inGate() || !owner.binding.adapter)
+            return kIOReturnNotReady;
+#endif
         orchard_sync_request request{};
         OrchardPeerCall::Receipt proof;
         request.key = key;

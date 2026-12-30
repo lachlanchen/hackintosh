@@ -2713,6 +2713,38 @@ identical private station bundles. The link matched 1,084 system imports.
 Rebuilding with the option disabled reproduced the Send bundle byte for
 byte. No live port or radio was started by these tests.
 
+### Sync demand and early UP
+
+The isolated `--peer-intent` build requires `--tx-overlap`. It changes
+two ordering decisions, not the station driver, boot policy or RF grants.
+
+* macOS can reserve a BSD name long before it wants to use the link.
+  On an **already joined** station, do not spend the one-shot address
+  readbacks or start their 100 ms budget on CREATE. Keep the original
+  token parked until a valid typed SET 117 asks to enable sync. The
+  [ABI check](../tools/peer_setup.py) verifies the two manager methods and
+  all four dispatch sites on 24G720. The sync-state path temporarily
+  **disables** 117, sets state 134 and then enables 117. Only the enable
+  can schedule work. It still returns not ready; neither a name nor
+  demand establishes timing. A rejected call before binding can no
+  longer cancel the future output queues. Pre-join CREATE is unchanged.
+* [XNU sets UP before calling the driver](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/net/if.c#L3733-L3754).
+  BSD need not retry after a refused flags call. Keep only the request
+  serial on a published but not yet admitted port. After a successful
+  claim, outside the Wi-Fi gate, recheck the owner, ifnet, address, role,
+  flags and serial before completing RUNNING and reconciling memberships.
+  A down request supersedes it. Never enable the shared station via the
+  [Ethernet superclass](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IOEthernetInterface.cpp#L665-L682).
+
+The host [handoff](../tests/peer_handoff.inc) holds a named port across
+64 more worker turns (2.048 simulated seconds), then exercises the Apple
+sequence, churn, closure and duplicate requests. The [BSD test](../tests/peer_port.cpp)
+completes one early UP and leaves 14 invalid or superseded requests down.
+Both sanitizer builds produced executable SHA-256
+`32b1ddca0a46171b8f096aeceb53d67ac269cd26c8de727a91866b1a1938308b`.
+This is not evidence of a fix for a specific freeze, live peer sync,
+AirDrop file delivery or Universal Clipboard.
+
 ### Overlapping peer output
 
 Optional private build: add `--tx-overlap` to the Wave build switches.

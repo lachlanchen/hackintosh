@@ -107,7 +107,11 @@ extern "C" void peer_handoff_park(orchard_probe *first,orchard_probe *second,
 }
 
 #ifdef ORCHARD_PEER_DEMAND
+#ifdef ORCHARD_PEER_INTENT
+extern "C" void peer_handoff_name(t_u64 stamp) {
+#else
 extern "C" void peer_handoff_demand(t_u64 stamp) {
+#endif
     assert(path && path->primed);
     path->enter(stamp);
     auto &c=path->card;
@@ -139,6 +143,50 @@ extern "C" void peer_handoff_demand(t_u64 stamp) {
     assert(ask()!=kIOReturnSuccess && !Host::scheduled && !request.bsd_name[0]);
     --request.mac[5];
     assert(ask()==kIOReturnSuccess && !strcmp(request.bsd_name,"awdl8"));
+#ifdef ORCHARD_PEER_INTENT
+    assert(ask()==kIOReturnSuccess && p.family_ns==~t_u64(0) && !Host::scheduled);
+    c.work.thread=false;
+    path->leave(0);
+}
+
+extern "C" void peer_handoff_demand(t_u64 stamp) {
+    path->enter(stamp);
+    auto &c=path->card;
+    auto &h=path->host;
+    auto &p=h.peerProbe;
+    assert(p.held_token && p.held_token==p.token && !p.requested_ns && !p.box.cancelled);
+    c.work.thread=true;
+    apple80211_virt_if_create_data request{1,{},0,6,{}};
+    memcpy(request.mac,h.secondary->local,6);
+    auto ask=[&] { return path->station.setVIRTUAL_IF_CREATE(&request); };
+    assert(ask()==kIOReturnSuccess && !strcmp(request.bsd_name,"awdl8") && !Host::scheduled);
+    auto *iface=path->port().peer;
+    apple80211_awdl_sync_enabled enabled{};
+    auto listen=[&] { return iface->setAWDL_SYNC_ENABLED(&enabled); };
+    // The 24G720 manager's state change sends a zeroed disable, a
+    // state update, then an enable in the original zero-version record.
+    apple80211_awdl_bssid cluster{1,{0,0x25,0,0xff,0x94,0x73},{0,0x25,0,0xff,0x94,0x74}};
+    apple80211_awdl_election_id election{1,430};
+    apple80211_awdl_master_channel master{1,6};
+    apple80211_awdl_sync_state state{1,1,{},{},0,0};
+    memcpy(state.master,iface->portAddress(1),6);
+    assert(iface->setAWDL_BSSID(&cluster)==kIOReturnSuccess);
+    assert(iface->setAWDL_ELECTION_ID(&election)==kIOReturnSuccess);
+    assert(iface->setAWDL_MASTER_CHANNEL(&master)==kIOReturnSuccess);
+    assert(listen()==kIOReturnSuccess && !Host::scheduled);
+    assert(iface->setAWDL_SYNC_STATE(&state)==kIOReturnSuccess);
+    assert(p.family_ns==~t_u64(0) && !Host::scheduled);
+    enabled.enabled=1;
+    ++h.linkGeneration;
+    assert(listen()==kIOReturnNotReady && p.family_ns==~t_u64(0) && !Host::scheduled);
+    --h.linkGeneration;
+    h.closing=true;
+    assert(listen()==kIOReturnNotReady && p.family_ns==~t_u64(0) && !Host::scheduled);
+    h.closing=false;
+    assert(listen()==kIOReturnNotReady && Host::scheduled==1);
+    assert(listen()==kIOReturnNotReady && Host::scheduled==1);
+    assert(iface->getAWDL_SYNC_ENABLED(&enabled)==kIOReturnSuccess && !enabled.enabled);
+#endif
     assert(p.family_ns==stamp && !p.requested_ns && !path->port().accepted);
     ++Host::clockNs;
     assert(ask()==kIOReturnSuccess && p.family_ns==stamp && !p.requested_ns);

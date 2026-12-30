@@ -86,6 +86,30 @@ HANDLERS = frozenset(op+"AWDL_"+key for _, op, key, *_ in ROUTES)
 SDK_SHA256 = "e6a0d84473143b669c9b476f3f14cd4dbfca4d6bb86cdb68a1d1666999fef097"
 
 
+def verify_intent(kernel):
+    # Both manager paths configure before enabling. In particular, the
+    # state path issues a temporary disable (117), state (134), enable
+    # (117). Neither the first SET nor the temporary disable is demand.
+    methods = (
+        ("18setAwdlSyncEnabledEP28apple80211_awdl_sync_enabled", 966,
+         "e6e7a84fe7bf29a31a3868cc82b1c1615bb1724f315363313c6610ac1d1ccd07", ((571, 582, 117),)),
+        ("16setAwdlSyncStateEP26apple80211_awdl_sync_state", 976,
+         "050d27ad1f1c554ffaad158a71d8c5fa2cdbc07747604db3b921b357084c22ba",
+         ((279, 287, 117), (402, 413, 134), (656, 667, 117))),
+    )
+    dispatch = kernel.symbols.get("__ZN18IO80211PeerManager8do_ioctlEjjPvb")
+    for suffix, n, digest, calls in methods:
+        source = kernel.symbols.get("__ZN22IO80211AWDLPeerManager"+suffix)
+        require(source and dispatch, "Missing Apple activation manager")
+        body = kernel.read(source, n)
+        require(sha256(body).hexdigest() == digest, "Review Apple peer activation order")
+        for move, call, request in calls:
+            displacement = int.from_bytes(body[call+1:call+5], "little", signed=True)
+            require(body[move:move+5] == b"\xba"+request.to_bytes(4, "little") and
+                    body[call] == 0xe8 and source+call+5+displacement == dispatch,
+                    "Changed Apple peer activation dispatch")
+
+
 def verify(kernel):
     for name, n, digest in METHODS:
         require(name in kernel.symbols and sha256(kernel.read(kernel.symbols[name], n)).hexdigest() == digest,

@@ -22,6 +22,17 @@ bool OrchardPeerOwner::currentStandby(IO80211Controller *source,const orchard_pe
 }
 
 #ifdef ORCHARD_PEER_IDLE_QUERY
+#ifdef ORCHARD_PEER_INTENT
+// Only inside the Wi-Fi gate, holding both owner guards. A connected
+// station has its original held token; a pre-join CREATE already consumed
+// the offer. The host commits the timestamp exactly once, even on retry.
+__attribute__((noinline)) bool OrchardPeerOwner::listenStandby() {
+    namespace Host=MarvellW8897MlanHost;
+    return task.last==Advance::parked && !task.token && !claimed && inactivePort() &&
+        task.context==host && task.controller==card && task.infra==station &&
+        Host::canRequestPeer(host,true) && !stopping() && Host::requestPeer(host,true);
+}
+#endif
 bool OrchardPeerOwner::idleStandby(IO80211Controller *source,IO80211SkywalkInterface *sender,uint32_t events) {
     auto *queue=source ? source->getWorkQueue() : nullptr;
     if (!queue || !queue->inGate() || !sender || !current_thread()) return false;
@@ -40,6 +51,10 @@ bool OrchardPeerOwner::idleStandby(IO80211Controller *source,IO80211SkywalkInter
         o.checkedChannel(o.station)==o.initial.channel &&
         MarvellW8897MlanHost::peerSyncIdle(o.host,o.initial) && o.valid();
 #ifdef ORCHARD_PEER_SETUP
+#ifdef ORCHARD_PEER_INTENT
+    if (events==OrchardPeerSetup::listenOnce) return idle && o.listenStandby();
+    if (events&~0x7fffu) return false;
+#endif
     if (idle && events) __atomic_fetch_or(&o.preferences,events,__ATOMIC_RELAXED);
 #else
     (void)events;
@@ -145,7 +160,13 @@ IOReturn OrchardPeerOwner::nameStandby(IO80211SkywalkInterface *sender,
         return refuse(CreationBit::denied);
     }
 #ifdef ORCHARD_PEER_DEMAND
-    if (!task.namedByFamily && !MarvellW8897MlanHost::requestPeer(host,joined)) {
+    if (!task.namedByFamily &&
+#ifdef ORCHARD_PEER_INTENT
+        // For a connected station CREATE is a name reservation. Leave
+        // the readback budget untouched until the first SET 117.
+        !joined &&
+#endif
+        !MarvellW8897MlanHost::requestPeer(host,joined)) {
         endAdmission();
         return refuse(CreationBit::notReady);
     }

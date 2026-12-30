@@ -528,7 +528,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False,
           peer_start=False, late=False, home_receipts=False, single_visit=False, steady=False, relay=False,
           bind_guard=False, hotspot=False, late_notice=False, tx_yield=False, child_id=False, wake=False, join=False,
-          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False, try_publish=False, try_session=False, rx_quality=False, rx_info=False, tx_overlap=False):
+          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False, try_publish=False, try_session=False, rx_quality=False, rx_info=False, tx_overlap=False, peer_intent=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -572,6 +572,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not rx_quality or try_session, "RX quality requires bounded session")
     require(not rx_info or rx_quality, "Radio header RX requires timing diagnostics")
     require(not tx_overlap or rx_info, "Overlapping TX requires radio header RX")
+    require(not peer_intent or tx_overlap, "Apple sync demand requires overlapping TX")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -632,6 +633,9 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     if setup:
         peer_setup.verify(kernel)
         print("Matched twelve inactive peer setup routes on 24G720.", flush=True)
+    if peer_intent:
+        peer_setup.verify_intent(kernel)
+        print("Matched both peer activation sequences on 24G720.", flush=True)
     if peer_start:
         from peer_layout import check_peer_start
         check_peer_start(kernel)
@@ -683,6 +687,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         standby_flags.append("-DORCHARD_TX_RECEIPT")
     if tx_overlap:
         standby_flags.append("-DORCHARD_TX_OVERLAP")
+    if peer_intent:
+        standby_flags.append("-DORCHARD_PEER_INTENT")
     if rx_envelope:
         standby_flags.append("-DORCHARD_PEER_RFC1042")
     if try_entry:

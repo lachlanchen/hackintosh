@@ -255,6 +255,9 @@ private:
     static bool currentStandby(IO80211Controller *,const orchard_peer_standby &,orchard_peer_standby *);
 #ifdef ORCHARD_PEER_IDLE_QUERY
     static bool idleStandby(IO80211Controller *,IO80211SkywalkInterface *,uint32_t);
+#ifdef ORCHARD_PEER_INTENT
+    bool listenStandby();
+#endif
 #endif
     bool attachPeer(MarvellW8897Controller *,uint64_t,OrchardPeerCall *,Admission,bool);
     bool checkStandby(uint64_t);

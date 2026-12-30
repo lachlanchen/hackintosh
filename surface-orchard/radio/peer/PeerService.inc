@@ -288,6 +288,12 @@ bool OrchardPeerOwner::dispatch(MarvellW8897Controller *c,
     if (entry) {
         const auto rc=entry->attempt(gated,&turn);
         *occupied=rc==kIOReturnCannotLock && !turn.entered && available() && !task.wifi->inGate();
+#ifdef ORCHARD_PEER_INTENT
+        // Keep the worker's pins, but never touch ifnet flags inside a
+        // Wi-Fi callback. Only a completed claim can finish a pending UP.
+        if (rc==kIOReturnSuccess && turn.entered && turn.delivered && waiting && !*waiting &&
+            port && available() && !task.wifi->inGate()) port->resumeRequested();
+#endif
         return rc==kIOReturnSuccess && turn.entered && turn.delivered && available() && !task.wifi->inGate();
     }
 #endif

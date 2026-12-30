@@ -37,6 +37,14 @@ struct OrchardPeerSetup {
     enum Event : uint32_t {
         complete=1024, requested=2048, disabled=4096, refused=8192, readBack=16384
     };
+#ifdef ORCHARD_PEER_INTENT
+#if !defined(ORCHARD_PEER_TRY_SESSION) || !defined(ORCHARD_TX_OVERLAP)
+#error "Delayed discovery requires the bounded station gate and overlap build"
+#endif
+    // Private gate operation, disjoint from the 15-bit history. Never a
+    // firmware command, a user argument, or a bit read from that history.
+    static constexpr uint32_t listenOnce=0x80000000u;
+#endif
     unsigned fields=0;
     uint32_t election=0,metric=0,channel=0,mode=0;
     int32_t levels[4]{};

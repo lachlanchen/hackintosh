@@ -32,7 +32,14 @@ private:
         if (__builtin_memcmp(r,&copy,span) || !namedIdle(command,events) ||
             __builtin_memcmp(r,&copy,span)) return kIOReturnNotReady;
         if (!valid) return kIOReturnBadArgument;
-        if (wantsEnable) return kIOReturnNotReady;
+        if (wantsEnable) {
+#ifdef ORCHARD_PEER_INTENT
+            // Apple may enable before setting any timing preferences.
+            // Start the address reads only, never acknowledge sync here.
+            (void)namedIdle(117,OrchardPeerSetup::listenOnce);
+#endif
+            return kIOReturnNotReady;
+        }
         clearTemplates();
         setup=next;
         return kIOReturnSuccess;

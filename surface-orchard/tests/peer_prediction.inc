@@ -8,6 +8,9 @@ extern void peer_handoff_begin(orchard_probe *,orchard_probe *,t_u64);
 extern void peer_handoff_park(orchard_probe *,orchard_probe *,const orchard_secondary *,void *,t_u64,int);
 #ifdef ORCHARD_PEER_DEMAND
 extern void peer_handoff_demand(t_u64);
+#ifdef ORCHARD_PEER_INTENT
+extern void peer_handoff_name(t_u64);
+#endif
 #endif
 extern void peer_handoff_private(const t_u8 *);
 #endif
@@ -111,6 +114,15 @@ static void predict_join(orchard_probe *first,orchard_probe *second,unsigned ind
                 assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
                 assert(!writes && !first->reads.issued && !first->requested_ns && !first->box.cancelled);
             }
+#ifdef ORCHARD_PEER_INTENT
+            peer_handoff_name(now);
+            for (unsigned idle=0;idle<64;++idle) {
+                now+=32000000;
+                assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+                assert(!writes && !first->reads.issued && !first->requested_ns &&
+                       !first->box.cancelled && first->family_ns==~(t_u64)0);
+            }
+#endif
             const t_u64 stamp=now;
             peer_handoff_demand(stamp);
             assert(!writes && !first->reads.issued && !first->requested_ns);

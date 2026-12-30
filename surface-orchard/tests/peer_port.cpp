@@ -326,6 +326,9 @@ public:
 #endif
 #endif
     static void allow(OrchardPeerPort &port) { port.allowOutput(); }
+#ifdef ORCHARD_PEER_INTENT
+    static void resume(OrchardPeerPort &port) { port.resumeRequested(); }
+#endif
     static bool current(OrchardPeerPort &port) { return port.groupsCurrent(); }
 };
 
@@ -1005,7 +1008,80 @@ static void relayCases() {
 }
 #endif
 
+#ifdef ORCHARD_PEER_INTENT
+static void earlyUp() {
+    for (unsigned i=0;i<=14;++i) {
+        Harness h;
+        h.bind();
+        assert(!h.attach() && h.port.published());
+        auto flags=[&] { return h.port.performCommand(&h.card,SIOCSIFFLAGS,&h.child,nullptr); };
+        auto resume=[&] { OrchardPeerOwner::resume(h.port); };
+        bool valid=true;
+        h.peer.ops.host=&valid;
+        h.peer.ops.paired=[](void *v,const orchard_peer_registration &) { return *static_cast<bool *>(v); };
+        h.peer.ops.output=[](void *,const orchard_peer_registration &,mbuf_t) { return true; };
+        h.child.flags|=IFF_UP;
+        if (i!=1) assert(flags()==ENXIO);
+        resume();
+        h.blocked();
+        assert(!(h.child.flags&IFF_RUNNING));
+        if (i==2) {
+            h.child.flags&=~IFF_UP;
+            assert(!flags());
+            h.child.flags|=IFF_UP;
+        }
+        OrchardPeerOwner::allow(h.port);
+        h.queue.gated=true;
+        resume();
+        assert(!(h.child.flags&IFF_RUNNING));
+        h.queue.gated=false;
+        Ifnet swap=h.child;
+        switch (i) {
+        case 3: valid=false; break;
+        case 4: ++h.child.index; break;
+        case 5: ++h.child.unit; break;
+        case 6: ++h.child.addr[5]; break;
+        case 7: h.child.flags|=IFF_PROMISC; break;
+        case 8: h.child.flags&=~IFF_MULTICAST; break;
+        case 9: h.child.extra=0; break;
+        case 10: h.child.noWrite=true; break;
+        case 11: h.port.fn=&swap; break;
+        case 12: h.child.flags&=~IFF_UP; break;
+        case 13: h.child.object=&h;
+            h.child.during=[](void *v) {
+                auto &a=*static_cast<Harness *>(v);
+                a.child.during=nullptr;
+                assert(a.port.performCommand(&a.card,SIOCSIFFLAGS,&a.child,nullptr)==EBUSY);
+            }; break;
+        case 14: h.child.ignore=true; break;
+        }
+        resume();
+        assert(bool(h.child.flags&IFF_RUNNING)==(i==0) && !(swap.flags&IFF_RUNNING));
+        if (i) {
+            h.port.fn=&h.child;
+            h.child=swap;
+            valid=true;
+            resume();
+            assert(!(h.child.flags&IFF_RUNNING));
+            h.blocked();
+        } else {
+            resume();
+            unsigned packet=0;
+            assert((h.port.target->*h.port.action)(&packet,nullptr)==kIOReturnOutputSuccess && packet==1);
+        }
+        h.child.flags&=~IFF_UP;
+        assert(!flags() && !(h.child.flags&IFF_RUNNING) && !h.sta.flags);
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained());
+    }
+    puts("Peer UP: one deferred request completed after admission, 14 invalid or superseded requests stayed down.");
+}
+#endif
+
 int main() {
+#ifdef ORCHARD_PEER_INTENT
+    earlyUp();
+#endif
 #ifdef ORCHARD_PEER_REPLY_TEST
     inputResponse();
 #ifdef ORCHARD_PEER_REPLY

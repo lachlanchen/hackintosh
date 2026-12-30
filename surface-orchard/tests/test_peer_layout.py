@@ -145,6 +145,17 @@ class PeerLayoutTests(unittest.TestCase):
                 check_bind_symbols(info, rx_info=True, **baseline)
                 extended = info | {"__ZL22orchard_finish_overlapP14orchard_outboxP19orchard_publicationPK25orchard_peer_registrationyji"}
                 check_bind_symbols(extended, rx_info=True, tx_overlap=True, **baseline)
+                asked = extended | {"__ZN16OrchardPeerOwner13listenStandbyEv", "__ZN15OrchardPeerPort15resumeRequestedEv"}
+                check_bind_symbols(asked, rx_info=True, tx_overlap=True, peer_intent=True, **baseline)
+                for missing in asked-extended:
+                    with self.assertRaisesRegex(ValueError, "Mismatched Apple sync demand"):
+                        check_bind_symbols(asked-{missing}, rx_info=True, tx_overlap=True, peer_intent=True, **baseline)
+                with self.assertRaisesRegex(ValueError, "Mismatched Apple sync demand"):
+                    check_bind_symbols(asked, rx_info=True, tx_overlap=True, **baseline)
+                with self.assertRaisesRegex(ValueError, "Mismatched Apple sync demand"):
+                    check_bind_symbols(extended, rx_info=True, tx_overlap=True, peer_intent=True, **baseline)
+                with self.assertRaisesRegex(ValueError, "Apple sync demand requires"):
+                    check_bind_symbols(asked, rx_info=True, peer_intent=True, **baseline)
                 with self.assertRaisesRegex(ValueError, "Mismatched overlapping TX"):
                     check_bind_symbols(extended, rx_info=True, **baseline)
                 with self.assertRaisesRegex(ValueError, "Mismatched overlapping TX"):

@@ -293,7 +293,41 @@ static void standbyClaims() {
             h.joined=true;
             assert(s.station.setVIRTUAL_IF_CREATE(&s.request)==kIOReturnSuccess);
             assert(s.station.setVIRTUAL_IF_CREATE(&s.request)==kIOReturnSuccess);
-            assert(!port->accepted && !h.second.probe && c.reference.current==peer && h.requested);
+            assert(!port->accepted && !h.second.probe && c.reference.current==peer);
+#ifdef ORCHARD_PEER_INTENT
+            assert(!h.requested);
+            now+=88000000000ULL;
+            apple80211_awdl_sync_enabled activate{0,0,1};
+            auto demand=[&] { return peer->setAWDL_SYNC_ENABLED(&activate); };
+            for (unsigned fault=0;fault<9;++fault) {
+                switch (fault) {
+                case 0: c.work.gate=false; break;
+                case 1: activate.version=2; break;
+                case 2: activate.unk1=1; break;
+                case 3: activate.enabled=2; break;
+                case 4: h.joined=false; break;
+                case 5: peer->setupBlocked=117; break;
+                case 6: c.radioState=0; break;
+                case 7: ++h.start.epoch[1]; break;
+                case 8: c.reference.current=nullptr; break;
+                }
+                const auto copy=activate;
+                assert(demand()!=kIOReturnSuccess && !h.requested && !port->accepted);
+                assert(!memcmp(&copy,&activate,sizeof(copy)));
+                c.work.gate=h.joined=true;
+                c.radioState=1;
+                peer->setupBlocked=0;
+                c.reference.current=peer;
+                if (fault==7) --h.start.epoch[1];
+                activate={0,0,1};
+            }
+            activate.enabled=0;
+            assert(demand()==kIOReturnSuccess && !h.requested);
+            query(true);
+            assert(!h.requested);
+#else
+            assert(h.requested);
+#endif
 #else
             c.work.thread=c.work.gate=false;
             c.work.gateContext=&s;
@@ -318,6 +352,9 @@ static void standbyClaims() {
 #ifdef ORCHARD_PEER_SETUP
             if (mode==ok || mode==alreadyThere) {
                 inactiveSetup(*peer,6,0);
+#ifdef ORCHARD_PEER_INTENT
+                assert(h.requested);
+#endif
                 assert(!c.setupCalls && s.owner.setupHistory()==0x7fff);
                 assert(!h.queued && !h.cancelled && !h.accepted && !port->accepted);
             }
@@ -390,6 +427,9 @@ static void standbyClaims() {
         }
         if (mode==ok || mode==alreadyThere) {
             assert(port->accepted && h.accepted==1 && !s.owner.stopping());
+#ifdef ORCHARD_PEER_INTENT
+            assert(port->resumed==1);
+#endif
             c.work.gate=true;
             assert(c.cache.loads==(home==6 ? 1u : 2u));
             assert(c.cache.bits[3]==(home==6 ? 0 : 32));
