@@ -282,8 +282,8 @@ static void runCardWindow(const Components &c,unsigned fault) {
 }
 static void verifyCardWindow(const Components &c) {
 #ifdef ORCHARD_INSTANCE_WINDOW
-    for (unsigned fault=1;fault<=24;++fault) runCardWindow(c,fault);
-    std::puts("First context: 24 job refusals. No partial state delivered or early BAR release.");
+    for (unsigned fault=1;fault<=29;++fault) runCardWindow(c,fault);
+    std::puts("First context: 29 job refusals. No partial state delivered or early BAR release.");
 #endif
     runCardWindow(c,0);
 }

@@ -116,6 +116,9 @@ class CardOwner::InstanceIO final {
     bool matches() {
         return transfer(s.instance,s.first->instance,page,Op::compare);
     }
+    bool tablesMatch() {
+        return transfer(s.root,s.first->tables,s.temporary,Op::compare);
+    }
 public:
     InstanceIO(CardOwner &owner,const Hold &h,Pass state,uint32_t ctx)
         : card(owner),hold(h),s(card.store_),pass(state),context(ctx) {}
@@ -183,11 +186,11 @@ public:
             transfer(s.base+0x28,zero,8,Op::put) && select(0) && flush(UploadSync::visibility) &&
             transfer(s.base,s.header,sizeof(s.header),Op::get) &&
             !__builtin_memcmp(s.header+0x1c,on,4) && !__builtin_memcmp(s.header+0x20,zero,4) &&
-            !__builtin_memcmp(s.header+0x28,zero,8) && select(0) && enter(in);
+            !__builtin_memcmp(s.header+0x28,zero,8) && tablesMatch() && select(0) && enter(in);
     }
     bool binding(const initial::Input &in,gr::fecs::Binding &out) {
         uint8_t pointer[8]{};
-        if (!enter(in) || !flush(UploadSync::visibility) || !matches() ||
+        if (!enter(in) || !flush(UploadSync::visibility) || !matches() || !tablesMatch() ||
             !transfer(s.instance+firstContext::pointer,pointer,8,Op::get) ||
             !select(0) || !enter(in)) return false;
         uint64_t raw=0;
@@ -204,14 +207,14 @@ public:
             !transfer(s.base,s.scratch,firstContext::prefix+s.bytes,Op::get) ||
             !select(0) || !flush(UploadSync::visibility) ||
             !transfer(s.base+firstContext::prefix,s.image,s.bytes,Op::get) ||
-            __builtin_memcmp(s.scratch+firstContext::prefix,s.image,s.bytes) || !matches() ||
+            __builtin_memcmp(s.scratch+firstContext::prefix,s.image,s.bytes) || !matches() || !tablesMatch() ||
             !transfer(s.instance+firstContext::pointer,zero,8,Op::put) ||
             !select(0) || !flush(UploadSync::visibility) || !flush(UploadSync::invalidate))
             return false;
         constexpr size_t at=firstContext::pointer, next=at+8;
         return transfer(s.instance,s.first->instance,at,Op::compare) &&
             transfer(s.instance+at,zero,8,Op::compare) &&
-            transfer(s.instance+next,s.first->instance+next,page-next,Op::compare) &&
+            transfer(s.instance+next,s.first->instance+next,page-next,Op::compare) && tablesMatch() &&
             select(0) && enter(in);
     }
 };

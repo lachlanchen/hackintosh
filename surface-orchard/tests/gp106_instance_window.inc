@@ -66,6 +66,11 @@ static struct FirstRam {
                 if (evictions==8 && fault==21) host.fb[0xc80/4]=0x8000;
                 if (evictions==6 && fault==22) stamp.us+=20000;
                 if (evictions==7 && fault==23) ap.flip(ap.instance+0x200);
+                if (evictions==4 && fault==25) ap.flip(root);
+                if (evictions==5 && fault==26) ap.flip(root+4096);
+                if (evictions==6 && fault==27) ap.flip(root+6*4096);
+                if (evictions==7 && fault==28) ap.flip(root+6*4096+7);
+                if (evictions==8 && fault==29) ap.flip(root+4095);
             }
             word=0;
         }

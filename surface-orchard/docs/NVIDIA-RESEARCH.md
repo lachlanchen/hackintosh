@@ -1926,6 +1926,17 @@ requirements include independently trusted board firmware, physical
 VRAM and engine ownership, controller and interrupt handling, and an
 executing GPU workload. CUDA and NVML are not available.
 
+The first-context worker now also compares the temporary VRAM page tables
+with the mirror after header setup, before returning the binding, and on both
+sides of context-pointer removal. A matching instance pointer and two equal
+context-image reads are insufficient if the address translations changed.
+It reads the owned table range, not addresses taken from potentially stale
+entries. The host fixture rejected five additional changes to directory,
+leaf and unused entries at different phases (29 interrupted jobs total).
+The unchanged case saved 65,536 bytes and continued through all 24 training
+responses in the model. This did not run code on the GTX or change its
+boot driver.
+
 ### Training queue backing
 
 [QueueBacking](../gpu/gp106/QueueBacking.cpp) connects the saved-context
