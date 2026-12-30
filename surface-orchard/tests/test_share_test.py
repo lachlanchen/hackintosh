@@ -14,6 +14,14 @@ import share_test as share
 
 @unittest.skipUnless(sys.platform == "darwin", "requires AppKit")
 class FixtureTests(unittest.TestCase):
+    def test_panel_outcomes_without_opening_a_panel(self):
+        with tempfile.TemporaryDirectory() as folder:
+            exe = Path(folder) / "PanelFixture"
+            subprocess.run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+                            Path(__file__).with_name("share_panel.m"), "-framework", "AppKit", "-o", exe],
+                           check=True, timeout=60)
+            subprocess.run([exe], stdin=subprocess.DEVNULL, check=True, timeout=10)
+
     def test_clipboard_receipt_uses_only_an_isolated_board(self):
         with tempfile.TemporaryDirectory() as folder:
             exe = Path(folder) / "ClipboardFixture"
@@ -79,6 +87,12 @@ class ReturnTests(unittest.TestCase):
         with patch.object(share.time, "monotonic", side_effect=[0, 1, 121]), patch.object(share.time, "sleep"):
             self.assertEqual(share.round_trip(), 77)
         self.panel.assert_called_once_with("ABCD-EFGH", returned="IJKL-MNOP")
+
+    def test_cancelled_outbound_skips_return_wait(self):
+        self.panel.return_value = 81
+        with patch.object(share, "_receive", side_effect=AssertionError("no confirmed send")):
+            self.assertEqual(share.round_trip(), 77)
+        self.assertIn("did not identify which device", self.output.getvalue())
 
     def test_exact_return(self):
         def send(*args, **kw):
@@ -172,8 +186,12 @@ class ReceiptTests(unittest.TestCase):
         self.send.assert_not_called()
 
     def test_failed_panel_skips_question(self):
-        self.panel.return_value = 77
-        self.assertEqual(share.run("airdrop"), 77)
+        for status, text in ((80, "unavailable"), (81, "cancellation"), (82, "transport timeout"),
+                             (83, "connection failure"), (84, "recognized cause"), (85, "No completion"),
+                             (-9, "without a classified result"), (77, "without a classified result")):
+            self.panel.return_value = status
+            self.assertEqual(share.run("airdrop"), 77)
+            self.assertIn(text, self.output.getvalue())
         self.input.assert_not_called()
         self.send.assert_not_called()
 

@@ -51,6 +51,19 @@ def clipboard_return():
     return 0
 
 
+def panel_failed(status):
+    if not status:
+        return False
+    reason = {80: "Apple's AirDrop service was unavailable for the test file.",
+              81: "Apple reported cancellation; it did not identify which device cancelled.",
+              82: "Apple reported a transport timeout.",
+              83: "Apple reported a connection failure.",
+              84: "Apple reported a sharing failure without a recognized cause.",
+              85: "No completion or failure callback from Apple within 180 seconds."}
+    print(reason.get(status, "AirDrop helper stopped without a classified result."), "Delivery not confirmed.")
+    return True
+
+
 def _receive(folder, name, expected):
     """Read only a single, new regular file. Never enumerate Downloads."""
     try:
@@ -92,8 +105,7 @@ def round_trip():
             print("Test name already in use. No file shared.")
             return 77
         print("Choose your iPad in AirDrop. Share that same file back to the Mac, unchanged.", flush=True)
-        if panel(code, returned=suffix):
-            print("No completed AirDrop panel.")
+        if panel_failed(panel(code, returned=suffix)):
             return 77
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
@@ -137,8 +149,7 @@ def run(method, *, paired=False, return_word=False):
         else:
             code = ticket()
             print("Choose your device in Apple's AirDrop panel. Only a generated test file is shared.", flush=True)
-            if panel(code) != 0:
-                print("No confirmed AirDrop delivery.")
+            if panel_failed(panel(code)):
                 return 77
             print("Panel closed. Open Orchard-AirDrop-Test.txt on the receiving device.")
         answer = input("Enter the Orchard label shown there (ABCD-EFGH), or Return if missing: ")

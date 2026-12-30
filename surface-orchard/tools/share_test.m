@@ -1,15 +1,45 @@
 // Send only a fresh text fixture through Apple's own recipient chooser.
 #import <AppKit/AppKit.h>
+#import <errno.h>
 #import <unistd.h>
+
+enum { Unavailable=80, Cancelled, TransportTimeout, ConnectionFailed, PanelFailed, NoCallback };
+
+// Never inspect userInfo or format an NSError: those can contain peer
+// names and file URLs. A cancellation does not identify who cancelled.
+static int failure(NSError *error) {
+    NSString *domain=error.domain;
+    NSInteger code=error.code;
+    if ([domain isEqualToString:NSCocoaErrorDomain] && code==NSUserCancelledError) return Cancelled;
+    if ([domain isEqualToString:NSURLErrorDomain]) {
+        if (code==NSURLErrorCancelled) return Cancelled;
+        if (code==NSURLErrorTimedOut) return TransportTimeout;
+        if (code==NSURLErrorCannotConnectToHost || code==NSURLErrorNetworkConnectionLost)
+            return ConnectionFailed;
+    }
+    if ([domain isEqualToString:NSPOSIXErrorDomain]) {
+        if (code==ETIMEDOUT) return TransportTimeout;
+        if (code==EHOSTUNREACH || code==ENETUNREACH || code==ECONNRESET || code==ECONNREFUSED)
+            return ConnectionFailed;
+    }
+    return PanelFailed;
+}
 
 @interface OrchardShare : NSObject<NSApplicationDelegate, NSSharingServiceDelegate>
 @property(strong) NSWindow *window;
 @property(strong) NSSharingService *service;
 @property(strong) NSURL *file;
 @property int status;
+@property BOOL finished;
 @end
 
 @implementation OrchardShare
+- (void)finish:(int)status {
+    if (self.finished) return;
+    self.finished = YES;
+    self.status = status;
+    [NSApp stop:nil];
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 540, 360)
                                              styleMask:NSWindowStyleMaskTitled
@@ -21,7 +51,7 @@
     self.service.delegate = self;
     [self.service performWithItems:@[self.file]];
     [NSTimer scheduledTimerWithTimeInterval:180 repeats:NO block:^(__unused NSTimer *timer) {
-        [NSApp stop:nil];
+        [self finish:NoCallback];
     }];
 }
 
@@ -32,12 +62,11 @@
 
 - (void)sharingService:(NSSharingService *)service didShareItems:(NSArray *)items {
     // Even dismissing a failed send can result in this callback.
-    self.status = 0;
-    [NSApp stop:nil];
+    if (service && service==self.service) [self finish:0];
 }
 
 - (void)sharingService:(NSSharingService *)service didFailToShareItems:(NSArray *)items error:(NSError *)error {
-    [NSApp stop:nil];
+    if (service && service==self.service) [self finish:failure(error)];
 }
 @end
 
@@ -67,7 +96,7 @@ int main(int argc, const char *argv[]) {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         probe.service = [NSSharingService sharingServiceNamed:NSSharingServiceNameSendViaAirDrop];
-        if (![probe.service canPerformWithItems:@[probe.file]]) return 77;
+        if (![probe.service canPerformWithItems:@[probe.file]]) return Unavailable;
         if (check) return 0;
         NSApp.delegate = probe;
         [NSApp run];
