@@ -1852,6 +1852,35 @@ tests emulate device responses, not computation on a GTX. A trusted board
 owner, physically reserved VRAM, working boot firmware and a hardware
 submission are still required. No installed driver or EFI change.
 
+### Card-owned PCI windows
+
+The [card-window object](../gpu/gp106/CardWindow.cpp) provides the BAR
+views for the controller boot, initial GR context and device-owned queue.
+It requires a previously enabled, exclusively held device. It does not
+switch on the base, change PCI command bits, reserve VRAM or choose a ROM.
+The owner checks the device identity, memory descriptor, mapper and pinned
+mapping set before handing off each phase. None of the 32 offsets are
+parameters from a client. There is one shared PRAMIN window. DMA backing
+must not cover BAR0, including when the IOMMU assigned a different IOVA.
+Mapping loss during use is sticky; teardown after exposure requires a
+separate confirmation that the board is quiescent.
+
+```sh
+bash scripts/build_gp106.sh card-window
+python3 -B tools/gp106_imports.py card-window "$CARD_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$NOUVEAU" "$GP106_FIRMWARE" --card "$GP106_HEADERS"
+```
+
+Two builds matched and the 24 object imports matched the boot collection.
+The [host fixture](../tests/gp106_card_window.inc) rejected 412 mapping or
+lifetime errors and 20 DMA page overlaps. With emulated register and
+completion responses it exercised the handoff through 24 training steps,
+unbind and unload. This is not evidence of GPU execution. The
+[owner contract](../gpu/gp106/CardWindow.hpp) still needs real exclusive
+power and memory leases, trusted firmware and board state, live controller
+and GR observations, interrupt handling and recovery. The object is not
+in any boot profile.
+
 ### Training queue backing
 
 [QueueBacking](../gpu/gp106/QueueBacking.cpp) connects the saved-context

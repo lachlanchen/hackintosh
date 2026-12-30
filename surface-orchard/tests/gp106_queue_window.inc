@@ -19,7 +19,11 @@ struct FirmwarePin {
         auto dma=IODMACommand::withSpecification(kIODMACommandOutputHost64,47,4096,IODMACommand::kMapped,
                                                  extent,4096,&mapper);
         assert(dma && dma->setMemoryDescriptor(memory)==kIOReturnSuccess);
-        view={&mapper,memory,dma};
+        view={&mapper,memory,dma
+#ifdef ORCHARD_CARD_WINDOW
+              ,0xe0000000
+#endif
+        };
         std::memcpy(bus.boot.bytes,image.loadPages,sizeof(image.loadPages));
         std::memcpy(bus.boot.bytes+sizeof(image.loadPages),image.unloadPages,sizeof(image.unloadPages));
         assert(dma->synchronize(kIODirectionOut)==kIOReturnSuccess);

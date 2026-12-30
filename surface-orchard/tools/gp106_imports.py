@@ -84,6 +84,7 @@ SYNC_OBJECT = "83b58ade509878a77b6cb03274e880ae7d56c3e8e2ce28f60772676afa8f166f"
 PORTS_OBJECT = "a29f7e6e468794dbd8ab95680e5fd659a322276fa0b04281ec2e7b86b995f4e6"
 RESIDENT_OBJECT = "16bd8383940e38b2fdbc0902fbfd04e499e55375f413426ce16dc3c42dad4f1a"
 DEVICE_OBJECT = "b7264c23e99b43734078cded1187043d96493ede5d3ac651ca0a9d9f5c187f20"
+CARD_OBJECT = "ec60aa4addec26e748a9ea86db9866966605cf055e395cfaf71b1d05b4cfd9b6"
 PMU_PORT_OBJECT = "983a7b6a53b3c8c641cd2a2bd6ed40b0229060005919bc052af8e2166c4a81d4"
 PMU_HOST_OBJECT = "93ffade06d90daea24f34a86904f0780a2806fe92a0a9a4531cb67d4fc8eed2f"
 PMU_POLL_OBJECT = "ca43cc9d123a2cbd9f9155afb1cff4e30edac334a3df16a655fe6d33f8cce9a5"
@@ -347,8 +348,14 @@ def verify_upload(path):
 def verify_sync(path, mode):
     imports = QUEUE_IMPORTS | {"_IODelay": "com.apple.kpi.iokit"}
     label = mode.removesuffix("-window")
+    if label == "card":
+        imports.update({key: PMU_PORT_IMPORTS[key] for key in CONFIG_READS | {
+            "__ZN15OSMetaClassBase12safeMetaCastEPKS_PK11OSMetaClass",
+            "__ZN18IOMemoryDescriptor19createMappingInTaskEP4taskyjyy", "__ZN8IOMapper9metaClassE"}})
+        imports[ENTRY_SYMBOL] = "com.apple.kpi.iokit"
+        imports["___cxa_pure_virtual"] = "com.apple.kpi.libkern"
     pin = {"sync": SYNC_OBJECT, "ports": PORTS_OBJECT, "resident": RESIDENT_OBJECT,
-           "device": DEVICE_OBJECT}[label]
+           "device": DEVICE_OBJECT, "card": CARD_OBJECT}[label]
     _object(path, label, label.title()+"WindowTrace.o", pin, Counter(imports.values()), imports)
 
 
@@ -587,7 +594,7 @@ if __name__ == "__main__":
         verify_training(args.bundle)
     elif args.mode == "upload-window":
         verify_upload(args.bundle)
-    elif args.mode in ("sync-window", "ports-window", "resident-window", "device-window"):
+    elif args.mode in ("sync-window", "ports-window", "resident-window", "device-window", "card-window"):
         verify_sync(args.bundle, args.mode)
     elif args.mode in CONTROLLER_OBJECTS:
         verify_falcon(args.bundle, mode=args.mode)

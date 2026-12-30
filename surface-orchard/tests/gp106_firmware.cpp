@@ -196,6 +196,9 @@ static bool placements(const Components &c, const Plan &p, const std::vector<uin
 #ifdef ORCHARD_TRAINING_WINDOW
 #include "gp106_training_window.inc"
 #endif
+#ifdef ORCHARD_CARD_WINDOW
+#include "gp106_card_window.inc"
+#endif
 
 int main(int argc, char **) {
     selftest();
@@ -270,6 +273,9 @@ int main(int argc, char **) {
 #endif
 #ifdef ORCHARD_TRAINING_WINDOW
     windowtest::verifyTrainingWindow(inputs(files));
+#endif
+#ifdef ORCHARD_CARD_WINDOW
+    windowtest::verifyCardWindow(inputs(files));
 #endif
     rejectBootstrap(files);
 #ifdef ORCHARD_HS_REFERENCE

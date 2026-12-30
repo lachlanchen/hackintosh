@@ -80,7 +80,8 @@ def records(files):
 
 def check(source, firmware, *, mapped=False, dma=False, controller=False, windows=False,
           graphics=None, bound=False, queue=False, training=False, upload=False, sync=False, ports=False, resident=False,
-          device=False):
+          device=False, card=False):
+    device = device or card
     resident = resident or device
     ports = ports or resident
     sync = sync or ports
@@ -172,6 +173,8 @@ def check(source, firmware, *, mapped=False, dma=False, controller=False, window
             extra += ["-DORCHARD_RESIDENT_WINDOW"]
         if device:
             extra += ["-DORCHARD_DEVICE_WINDOW"]
+        if card:
+            extra += ["-DORCHARD_CARD_WINDOW", fw.ROOT/"gpu/gp106/CardWindow.cpp"]
         if windows or dma:
             extra += [fw.ROOT/"gpu/gp106"/f for f in ("GrContext.cpp", "GrDistribution.cpp",
                       "GrWorkspace.cpp", "ChannelImage.cpp", "ChannelTrace.cpp")]
@@ -206,6 +209,8 @@ if __name__ == "__main__":
                       help="drive the fixed training scheduler and shutdown on the same simulated mappings")
     mode.add_argument("--device", type=Path, metavar="GP106_HEADERS",
                       help="drive the device queue through the uploaded context's own mappings")
+    mode.add_argument("--card", type=Path, metavar="GP106_HEADERS",
+                      help="also acquire the complete training BAR set from the IOKit PCI fixture")
     mode.add_argument("--resident", type=Path, metavar="GP106_HEADERS",
                       help="monitor channel identity and faults through completion and release")
     mode.add_argument("--ports", type=Path, metavar="GP106_HEADERS",
@@ -217,7 +222,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma,
           controller=args.controller, windows=args.windows,
-          graphics=args.graphics or args.bound or args.queue or args.training or args.upload or args.sync or args.ports or args.resident or args.device,
+          graphics=args.graphics or args.bound or args.queue or args.training or args.upload or args.sync or args.ports or args.resident or args.device or args.card,
           bound=args.bound is not None, queue=args.queue is not None, training=args.training is not None,
           upload=args.upload is not None, sync=args.sync is not None, ports=args.ports is not None,
-          resident=args.resident is not None, device=args.device is not None)
+          resident=args.resident is not None, device=args.device is not None, card=args.card is not None)

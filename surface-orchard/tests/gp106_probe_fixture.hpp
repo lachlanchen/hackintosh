@@ -141,6 +141,10 @@ using OSObject=IOMapper;
 
 struct IOMemoryMap {
     alignas(4096) uint32_t words[1024]{};
+#ifdef ORCHARD_CARD_WINDOW
+    void (*tick)()=nullptr;
+    unsigned duplicate=0;
+#endif
     unsigned task=kernel_task,options=kIOMapReadOnly|kIOMapInhibitCache,physical=0;
     uint64_t shift=0,extent=4096,bytes=4096;
     bool acquired=false,unmapped=false,released=false,fail=false;
@@ -150,12 +154,21 @@ struct IOMemoryMap {
     uint64_t getLength() { return bytes; }
     uint64_t getPhysicalSegment(uint64_t off,IOByteCount *length,unsigned opts) {
         assert(acquired && !unmapped && !released && !off && length && opts==kIOMemoryMapperNone);
+#ifdef ORCHARD_CARD_WINDOW
+        if (tick) tick();
+#endif
         *length=extent;
         return physical+shift;
     }
     uintptr_t getVirtualAddress() { return alias ? alias : reinterpret_cast<uintptr_t>(words); }
     int unmap() { assert(acquired && !unmapped); unmapped=true; return fail; }
-    void release() { assert(unmapped && !released); released=true; }
+    void release() {
+#ifdef ORCHARD_CARD_WINDOW
+        if (duplicate) { --duplicate; return; }
+#endif
+        assert(unmapped && !released);
+        released=true;
+    }
 };
 class IODeviceMemory {
 public:
@@ -191,6 +204,11 @@ public:
     void *slotContext=nullptr;
     void (*slotEvent)(void *,IODeviceMemory &,IOMemoryMap &)=nullptr;
     IOMemoryMap pages[10];
+#elif defined(ORCHARD_CARD_WINDOW)
+    IOMemoryMap pages[32];
+    unsigned repeat=0;
+    struct Expected { unsigned off, bytes, mode; };
+    Expected expected[32]{};
 #elif defined(ORCHARD_PMU_ROUTES)
     IOMemoryMap pages[10];
 #elif defined(ORCHARD_PMU_POST)
@@ -209,6 +227,23 @@ public:
         return base+shift;
     }
     IOMemoryMap *createMappingInTask(unsigned task,unsigned addr,unsigned mode,unsigned off,unsigned bytes) {
+#ifdef ORCHARD_CARD_WINDOW
+        assert(task==kernel_task && !addr && calls<32);
+        const auto &want=expected[calls];
+        assert(want.off==off && want.bytes==bytes &&
+               mode==(kIOMapAnywhere|kIOMapUnique|want.mode));
+        auto &mapped=pages[calls++];
+        if (fail==calls) return nullptr;
+        if (repeat==calls) {
+            assert(calls>1);
+            ++pages[0].duplicate;
+            return &pages[0];
+        }
+        assert(!mapped.acquired && mapped.alias);
+        mapped.acquired=true;
+        mapped.physical=base+off;
+        return &mapped;
+#endif
         constexpr unsigned offsets[]={0,0x409000,0x502000,0x500000,0x50a000,0x508000};
         assert(task==kernel_task && !addr && bytes==4096);
         constexpr unsigned routes[]={0,0x22000,0x2000};

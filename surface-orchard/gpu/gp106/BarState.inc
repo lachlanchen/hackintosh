@@ -17,7 +17,7 @@ const bool ok=d.binding.bound(reinterpret_cast<uintptr_t>(system),
              reinterpret_cast<uintptr_t>(OSDynamicCast(IOMapper,parent)));
 OSSafeReleaseNULL(parent);
 if (!ok) return no;
-#ifdef ORCHARD_PMU_FENCED
+#if defined(ORCHARD_PMU_FENCED) || defined(ORCHARD_CARD_WINDOW)
 auto c=fencedConfig(d.pci,command,permit);
 if (!c.card || !permit() || d.pci.configRead32(kIOPCIConfigBaseAddress0)!=base || !permit()) return no;
 auto current=d.pci.getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0);

@@ -242,7 +242,9 @@ struct Trial {
     Engine &engine;
 
     explicit Trial(const Components &c,Bad f=Bad::none,bool ext=false)
-        : host(f,ext), driver(host,image,table(36),table(f==Bad::route ? 36 : 37)),
+        : Trial(c,f,ext,[](Host &h,Bootstrap &) -> Provider & { return h; }) {}
+    template<class Attach> Trial(const Components &c,Bad f,bool ext,Attach attach)
+        : host(f,ext), driver(attach(host,image),image,table(36),table(f==Bad::route ? 36 : 37)),
           engine(driver.boot()) {
         assert(!Bus::host);
         Bus::host=&host;

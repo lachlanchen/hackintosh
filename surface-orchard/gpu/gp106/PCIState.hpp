@@ -3,7 +3,7 @@
 #include <IOKit/pci/IOPCIDevice.h>
 
 namespace orchard {
-#if defined(ORCHARD_PMU_FENCED) || defined(ORCHARD_NESTED_COPY)
+#if defined(ORCHARD_PMU_FENCED) || defined(ORCHARD_NESTED_COPY) || defined(ORCHARD_CARD_WINDOW)
 // Keep the access order explicit. An IOKit call may race a power callback;
 // a rejected sample must not finish reading the rest of the configuration.
 template<class Permit,class Accept>

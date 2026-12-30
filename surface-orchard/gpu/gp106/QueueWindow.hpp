@@ -30,6 +30,13 @@ struct BootMapping {
     IOMapper *mapper;
     IOBufferMemoryDescriptor *memory;
     IODMACommand *command;
+#ifdef ORCHARD_CARD_WINDOW
+    uint32_t bar;
+    bool hostPage(uint64_t p) const {
+        constexpr uint64_t bytes=16u<<20;
+        return bar && !(bar%bytes) && p && !(p%page) && (p<bar || p>=bar+bytes);
+    }
+#endif
 };
 #ifdef ORCHARD_UPLOAD_WINDOW
 struct UploadViews {
@@ -252,6 +259,9 @@ bool QueueWindow<Words>::same(const Backing &b) {
     BootMapping now{};
     return live(b) && __atomic_load_n(&IOMapper::gSystem,__ATOMIC_ACQUIRE)==system_ &&
         owner_.mapping(b,now) && now.mapper==pin_.mapper && now.memory==pin_.memory &&
+#ifdef ORCHARD_CARD_WINDOW
+        now.bar==pin_.bar &&
+#endif
         now.command==pin_.command && !now.mapper->isInactive() && now.mapper->getPageSize()==page &&
         now.mapper->metaCast("AppleVTDDeviceMapper") && system_!=now.mapper &&
         __atomic_load_n(&IOMapper::gSystem,__ATOMIC_ACQUIRE)==system_ && live(b);
@@ -288,6 +298,9 @@ bool QueueWindow<Words>::pages(const Backing &b,bool first,bool firmwareOnly) {
         const auto addr=n<6 ? io[n] : fifo ? maps_.fifoIOVA : maps_.training[n-6];
         if (n<6 && addr!=(n==5 ? b.unload : b.load[n])) return false;
         const auto p=pin_.mapper->mapToPhysicalAddress(addr);
+#ifdef ORCHARD_CARD_WINDOW
+        if (!pin_.hostPage(p)) return false;
+#endif
         if (!p || p%page || pin_.mapper->mapToPhysicalAddress(addr+page-1)!=p+page-1) return false;
         auto &memory=*(n<6 ? pin_.memory : fifo ? held_.fifo : held_.data);
         const unsigned index=n<6 ? n : fifo ? 0 : n-6;
