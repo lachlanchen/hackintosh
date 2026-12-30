@@ -48,6 +48,17 @@ using Provider=GraphicsOwner;
 using Provider=ControllerOwner;
 #endif
 struct Host final : Provider {
+#ifdef ORCHARD_DEVICE_WINDOW
+    bool isolated=false,resetDevice=false;
+    void isolate(const Hold &h,frame::Grant g) override {
+        assert(!isolated && h.unit==Unit::sec2 && g.ticket==5);
+        isolated=true;
+    }
+    bool resetConfirmed(const Hold &h,frame::Grant g) const override {
+        assert(isolated && h.unit==Unit::sec2 && g.ticket==5);
+        return resetDevice;
+    }
+#endif
 #ifdef ORCHARD_UPLOAD_WINDOW
     bool aperture(const Hold &,frame::Grant,UploadViews &) override;
     bool owns(const Hold &,frame::Grant,const UploadViews &) override;

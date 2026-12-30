@@ -27,7 +27,7 @@ protected:
     ~FifoOwner() = default;
 };
 
-// Not linked to a boot profile. The page owner is supplied only by tests.
+// Not linked to a boot profile. Requires a pinned owner for both pages.
 class FifoPort final : public SchedulerPort {
 public:
     explicit FifoPort(FifoOwner &owner):owner_(owner) {}

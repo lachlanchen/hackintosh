@@ -1819,6 +1819,39 @@ and exercises a successful 24-step sequence in RAM. The original
 `ports-window` object still matches its earlier digest. No new MMIO,
 GPU power-up, kernel launch or CUDA result on the physical Surface.
 
+### Device-owned scheduler ports
+
+The isolated `device-window` target no longer accepts an externally
+implemented USERD provider or scheduler. The [two ports](../gpu/gp106/QueuePorts.inc)
+share one retained upload aperture, grant, DMA mapping and hardware clock
+sample source. The owner takes a full 4096-byte runlist snapshot between
+two stopped observations. The FIFO checks it separately against the live
+aperture before binding and submitting. A channel number, a run-queue
+index and a [physical PBDMA](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_fifo_gp106.h#L507-L569)
+are different: observe only the PBDMAs assigned to the graphics runlist
+in the pinned routing records. Check the [channel control](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_ccsr_gp106.h#L91-L161)
+and read back power, faults and context ownership before trusting progress.
+
+Device reads drain posted writes. They do not replace the GPU cache
+operations before publishing a PUT or the per-directory invalidation
+after unbinding. Confirm idle again before committing the runlist count.
+An ambiguous submission keeps its backing until a separate reset is
+confirmed. No reset or firmware reload is attempted by the scheduler.
+
+```sh
+bash scripts/build_gp106.sh device-window
+python3 -B tools/gp106_imports.py device-window "$DEVICE_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$NOUVEAU" "$GP106_FIRMWARE" --device "$GP106_HEADERS"
+```
+
+Two independent object builds matched. The earlier resident object kept
+its digest. The [device fixture](../tests/gp106_device_window.inc) handled
+55 rejected uploads, a 24-step host response sequence and 27 additional
+cases including a busy engine between the base and count words. These
+tests emulate device responses, not computation on a GTX. A trusted board
+owner, physically reserved VRAM, working boot firmware and a hardware
+submission are still required. No installed driver or EFI change.
+
 ### Training queue backing
 
 [QueueBacking](../gpu/gp106/QueueBacking.cpp) connects the saved-context

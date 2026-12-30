@@ -15,6 +15,9 @@
 #ifdef ORCHARD_UPLOAD_SYNC
 #include "UploadBarrier.hpp"
 #endif
+#ifdef ORCHARD_DEVICE_WINDOW
+#include "UserdWindow.hpp"
+#endif
 #include <IOKit/IOMapper.h>
 #include <IOKit/IOLib.h>
 
@@ -39,6 +42,9 @@ struct UploadViews {
 #ifdef ORCHARD_UPLOAD_SYNC
     // The FB MMU already has a pinned view in the SEC2 hold.
     channel::FifoPage cache;
+#ifdef ORCHARD_DEVICE_WINDOW
+    channel::FifoPage dma;
+#endif
 #endif
 };
 #ifndef ORCHARD_UPLOAD_SYNC
@@ -62,6 +68,12 @@ public:
     // and the final page-table invalidation. A CPU fence is not sufficient.
 #endif
     virtual bool synchronize(const Hold &,Grant,const UploadViews &,UploadSync)=0;
+#ifdef ORCHARD_DEVICE_WINDOW
+    // Retain all reservations, including the boot mappings, on failure.
+    // Silent hardware or a missing device is not confirmation of reset.
+    virtual void isolate(const Hold &,Grant)=0;
+    virtual bool resetConfirmed(const Hold &,Grant) const=0;
+#endif
 #endif
 protected:
     ~QueueOwner()=default;
@@ -130,7 +142,13 @@ private:
     template<class> friend class TrainingWindow;
     bool advanceRun(const Backing &,TrainingRun &,bool cancel);
 #ifdef ORCHARD_RESIDENT_WINDOW
+#ifdef ORCHARD_DEVICE_WINDOW
+    enum class Check { lease, running };
+    bool pinned(const Backing &b,const channel::Binding &id) { return resident(b,id,Check::lease); }
+    bool resident(const Backing &b,const channel::Binding &id,Check check=Check::running) {
+#else
     bool resident(const Backing &b,const channel::Binding &id) {
+#endif
         const auto &h=controller_.hold_;
         const auto &v=transfer_.views;
         auto liveLease=[&] {
@@ -144,6 +162,9 @@ private:
             controller_.last_=now.us;
             return true;
         };
+#ifdef ORCHARD_DEVICE_WINDOW
+        if (check==Check::lease) return liveLease();
+#endif
         return liveLease() && graphics_.resident(h,id,v.slot) && liveLease();
     }
 #endif
@@ -186,6 +207,11 @@ private:
         QueueWindow &q;
         const Backing &b;
         uint64_t started;
+#ifdef ORCHARD_DEVICE_WINDOW
+        const channel::Binding *liveId=nullptr;
+        uint32_t expected=0;
+        bool stopped=false;
+#endif
         bool active();
         bool read(uint32_t,uint32_t &);
         bool write(uint32_t,uint32_t);
@@ -196,6 +222,9 @@ private:
     bool select(const Backing &,uint32_t);
     bool visit(const Backing &,Region,Access);
     bool batch(const Backing &,const gr::Input &);
+#endif
+#ifdef ORCHARD_DEVICE_WINDOW
+#include "QueuePorts.inc"
 #endif
 
     bool fail() {

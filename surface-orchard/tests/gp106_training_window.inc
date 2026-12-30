@@ -12,11 +12,13 @@ using fixture::bus;
 using channel::QueueBacking;
 using channel::Action;
 #include "gp106_queue_ports.inc"
+#ifndef ORCHARD_DEVICE_WINDOW
 #include "gp106_registers.inc"
 #ifdef ORCHARD_UPLOAD_PORT
 #include "gp106_pinned.inc"
 #else
 #include "gp106_window.inc"
+#endif
 #endif
 }
 
@@ -43,11 +45,16 @@ static void checkContext() {
     assert(!r::context(0,cid,4096) && !r::context(0xbad02029,cid,group));
 }
 #endif
+#ifdef ORCHARD_DEVICE_WINDOW
+#include "gp106_device_window.inc"
+#endif
 static void verifyTrainingWindow(const Components &c) {
     using Worker=TrainingWindow<Bus>;
+#ifndef ORCHARD_DEVICE_WINDOW
     using Phase=Worker::State;
     using Run=orchard::pascal::TrainingRun;
     constexpr unsigned count=orchard::pascal::steps;
+#endif
     auto &bus=fixture::bus;
     const frame::Grant usable{1,5,{high,64*1024*1024-sizeof(Mirror)},64,1,1,0};
 #ifdef ORCHARD_UPLOAD_WINDOW
@@ -55,14 +62,20 @@ static void verifyTrainingWindow(const Components &c) {
 #else
     constexpr unsigned trials=14;
 #endif
-#ifdef ORCHARD_UPLOAD_PORT
+#ifdef ORCHARD_DEVICE_WINDOW
+    constexpr unsigned swaps=0;
+#elif defined(ORCHARD_UPLOAD_PORT)
     constexpr unsigned swaps=9;
 #else
     constexpr unsigned swaps=0;
 #endif
 #ifdef ORCHARD_RESIDENT_WINDOW
     checkContext();
+#ifdef ORCHARD_DEVICE_WINDOW
+    constexpr unsigned incidents=deviceCases;
+#else
     constexpr unsigned incidents=14;
+#endif
 #else
     constexpr unsigned incidents=0;
 #endif
@@ -97,6 +110,9 @@ static void verifyTrainingWindow(const Components &c) {
 #ifndef ORCHARD_UPLOAD_PORT
         if (!fault) trainingtest::checkWindows(*arena,usable,*in);
 #endif
+#ifdef ORCHARD_DEVICE_WINDOW
+        checkDevice<Worker>(t,*q,*in,trial ? trial-trials+1 : 0,data,fifo);
+#else
         trainingtest::driven=fault;
 #ifdef ORCHARD_UPLOAD_PORT
         orchard::pascal::route::Routes routes{};
@@ -226,8 +242,12 @@ static void verifyTrainingWindow(const Components &c) {
             assert(t.engine.unload(backing,a) && t.through(State::unloaded));
         }
         assert(bus.releases==1 && bus.fifo.releases==1 && !bus.boot.releases);
+#endif
     }
-#ifdef ORCHARD_UPLOAD_WINDOW
+#ifdef ORCHARD_DEVICE_WINDOW
+    std::printf("Device queues: %u transitions, %u upload refusals, 24 host responses. No GPU submission.\n",
+                incidents,trials-1);
+#elif defined(ORCHARD_UPLOAD_WINDOW)
     if (swaps) std::printf("Pinned ports: %u swapped views and changed lists refused before FIFO writes. Host only.\n",swaps);
     if (incidents) std::printf("Resident queue: %u faults after fetch isolated despite a correct reply. Host only.\n",incidents);
     std::printf("Upload: %u refusals, full PRAMIN comparison before 24 host responses. No GPU execution.\n",

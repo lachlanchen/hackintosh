@@ -167,6 +167,16 @@ bool FifoPort::perform(const Binding &id,const ChannelReading &r,ChannelCommand 
     uint32_t control;
     auto unchanged=[&]() {
         uint32_t observed;
+#ifdef ORCHARD_DEVICE_WINDOW
+        // An engine can become active after sample(), including after
+        // just the base half of a runlist commit. Never send the count
+        // on the strength of an older idle observation.
+        if (c.action==Action::bind || c.action==Action::start ||
+            c.action==Action::insert || c.action==Action::unbind) {
+            bool idle=false;
+            if (!timely(window) || !owner_.drain(id_,views_,idle) || !idle) return false;
+        }
+#endif
         return timely(window) && regs[(fifo::status(route_)-global)/4]==r.schedule &&
             timely(window) && regs[(preempt-global)/4]==r.preemption && timely(window) &&
             channelState(observed,control) && observed==r.instance && window.open(time_);

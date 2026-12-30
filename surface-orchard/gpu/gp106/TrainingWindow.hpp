@@ -21,8 +21,12 @@ class TrainingWindow final : private QueueWindow<Words>::Consumer
     using Turn=firmware::sec2boot::ControllerTurn;
 public:
     enum class State { fresh, running, retired, isolated, reset };
+#ifdef ORCHARD_DEVICE_WINDOW
+    explicit TrainingWindow(Window &window):window_(window) {}
+#else
     TrainingWindow(Window &window,channel::EngineOwner &mapping,channel::SchedulerPort &device)
         : window_(window),mapping_(mapping),device_(device) {}
+#endif
     TrainingWindow(const TrainingWindow &)=delete;
     TrainingWindow &operator=(const TrainingWindow &)=delete;
     ~TrainingWindow() {
@@ -49,12 +53,21 @@ private:
     // These constructors capture queue identity. Construct in-place only
     // when the saved context and its published mappings are immutable.
     struct Session {
+#ifdef ORCHARD_DEVICE_WINDOW
+        typename Window::Ports ports;
+        channel::UserdWindow mapping;
+        channel::FifoPort device;
+#endif
         channel::ScheduledEngine engine;
         channel::UserdPort port;
         channel::QueueControl control;
         TrainingRun run;
         static void *operator new(size_t,void *p) noexcept { return p; }
-#ifdef ORCHARD_RESIDENT_WINDOW
+#ifdef ORCHARD_DEVICE_WINDOW
+        Session(const Ready &v,TrainingWindow &self)
+            : ports(self.window_,self.backing_),mapping(ports,v.arena,v.grant,v.input),device(ports),
+              engine(v.queue,v.arena,v.grant,{v.input,v.base,v.layout,v.workspace,v.length,self},mapping,device),
+#elif defined(ORCHARD_RESIDENT_WINDOW)
         Session(const Ready &v,channel::EngineOwner &mapping,channel::SchedulerPort &device,
                 channel::EngineWatch &watch)
             : engine(v.queue,v.arena,v.grant,{v.input,v.base,v.layout,v.workspace,v.length,watch},mapping,device),
@@ -65,8 +78,10 @@ private:
               port(v.queue,engine),control(v.queue,port),run(control) {}
     };
     Window &window_;
+#ifndef ORCHARD_DEVICE_WINDOW
     channel::EngineOwner &mapping_;
     channel::SchedulerPort &device_;
+#endif
     Backing backing_{};
     State state_=State::fresh;
     bool busy_=false;
@@ -82,15 +97,24 @@ private:
                                    a.generation,a.ticket,v.grant.channel,window_.graphics_.fifoRoute(),{}};
         static_assert(sizeof(pins.entry)==sizeof(v.base.runlist));
         __builtin_memcpy(pins.entry,v.base.runlist,sizeof(pins.entry));
+#ifdef ORCHARD_DEVICE_WINDOW
+        if (a.generation!=v.grant.generation || a.ticket!=v.grant.ticket || !pins.sane()) return false;
+        session_=new (storage_) Session(v,*this);
+        return static_cast<channel::EngineOwner &>(session_->mapping).pin(pins) &&
+               static_cast<channel::SchedulerPort &>(session_->device).pin(pins);
+#else
         if (a.generation!=v.grant.generation || a.ticket!=v.grant.ticket ||
             !pins.sane() || !mapping_.pin(pins) || !device_.pin(pins)) return false;
 #endif
+#endif
+#ifndef ORCHARD_DEVICE_WINDOW
 #ifdef ORCHARD_RESIDENT_WINDOW
         session_=new (storage_) Session(v,mapping_,device_,*this);
 #else
         session_=new (storage_) Session(v,mapping_,device_);
 #endif
         return true;
+#endif
     }
     bool isolate() {
         state_=State::isolated;

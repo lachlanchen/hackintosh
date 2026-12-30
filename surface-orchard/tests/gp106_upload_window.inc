@@ -10,6 +10,12 @@ static constexpr unsigned uploadCases=56;
 static constexpr unsigned uploadCases=35;
 #endif
 static struct Vram {
+#ifdef ORCHARD_DEVICE_WINDOW
+    alignas(4096) uint32_t dma[1024];
+    bool scheduling;
+    unsigned route,stage,commands,pending,inflight,denied;
+    void execute();
+#endif
     alignas(4096) uint32_t control[1024],slot[1024],window[pr::span/4];
     static constexpr unsigned index=pr::selector%4096/4;
     std::vector<uint8_t> ram,expected;
@@ -76,6 +82,11 @@ static struct Vram {
         drained=false;
         std::memset(control,0,sizeof(control));
         std::memset(slot,0,sizeof(slot));
+#ifdef ORCHARD_DEVICE_WINDOW
+        std::memset(dma,0,sizeof(dma));
+        scheduling=false;
+        route=stage=commands=pending=inflight=denied=0;
+#endif
         fault=error;
         nested=&q;
         cancel=&engine;
@@ -92,6 +103,9 @@ bool Host::aperture(const Hold &h,frame::Grant g,UploadViews &v) {
        {ap.window,pr::data,pr::span},g.generation,g.ticket
 #ifdef ORCHARD_UPLOAD_SYNC
        ,{ap.cache,0x70000,4096}
+#ifdef ORCHARD_DEVICE_WINDOW
+       ,{ap.dma,0x3000,4096}
+#endif
 #endif
     };
     switch (ap.fault) {
@@ -135,6 +149,10 @@ bool Host::owns(const Hold &h,frame::Grant g,const UploadViews &v) {
     assert(v.cache.words==ap.cache);
 #endif
     ap.map();
+#ifdef ORCHARD_DEVICE_WINDOW
+    assert(v.dma.words==ap.dma);
+    if (ap.scheduling) ap.execute();
+#endif
     if (++ap.ops==23) {
         switch (ap.fault) {
         case 21: return false;
@@ -152,6 +170,25 @@ bool Host::synchronize(const Hold &h,frame::Grant g,const UploadViews &v,UploadS
 #ifdef ORCHARD_UPLOAD_SYNC
     assert(ap.sequence==(action==UploadSync::visibility ? 12u : 4u));
     ap.sequence=0;
+#endif
+#ifdef ORCHARD_DEVICE_WINDOW
+    if (ap.scheduling) {
+        if (action==UploadSync::drain) {
+            assert(!ap.slot[2] && !(ap.slot[3]&1));
+            ap.drained=true;
+        } else if (action==UploadSync::visibility) {
+            if (ap.active) {
+                assert(ap.stage==3 && ap.slot[2] && (ap.slot[3]&1));
+                ++ap.inflight;
+            } else assert(!ap.slot[2] && !(ap.slot[3]&1));
+        } else {
+            assert(action==UploadSync::invalidate && !ap.active &&
+                   !ap.slot[2] && !(ap.slot[3]&1) && ap.finishes==1);
+            ++ap.finishes;
+        }
+        if (ap.denied==unsigned(action)+1) return false;
+        return true;
+    }
 #endif
     if (action==UploadSync::drain) {
         ap.drained=true;

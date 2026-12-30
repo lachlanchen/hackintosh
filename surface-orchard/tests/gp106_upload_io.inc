@@ -5,7 +5,12 @@ bool Host::cacheIO(Page p,uint32_t offset,bool write,uint32_t &word) {
     const unsigned error=ap.fault;
     auto &n=ap.sequence;
     if (p.words==fb) {
-        assert(p.exact(0x100000) && !ap.active && ap.visible==2 && !ap.finishes);
+        assert(p.exact(0x100000) && !ap.active && ap.visible==2);
+#ifdef ORCHARD_DEVICE_WINDOW
+        assert(ap.finishes==(ap.scheduling ? 1u : 0u));
+#else
+        assert(!ap.finishes);
+#endif
         if (n==0 || n==3) {
             assert(!write && offset==0xc80);
             if (error==49) { word=UINT32_MAX; return true; }

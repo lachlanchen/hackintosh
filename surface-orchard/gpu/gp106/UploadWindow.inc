@@ -46,6 +46,11 @@ bool QueueWindow<Words>::startUpload(const Backing &b,const gr::Input &in) {
     if (!v.cache.exact(barrier::flush::base) || !disjoint(v.cache.words,page) ||
         v.cache.words==v.slot.words || v.cache.words==v.selector.words ||
         !apart(v.data.words,p::span,v.cache.words,page)) return false;
+#ifdef ORCHARD_DEVICE_WINDOW
+    if (!v.dma.exact(copy::status::dmaPage) || !disjoint(v.dma.words,page) ||
+        v.dma.words==v.slot.words || v.dma.words==v.selector.words || v.dma.words==v.cache.words ||
+        !apart(v.data.words,p::span,v.dma.words,page)) return false;
+#endif
 #endif
     t.instance=s.instanceVram;
     t.userd=s.userdPoolVram+s.channel*channel::userdBytes;
@@ -87,6 +92,14 @@ bool QueueWindow<Words>::selected() const {
 #ifdef ORCHARD_UPLOAD_SYNC
 template<class Words>
 bool QueueWindow<Words>::BarrierIO::active() {
+#ifdef ORCHARD_DEVICE_WINDOW
+    if (liveId) {
+        bool idle=false;
+        return q.observed(b,*liveId,idle,stopped,expected) &&
+            (stopped || q.graphics_.resident(q.controller_.hold_,*liveId,q.transfer_.views.slot)) &&
+            q.controller_.last_>=started && q.controller_.last_-started<barrier::budgetUs;
+    }
+#endif
     return q.same(b) && q.uploadHeld(b) && q.controller_.last_>=started &&
         q.controller_.last_-started<barrier::budgetUs && q.selected();
 }
@@ -104,7 +117,13 @@ template<class Words>
 bool QueueWindow<Words>::BarrierIO::write(uint32_t address,uint32_t value) {
     const bool mmu=address==barrier::pdb || address==barrier::command;
     if (mmu) {
+#ifdef ORCHARD_DEVICE_WINDOW
+        const bool allowed=liveId ? stopped && !expected && liveId->root==q.maps_.training[vm::root] :
+                                     q.transfer_.stage==Stage::finish && !q.transfer_.selector;
+        if (!allowed ||
+#else
         if (q.transfer_.selector || q.transfer_.stage!=Stage::finish ||
+#endif
             (address==barrier::pdb ? value!=barrier::directory(q.maps_.training[vm::root])
                                    : value!=barrier::allVA)) return false;
     } else if (value!=barrier::flush::request ||

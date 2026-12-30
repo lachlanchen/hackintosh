@@ -12,6 +12,12 @@
 #ifdef ORCHARD_RESIDENT_WINDOW
 #include "Resident.hpp"
 #endif
+#ifdef ORCHARD_DEVICE_WINDOW
+#include "CopyStatus.hpp"
+#ifndef ORCHARD_RESIDENT_WINDOW
+#error "The queue owner requires in-flight context checks"
+#endif
+#endif
 
 namespace orchard::pascal::frame::acr {
 struct ContextViews {
@@ -60,6 +66,58 @@ public:
 #ifdef ORCHARD_UPLOAD_PORT
     Page fifoPage() const { return views_.pages[1]; }
     uint32_t fifoRoute() const { return list_; }
+#ifdef ORCHARD_DEVICE_WINDOW
+    uint32_t runQueues() const {
+        // Run-queue indices are relative to this runlist. The mask
+        // recovered from PBDMA_MAP instead names physical PBDMAs.
+        return (1u<<__builtin_popcount(dmaMask_))-1;
+    }
+    bool observe(const Hold &h,const channel::Binding &id,const Page &slot,const Page &dma,
+                 bool &idle,bool requireStopped) const {
+        namespace r=channel::resident;
+        namespace f=channel::fifo;
+        namespace s=copy::status;
+        if (!channel() || !dmaMask_ || (dmaMask_>>s::queues) || list_>=f::lists ||
+            engine_<s::engine(0) || engine_>s::engine(s::engines-1) || (engine_%8) ||
+            id.channel>=f::channels || id.runQueue>1 || !(runQueues()&(1u<<id.runQueue)) ||
+            id.target!=channel::Target::video || id.bindWord()==UINT32_MAX ||
+            !slot.exact(f::slotPage(id.channel)) || !dma.exact(s::dmaPage) ||
+            !owner_.stable(h,g_.views_) || !channel()) return false;
+        const auto *mc=views_.pages[0].words,*fifo=views_.pages[1].words,*gr=views_.pages[2].words;
+        const auto *ccsr=slot.words+f::slot(id.channel)%page/4;
+        // A same-device BAR0 read drains posted PCI writes. Cache and
+        // TLB maintenance are separate operations in the aperture owner.
+        auto sample=[&]() {
+            s::Enables power{mc[s::mcEnable/4],mc[s::mcPb/4]};
+            if (!power.valid() || !(power.mc&0x1000) || (power.pb&dmaMask_)!=dmaMask_) return false;
+            const uint32_t bound=ccsr[0],control=ccsr[1];
+            if ((bound && bound!=id.bindWord()) || !f::channelState(control,control&1) ||
+                (!bound && (control&1))) return false;
+            const uint32_t engine=fifo[engine_%page/4],work=gr[busy%page/4];
+            if (!r::context(engine,id.channel,id.group) || !mmio::readable(work)) return false;
+            if (r::executing(engine,work) || (engine&0xe000) || (control&0x10000002)) idle=false;
+            for (unsigned i=0;i<s::queues;++i) {
+                if (!(dmaMask_&(1u<<i))) continue;
+                const uint32_t raw=dma.words[s::dma(i)%page/4];
+                if ((raw&0xe0000000) || !r::context(raw,id.channel,id.group)) return false;
+                if (raw&0xe000) idle=false;
+            }
+            const uint32_t ctx=g_.views_.fecs.words[Window::current/4];
+            if (ctx && ctx!=(id.instance>>12) && ctx!=id.bindWord()) return false;
+            if (ctx>>31) idle=false;
+            if (requireStopped && (bound || !idle ||
+                !f::complete(fifo[f::preempt%page/4]) ||
+                !f::complete(fifo[f::status(list_)%page/4]))) return false;
+            return !(fifo[r::interrupt%page/4]&~r::runlistEvent) &&
+                !fifo[r::mmu%page/4] && !fifo[r::pbdma%page/4] && !gr[r::graphics%page/4];
+        };
+        idle=true;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (!sample()) return false;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        return sample() && owner_.stable(h,g_.views_) && channel();
+    }
+#endif
 #ifdef ORCHARD_RESIDENT_WINDOW
     bool resident(const Hold &hold,const channel::Binding &id,const Page &slot) const {
         namespace r=channel::resident;
@@ -136,6 +194,9 @@ private:
     uint32_t engine_=0,saved_=0;
 #ifdef ORCHARD_UPLOAD_WINDOW
     uint32_t list_=0;
+#ifdef ORCHARD_DEVICE_WINDOW
+    uint32_t dmaMask_=0;
+#endif
 #endif
     unsigned gates_=0,waits_=0;
     bool pending_=false,cleared_=false,restored_=false;
@@ -204,6 +265,9 @@ bool BoundWindow<Words>::start(const Hold &h) {
 #ifdef ORCHARD_UPLOAD_WINDOW
     if (routes.graphics.list>=channel::fifo::lists) return false;
     list_=routes.graphics.list;
+#ifdef ORCHARD_DEVICE_WINDOW
+    dmaMask_=routes.graphics.queueMask;
+#endif
 #endif
     plan_=*v.plan;
     gr::Workspace w{};
