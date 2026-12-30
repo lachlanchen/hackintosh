@@ -14,6 +14,10 @@ from verify_native_imports import check_personalities, verify
 
 SOURCE_INFO = "f2bd080413936c2798f4c7751071829dc0b2157a78b94a0249c5ba426103ac45"
 POLICY = dict(mapped=True,clock=True,fusion=True,roles=True)
+REPEAT_SYMBOLS = {
+    "__ZN20MarvellW8897MlanHost10repeatPeerEPNS_7ContextERK25orchard_peer_registrationPK19orchard_follow_plan",
+    "__ZNK20OrchardPeerInterface16pendingSelectionERK16OrchardPeerSetup",
+}
 FOLLOW_SYMBOLS = {
     "_orchard_follow_apply", "_orchard_follow_sample",
     "__ZN20MarvellW8897MlanHost10invitePeerEPNS_7ContextERK25orchard_peer_registrationyyR21orchard_follow_source",
@@ -25,7 +29,7 @@ FOLLOW_SYMBOLS = {
 
 def check_bind_symbols(symbols, *, relay, bind_guard, hotspot=False, late_notice=False, tx_yield=False,
                        child_id=False, flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False,
-                       try_entry=False, tx_drain=False, try_publish=False, try_session=False, rx_quality=False, rx_info=False, tx_overlap=False, peer_intent=False, peer_latch=False, peer_follow=False):
+                       try_entry=False, tx_drain=False, try_publish=False, try_session=False, rx_quality=False, rx_info=False, tx_overlap=False, peer_intent=False, peer_latch=False, peer_follow=False, peer_repeat=False):
     # The property name is shared. Verify the owning worker and the in-gate
     # callback are from the same variant, not just the marker in the plist.
     old = "__ZN15OrchardPeerPort14bindRegisteredERj"
@@ -59,6 +63,9 @@ def check_bind_symbols(symbols, *, relay, bind_guard, hotspot=False, late_notice
     require(not peer_intent or tx_overlap, "Apple sync demand requires overlapping TX")
     require(not peer_latch or peer_intent, "Paired clock requires sync demand")
     require(not peer_follow or peer_latch, "Follow requires paired firmware clocks")
+    require(not peer_repeat or peer_follow, "Repeat requires the direct follower")
+    require(REPEAT_SYMBOLS.intersection(symbols)==(REPEAT_SYMBOLS if peer_repeat else set()),
+            "Mismatched pending peer check")
     require(FOLLOW_SYMBOLS.intersection(symbols)==(FOLLOW_SYMBOLS if peer_follow else set()),
             "Mismatched typed follower")
     latches={"_orchard_latch_reply", "_orchard_latch_query"}
@@ -124,7 +131,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
           peer_subtype=False,controller_peer=False,standby=False,demand=False,idle_query=False,setup=False,
           peer_start=False,late=False,home_receipts=False,single_visit=False,steady=False,relay=False,
           bind_guard=False,hotspot=False,late_notice=False,tx_yield=False,child_id=False,wake=False,join=False,
-          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False, try_publish=False, try_session=False, rx_quality=False, rx_info=False, tx_overlap=False, peer_intent=False, peer_latch=False, peer_follow=False):
+          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False, try_publish=False, try_session=False, rx_quality=False, rx_info=False, tx_overlap=False, peer_intent=False, peer_latch=False, peer_follow=False, peer_repeat=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -173,6 +180,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not peer_intent or tx_overlap,"Use --tx-overlap for --peer-intent")
     require(not peer_latch or peer_intent,"Use --peer-intent for --peer-latch")
     require(not peer_follow or peer_latch,"Use --peer-latch for --peer-follow")
+    require(not peer_repeat or peer_follow,"Use --peer-follow for --peer-repeat")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
@@ -185,7 +193,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
               relay=relay,bind_guard=bind_guard,hotspot=hotspot,late_notice=late_notice,tx_yield=tx_yield,
               child_id=child_id,wake=wake,join=join,flow=flow,reply=reply,burst=burst,tx_receipt=tx_receipt,
               rx_envelope=rx_envelope,try_entry=try_entry,tx_drain=tx_drain,
-              try_publish=try_publish,try_session=try_session,rx_quality=rx_quality,rx_info=rx_info,tx_overlap=tx_overlap,peer_intent=peer_intent,peer_latch=peer_latch,peer_follow=peer_follow)
+              try_publish=try_publish,try_session=try_session,rx_quality=rx_quality,rx_info=rx_info,tx_overlap=tx_overlap,peer_intent=peer_intent,peer_latch=peer_latch,peer_follow=peer_follow,peer_repeat=peer_repeat)
         binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map,
                       controller_peer=controller_peer,try_entry=try_entry)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
@@ -210,7 +218,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
         check_bind_symbols(final.symbols, relay=relay, bind_guard=bind_guard, hotspot=hotspot,
                            late_notice=late_notice,tx_yield=tx_yield,child_id=child_id,flow=flow,reply=reply,
                            burst=burst,tx_receipt=tx_receipt,rx_envelope=rx_envelope,try_entry=try_entry,tx_drain=tx_drain,
-                           try_publish=try_publish,try_session=try_session,rx_quality=rx_quality,rx_info=rx_info,tx_overlap=tx_overlap,peer_intent=peer_intent,peer_latch=peer_latch,peer_follow=peer_follow)
+                           try_publish=try_publish,try_session=try_session,rx_quality=rx_quality,rx_info=rx_info,tx_overlap=tx_overlap,peer_intent=peer_intent,peer_latch=peer_latch,peer_follow=peer_follow,peer_repeat=peer_repeat)
         print("Peer marker plist:",sha256(info).hexdigest())
         print("Peer build UUID:",str(UUID(bytes=uuid(final))).upper())
         prefix="station-map." if channel_map else "station-policy." if policy else "station-ac." if independent else "peer-device."
@@ -274,7 +282,9 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             prefix="station-peer-entry."
         if tx_drain:
             prefix="station-tx-drain."
-        if peer_follow:
+        if peer_repeat:
+            prefix="station-peer-repeat."
+        elif peer_follow:
             prefix="station-peer-follow."
         elif peer_latch:
             prefix="station-peer-latch."
@@ -354,6 +364,7 @@ if __name__=="__main__":
     parser.add_argument("--rx-info", action="store_true", help="Check complete radio headers on peer data")
     parser.add_argument("--peer-intent", action="store_true", help="Wait for Apple sync demand on an already joined station")
     parser.add_argument("--peer-latch", action="store_true", help="Bracket a peer receipt with station and secondary firmware times")
+    parser.add_argument("--peer-repeat", action="store_true", help="Retain an identical, still-pending Apple master selection")
     parser.add_argument("--peer-follow", action="store_true", help="Accept an Apple election for a directly measured peer")
     parser.add_argument("--tx-overlap", action="store_true", help="Retain the second frame through a concurrent first post")
     parser.add_argument("--child-id", action="store_true",
@@ -370,4 +381,4 @@ if __name__=="__main__":
           tx_yield=opts.tx_yield,child_id=opts.child_id,wake=opts.wake,join=opts.join,flow=opts.flow,
           reply=opts.reply,burst=opts.burst,tx_receipt=opts.tx_receipt,rx_envelope=opts.rx_envelope,
           try_entry=opts.try_entry,tx_drain=opts.tx_drain,try_publish=opts.try_publish,try_session=opts.try_session,
-          rx_quality=opts.rx_quality,rx_info=opts.rx_info,tx_overlap=opts.tx_overlap,peer_intent=opts.peer_intent,peer_latch=opts.peer_latch,peer_follow=opts.peer_follow)
+          rx_quality=opts.rx_quality,rx_info=opts.rx_info,tx_overlap=opts.tx_overlap,peer_intent=opts.peer_intent,peer_latch=opts.peer_latch,peer_follow=opts.peer_follow,peer_repeat=opts.peer_repeat)

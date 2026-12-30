@@ -168,6 +168,9 @@ bool OrchardPeerOwner::attachPeer(MarvellW8897Controller *controller,uint64_t to
     callbacks.idle=idleStandby;
 #ifdef ORCHARD_PEER_FOLLOW
     callbacks.selectPeer=MarvellW8897MlanHost::selectPeer;
+#ifdef ORCHARD_PEER_REPEAT
+    callbacks.repeatPeer=MarvellW8897MlanHost::repeatPeer;
+#endif
 #endif
 #endif
 #endif

@@ -38,6 +38,12 @@ device configuration and tests [direct Apple peer timing](docs/NATIVE-WIFI.md#fo
 on an already joined station. The GTX status reader is unchanged.
 This is not a CUDA driver, a verified transfer or a required restart.
 
+Two newer source changes are not installed by Signal: the
+[AirDrop radio candidate](docs/NATIVE-WIFI.md#repeated-master-selection)
+preserves an identical pending peer selection, and the
+[GTX context check](gpu/gp106/InstanceWindow.inc) rejects changed GPU page
+tables before handing off a saved context. Neither is a hardware success claim.
+
 **December 30: [Carry](docs/FUSION.md#carry).** For the preceding optional
 Marvell trial, use `configfile /carry.cfg` at Kingston GRUB, with no
 second key. For daily use, stay on normal macOS. Carry keeps Wave as

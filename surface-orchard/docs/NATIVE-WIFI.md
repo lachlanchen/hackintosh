@@ -2831,6 +2831,46 @@ one short interval, not sustained advertising, AirDrop delivery or
 Universal Clipboard. The real Marvell BSS clock, Apple election and
 both directions of a transfer still need separate observations.
 
+#### Repeated master selection
+
+The optional private build switch `--peer-repeat` (requires
+`--peer-follow`) fixes a case between selecting a master and the MLAN
+worker taking that selection. Previously, a second valid SET 134 stopped
+the pending worker even when it named the same peer with identical settings.
+The [gate](../radio/peer/PeerSetupMethods.inc) now asks the
+[radio](../radio/peer/PeerRenew.inc) whether the exact source, mode, channel,
+period and slot sequence are still pending in the same registration and time
+window. A duplicate does not re-arm the radio, extend the deadline or report
+sync enabled. If the worker acquired it or the window expired, the repeat
+gets "not ready" without cancelling or reviving it. A changed selection
+still retires the old one. This is not a
+change to the installed radio, the Signal USB entry or normal startup.
+
+The [driver fixture](../tests/peer_management.inc) repeats the selection
+three times, changes source and timing fields, injects an expired clock
+and an intervening worker acquisition. It exercises selection both inside
+and after the Apple input callback. It also checks that a different mode on
+the same master retires the old plan. The full radio test then uses the
+ordinary receive and transmit rings; it does not call an iPad or require one.
+The thread and address/undefined-behavior sanitizer runs both passed.
+The two 24G720 kext executables matched byte-for-byte
+(SHA-256 `5cdda48a8700e361e6e37c6a56a377f26342e3f44c270b6ce8b261da633a75ad`).
+
+For a physical transfer, `./orchard share-test airdrop --round-trip`
+distinguishes a service-reported cancellation, connection error, transport
+timeout and missing callback. No peer names or error payloads are logged.
+A cancellation does not identify which side cancelled. A completed panel
+alone never passes the receipt test. No physical file receipt or clipboard
+paste has been established by these changes.
+
+On the December 30 plain boot, `./orchard wifi-link --https --sustain`
+returned HTTP 200 through Marvell on all six samples over two minutes
+on channel 36, with the same join and the independent default route
+unchanged. No verified Marvell AWDL interface. The HCI transport was
+connected but Apple's x86_64 `bluetoothd` failed strict signature
+verification; no current-boot bus error appeared in the checked reports.
+No peer or GPU trial was started. This was not a hotspot test.
+
 ### Overlapping peer output
 
 Optional private build: add `--tx-overlap` to the Wave build switches.

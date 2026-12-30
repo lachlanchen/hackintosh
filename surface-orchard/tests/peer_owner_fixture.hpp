@@ -261,6 +261,9 @@ struct OrchardPeerCallbacks {
 #ifdef ORCHARD_PEER_FOLLOW
     bool (*selectPeer)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
                        const orchard_follow_plan *)=nullptr;
+#ifdef ORCHARD_PEER_REPEAT
+    decltype(selectPeer) repeatPeer=nullptr;
+#endif
 #endif
 #endif
 #endif

@@ -68,6 +68,12 @@ void acceptedPeer(Context *host,const orchard_peer_registration &initial) {
 #endif
 #ifdef ORCHARD_PEER_IDLE_QUERY
 #ifdef ORCHARD_PEER_FOLLOW
+#ifdef ORCHARD_PEER_REPEAT
+bool repeatPeer(Context *,const orchard_peer_registration &,const orchard_follow_plan *) {
+    assert(false && "no pending election in owner-only fixture");
+    return false;
+}
+#endif
 bool selectPeer(Context *,const orchard_peer_registration &,const orchard_follow_plan *) {
     assert(false && "no MAC-layer measurement in owner-only fixture");
     return false;

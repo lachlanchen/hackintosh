@@ -55,6 +55,9 @@ bool peerSyncIdle(Context *,const orchard_peer_registration &);
 uint32_t followHistory(Context *,uint64_t);
 bool invitePeer(Context *,const orchard_peer_registration &,uint64_t,uint64_t,orchard_follow_source &);
 bool selectPeer(Context *,const orchard_peer_registration &,const orchard_follow_plan *);
+#ifdef ORCHARD_PEER_REPEAT
+bool repeatPeer(Context *,const orchard_peer_registration &,const orchard_follow_plan *);
+#endif
 #endif
 #endif
 bool renewPeer(Context *,uint64_t,uint64_t);

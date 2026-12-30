@@ -57,7 +57,7 @@ class PeerLayoutTests(unittest.TestCase):
             check(None, None, None, child_id=True)
 
     def test_linked_bind_variants_must_not_mix(self):
-        from build_peer_device import check_bind_symbols, FOLLOW_SYMBOLS
+        from build_peer_device import check_bind_symbols, FOLLOW_SYMBOLS, REPEAT_SYMBOLS
         legacy = ("__ZN15OrchardPeerPort14bindRegisteredERj", "__ZN15OrchardPeerPort5gatedENS_4StepE")
         guarded = (legacy[0]+"20OrchardPeerBindCheck", legacy[1]+"PK20OrchardPeerBindCheck",
                    "__ZNK15OrchardPeerPort9sameChildEP7__ifnet",
@@ -152,6 +152,15 @@ class PeerLayoutTests(unittest.TestCase):
                 check_bind_symbols(asked | latches, peer_latch=True, **sync)
                 follower = asked | latches | FOLLOW_SYMBOLS
                 check_bind_symbols(follower, peer_latch=True, peer_follow=True, **sync)
+                both = dict(sync, peer_latch=True, peer_follow=True)
+                check_bind_symbols(follower | REPEAT_SYMBOLS, peer_repeat=True, **both)
+                for symbol in REPEAT_SYMBOLS:
+                    with self.assertRaisesRegex(ValueError, "Mismatched pending peer"):
+                        check_bind_symbols(follower | {symbol}, peer_repeat=True, **both)
+                    with self.assertRaisesRegex(ValueError, "Mismatched pending peer"):
+                        check_bind_symbols(follower | {symbol}, **both)
+                with self.assertRaisesRegex(ValueError, "Repeat requires the direct follower"):
+                    check_bind_symbols(asked | latches, peer_repeat=True, peer_latch=True, **sync)
                 for symbol in FOLLOW_SYMBOLS:
                     with self.assertRaisesRegex(ValueError, "Mismatched typed follower"):
                         check_bind_symbols(follower-{symbol}, peer_latch=True, peer_follow=True, **sync)

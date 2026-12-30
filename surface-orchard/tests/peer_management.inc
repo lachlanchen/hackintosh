@@ -151,6 +151,46 @@ static void selectDirect(OrchardPeerInterface &iface,bool reentry) {
            f.plan.mode==1 && f.plan.source.probe==renew.token && f.plan.source.confirmed_ns==s.confirmed_ns &&
            !memcmp(f.plan.source.master,s.peer.remote,6));
     const auto saved=f.plan;
+#ifdef ORCHARD_PEER_REPEAT
+    auto &h=path->host;
+    const auto history=f.history;
+    const auto check=[&](const orchard_follow_plan &plan) {
+        return Host::repeatPeer(&h,h.peerProbe.result,&plan);
+    };
+    assert(check(saved));
+    for (unsigned i=0;i<12;++i) {
+        auto other=saved;
+        if (!i) ++other.source.probe;
+        else if (i==1) ++other.source.confirmed_ns;
+        else if (i==2) ++other.mode;
+        else if (i==3) ++other.period;
+        else if (i==4) ++other.channel;
+        else if (i==5) other.slots[15]^=1;
+        else other.source.master[i-6]^=1;
+        assert(!check(other));
+    }
+    const auto stamp=Host::clockNs;
+    Host::clockNs=saved.source.confirmed_ns+16384000;
+    assert(!check(saved));
+    assert(iface.setAWDL_SYNC_STATE(&next)==kIOReturnNotReady && f.state==OrchardFollowReady);
+    Host::clockNs=saved.source.confirmed_ns-1;
+    assert(!check(saved));
+    Host::clockNs=stamp;
+    assert(orchard_follow_advance(&f,OrchardFollowReady,OrchardFollowTaken));
+    assert(iface.setAWDL_SYNC_STATE(&next)==kIOReturnNotReady && f.state==OrchardFollowTaken &&
+           !f.resumes && !renew.change.phase && !renew.publication.state);
+    // Undo only the fixture's injected acquisition. The real worker owns
+    // the next transition and must still exercise the entire data path.
+    assert(orchard_follow_advance(&f,OrchardFollowTaken,OrchardFollowReady));
+    ++h.linkGeneration;
+    assert(!check(saved));
+    --h.linkGeneration;
+    for (unsigned i=0;i<3;++i) {
+        assert(iface.setAWDL_SYNC_STATE(&next)==kIOReturnSuccess);
+        assert(f.state==OrchardFollowReady && !memcmp(&saved,&f.plan,sizeof(saved)) &&
+               f.history==history && !f.resumes && !renew.change.phase && !renew.publication.state);
+    }
+#endif
     assert(iface.setAWDL_SYNC_ENABLED(&enable)==kIOReturnNotReady &&
            !memcmp(&saved,&f.plan,sizeof(saved)));
     assert(iface.getAWDL_SYNC_ENABLED(&enable)==kIOReturnSuccess && !enable.enabled);
@@ -233,6 +273,12 @@ extern "C" void peer_handoff_management(t_u64 stamp,int mode,const t_u8 *fields)
         auto &iface=*path->port().peer;
         selectDirect(iface,false);
         if (s.samples[1].timing.counter==3) {
+#ifdef ORCHARD_PEER_REPEAT
+            apple80211_awdl_sync_state changed{1,1,{},{},2,0};
+            memcpy(changed.master,s.peer.remote,6);
+            assert(iface.setAWDL_SYNC_STATE(&changed)==kIOReturnSuccess);
+            assert(s.follow.state==OrchardFollowClosed && !s.follow.resumes);
+#endif
             apple80211_awdl_sync_enabled disable{};
             assert(iface.setAWDL_SYNC_ENABLED(&disable)==kIOReturnSuccess);
             assert(s.follow.state==OrchardFollowClosed);

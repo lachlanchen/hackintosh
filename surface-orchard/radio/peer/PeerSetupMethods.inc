@@ -5,6 +5,13 @@ private:
     friend class OrchardPeerOwner;
     orchard_follow_source invited{};
     bool nominated=false;
+#ifdef ORCHARD_PEER_REPEAT
+    __attribute__((noinline)) bool pendingSelection(const OrchardPeerSetup &next) const {
+        orchard_follow_plan plan{};
+        return ops.repeatPeer && ops.host && next.plan(invited,plan) &&
+            ops.repeatPeer(ops.host,binding,&plan);
+    }
+#endif
     __attribute__((noinline)) bool nominate() {
         orchard_follow_plan plan{};
         return ops.selectPeer && ops.host && setup.plan(invited,plan) &&
@@ -101,6 +108,14 @@ private:
         }
 #ifdef ORCHARD_PEER_FOLLOW
         if (nominated) {
+#ifdef ORCHARD_PEER_REPEAT
+            // SET 134 can change only the selected source and mode. A
+            // negative observation is not an instruction to cancel the
+            // worker: it may have acquired the plan during the check.
+            if (command==134 && next.selected.probe && next.mode==setup.mode)
+                return pendingSelection(next) && !__builtin_memcmp(r,&copy,span)
+                    ? kIOReturnSuccess : kIOReturnNotReady;
+#endif
             if (ops.selectPeer && ops.host) (void)ops.selectPeer(ops.host,binding,nullptr);
             nominated=false;
             invited={};

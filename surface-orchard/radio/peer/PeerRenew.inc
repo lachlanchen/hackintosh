@@ -531,6 +531,32 @@ bool invitePeer(Context *host,const orchard_peer_registration &initial,uint64_t 
     return true;
 }
 
+#ifdef ORCHARD_PEER_REPEAT
+// The gate published plan once. The worker may take or close it, but
+// neither side can rewrite it. A repeat never offers, wakes or extends it.
+bool repeatPeer(Context *host,const orchard_peer_registration &initial,const orchard_follow_plan *v) {
+    if (!host || !v || !peerSyncIdle(host,initial)) return false;
+    const auto &p=host->peerRenew;
+    const auto &s=p.prediction;
+    const auto &f=s.follow;
+    const auto waiting=[&] {
+        const auto phase=__atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE);
+        return (phase==OrchardPredictDelivering || phase==OrchardPredictReading ||
+                phase==OrchardPredictWaiting) &&
+            __atomic_load_n(&f.state,__ATOMIC_ACQUIRE)==OrchardFollowReady;
+    };
+    if (!waiting()) return false;
+    const auto &saved=f.plan;
+    if (v->source.probe!=saved.source.probe || v->source.confirmed_ns!=saved.source.confirmed_ns ||
+        __builtin_memcmp(v->source.master,saved.source.master,sizeof(saved.source.master)) ||
+        v->mode!=saved.mode || v->period!=saved.period || v->channel!=saved.channel ||
+        __builtin_memcmp(v->slots,saved.slots,sizeof(saved.slots))) return false;
+    t_u64 now=0;
+    return peerSyncIdle(host,initial) && bootTimeCallback(nullptr,&now)==MLAN_STATUS_SUCCESS &&
+        orchard_follow_valid(&f,&p.result,v,now) && waiting();
+}
+#endif
+
 bool selectPeer(Context *host,const orchard_peer_registration &initial,const orchard_follow_plan *v) {
     if (!host || !samePeerPair(host,initial)) return false;
     auto &fresh=host->peerRenew;
