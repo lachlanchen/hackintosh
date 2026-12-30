@@ -1881,6 +1881,51 @@ power and memory leases, trusted firmware and board state, live controller
 and GR observations, interrupt handling and recovery. The object is not
 in any boot profile.
 
+### First context through the card aperture
+
+The separate `instance-window` object replaces the first-context
+memory callbacks in `CardOwner` with operations on its retained
+PCI mappings. A previously verified firmware boot, live board owner and
+exclusive VRAM grant are still prerequisites; this build provides none
+of them. Do not add it to an OpenCore payload or call it on a live card
+from the capture, capacity or status drivers.
+
+The context sequence follows the distinction in
+[Nouveau's first context](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/ctxgf100.c#L1433-L1553)
+between the initial scratch header and the context saved at offset
+0x80000. The [card code](../gpu/gp106/InstanceWindow.inc) writes the
+temporary tree before exposing the instance, then compares two reads
+before FECS bind. Invalidate only its video-memory PDB
+([GP106 aperture encodings](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_fb_gp106.h)).
+The training driver's later host-memory PDB still uses the system
+aperture. The first owner checks the context, channel slot, selector,
+device and monotonically increasing time around each transfer. After a
+WFI save and FECS detach, read the saved context twice with a visibility
+barrier, then clear and read back the instance pointer.
+
+The [Pectin submission path](https://github.com/Cosmo/pectin/blob/3fe0705be7b96dc822ed074476ec808b1b0c9222/drivers/gpu/submission.hpp)
+is a useful precedent for retaining buffer ownership through completion
+and recovery. Its Adreno registers and firmware are not applicable to
+GP106. Here a changed owner or failed read invalidates the entire
+session. BAR mappings cannot be released until the board owner
+independently establishes quiescence.
+
+```sh
+bash scripts/build_gp106.sh instance-window
+python3 -B tools/gp106_imports.py instance-window "$INSTANCE_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$NOUVEAU" "$GP106_FIRMWARE" --instance "$GP106_HEADERS"
+```
+
+On 24G720 two builds matched. The address and undefined-behavior
+sanitizers checked 24 interrupted first-context jobs, in addition to the
+existing 412 mapping and lifetime refusals. The valid RAM model preserved
+surrounding memory through two VRAM PDB invalidations and the 65,536-byte
+save, then used that same memory in 24 synthetic training steps and
+retired the queue. No physical GPU command had completed. The remaining
+requirements include independently trusted board firmware, physical
+VRAM and engine ownership, controller and interrupt handling, and an
+executing GPU workload. CUDA and NVML are not available.
+
 ### Training queue backing
 
 [QueueBacking](../gpu/gp106/QueueBacking.cpp) connects the saved-context

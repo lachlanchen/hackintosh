@@ -43,6 +43,10 @@ public:
     bool place(Grant, const gr::Routing &, gr::fecs::Sizes, Placement &);
     // Only during initial context creation, before a saved template exists.
     bool initial(Grant, const gr::Input &, gr::fecs::Binding, Placement &, gr::Workspace &) const;
+#ifdef ORCHARD_INSTANCE_WINDOW
+    // The FECS byte count, not the page-rounded reservation size.
+    size_t initialBytes(Grant g) const { return phase_==Phase::placed && same(g) ? context_ : 0; }
+#endif
     bool contains(Grant, const gr::Input &) const;
     bool runlist(Grant, const gr::Input &, gr::Reservation &) const;
     void invalidate();

@@ -44,7 +44,9 @@ protected:
         const route::Snapshot *first,*second;
         const gr::program::Tables *tables;
         const gr::program::Plan *plan;
+#ifndef ORCHARD_INSTANCE_WINDOW
         firmware::Bytes header;
+#endif
     };
     virtual bool leased(const CardPins &) const=0;
     virtual bool admits(const volatile void *,size_t) const=0;
@@ -80,6 +82,26 @@ private:
     bool same(const Grant &) const;
     bool same(const Backing &) const;
     bool range(unsigned,unsigned) const;
+#ifdef ORCHARD_INSTANCE_WINDOW
+    enum class Pass { empty, writing, installed, binding, bound, checking, generated, saving, saved };
+    struct InstanceStore {
+        Pass pass=Pass::empty;
+        initial::Mirror *first=nullptr,*second=nullptr;
+        uint8_t *scratch=nullptr,*image=nullptr;
+        size_t bytes=0;
+        uint8_t header[0x30]{};
+        const Arena *arena=nullptr;
+        const gr::Input *channel=nullptr;
+        uint64_t instance=0,root=0,temporary=0,base=0,scratchEnd=0,working=0,length=0,last=0;
+        gr::fecs::Binding binding{};
+        void clear();
+    } store_;
+    class InstanceIO;
+    bool install(const Hold &,const initial::Input &,InstanceViews &) final;
+    bool header(const Hold &,const initial::Input &);
+    bool generate(const Hold &,const initial::Input &,gr::fecs::Binding &) final;
+    bool saved(const Hold &,const initial::Input &,SavedViews &) final;
+#endif
 
     bool mapping(const Backing &,BootMapping &) final;
     bool acquire(const Controllers &,Unit,const Attempt &,const Layout &,const firmware::Bootstrap &,Views &) final;

@@ -4,6 +4,9 @@
 #include "../gpu/gp106/CardWindow.hpp"
 namespace windowtest {
 namespace mapped {
+#ifdef ORCHARD_INSTANCE_WINDOW
+#include "gp106_instance_window.inc"
+#endif
 constexpr unsigned count=32;
 static_assert(count==ContextViews::count+10);
 struct Card final : CardOwner {
@@ -23,8 +26,15 @@ struct Card final : CardOwner {
         assert(controllers(table(36),table(37),r));
         return host.acquire(r,u,a,l,i,dummy);
     }
-    bool observe(const Hold &h,const Lease *l,Stamp &out) override { return host.held(h,l,out); }
+    bool observe(const Hold &h,const Lease *l,Stamp &out) override {
+        if (!host.held(h,l,out)) return false;
+#ifdef ORCHARD_INSTANCE_WINDOW
+        if (ram.active) ram.tick(host,out);
+#endif
+        return true;
+    }
     bool events(const Hold &h) override { return host.events(h); }
+#ifndef ORCHARD_INSTANCE_WINDOW
     bool install(const Hold &h,const init::Input &in,InstanceViews &v) override {
         return host.install(h,in,v);
     }
@@ -34,10 +44,16 @@ struct Card final : CardOwner {
     bool saved(const Hold &h,const init::Input &in,SavedViews &v) override {
         return host.saved(h,in,v);
     }
+#endif
     bool records(const Hold &h,const init::Input &in,ContextRecords &o) override {
         ContextViews v{};
         if (!host.bound(h,in,v)) return false;
+#ifdef ORCHARD_INSTANCE_WINDOW
+        ram.checkRoot(in);
+        o={v.first,v.second,v.tables,v.plan};
+#else
         o={v.first,v.second,v.tables,v.plan,v.header};
+#endif
         return true;
     }
     bool synchronize(const Hold &h,frame::Grant g,const UploadViews &v,UploadSync a) override {
@@ -200,7 +216,7 @@ static void aliases(const Components &c) {
 }
 }
 
-static void verifyCardWindow(const Components &c) {
+static void runCardWindow(const Components &c,unsigned fault) {
     using namespace mapped;
     aliases(c);
     Layout layout{};
@@ -218,7 +234,7 @@ static void verifyCardWindow(const Components &c) {
         return *owner;
     });
     assert(!std::memcmp(&image,&t.image,sizeof(image)));
-    refusals(pin,t.host,layout,t.image);
+    if (!fault) refusals(pin,t.host,layout,t.image);
     assert(owner->open() && !owner->close());
     auto q=std::make_unique<Queued>(t.driver,*owner);
     assert(q->reserve(backing,stepTag));
@@ -226,7 +242,25 @@ static void verifyCardWindow(const Components &c) {
     assert(t.run(c,true));
     txn={};
     model={};
+#ifdef ORCHARD_INSTANCE_WINDOW
+    ram.begin(layout,t.host,fault);
+    const bool good=runGraphics(*q,GrFault::none,true,true);
+    if (good==bool(fault))
+        std::fprintf(stderr,"First context: fault=%u clocks=%u evictions=%u phase=%u\n",
+                     fault,ram.clocks,ram.evictions,txn.phase);
+    assert(good==!fault);
+    if (fault) {
+        ram.active=false;
+        assert(!q->channel() && !q->compose(backing) && !q->step(backing) && !t.driver.usable());
+        assert(!owner->close() && !hw->pci.bar.pages[0].unmapped);
+        owner->stopped=true;
+        assert(owner->close() && !owner->open());
+        return;
+    }
+    ram.finish(*q->channel());
+#else
     assert(runGraphics(*q,GrFault::none,true));
+#endif
     const auto *in=q->channel();
     assert(in);
     static chan::Image base;
@@ -245,5 +279,12 @@ static void verifyCardWindow(const Components &c) {
     owner->stopped=true;
     assert(owner->close() && owner->state()==Card::State::closed && !owner->open());
     std::puts("Card mapping handoff through training, unbind and unload: 24 synthetic responses. No hardware.");
+}
+static void verifyCardWindow(const Components &c) {
+#ifdef ORCHARD_INSTANCE_WINDOW
+    for (unsigned fault=1;fault<=24;++fault) runCardWindow(c,fault);
+    std::puts("First context: 24 job refusals. No partial state delivered or early BAR release.");
+#endif
+    runCardWindow(c,0);
 }
 }

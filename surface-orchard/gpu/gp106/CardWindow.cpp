@@ -103,6 +103,9 @@ bool CardOwner::bind(unsigned i,uint32_t offset,uint32_t bytes,bool readOnly) {
 }
 
 bool CardOwner::drop() {
+#ifdef ORCHARD_INSTANCE_WINDOW
+    store_.clear();
+#endif
     bool ok=true;
     while (used_) {
         auto &m=maps_[--used_];
@@ -253,19 +256,31 @@ bool CardOwner::bound(const Hold &h,const initial::Input &in,ContextViews &out) 
     if (!servicing_ || unit_!=Unit::sec2 || contextReady_ || !same(h) ||
         !same(in.grant) || !provider() || !range(0,context) || !records(h,in,info) ||
         !info.first || !info.second || !info.tables || !info.plan ||
-        !info.header.p || info.header.size!=0x30 || !same(h) ||
+#ifdef ORCHARD_INSTANCE_WINDOW
+        !header(h,in) ||
+#else
+        !info.header.p || info.header.size!=0x30 ||
+#endif
+        !same(h) ||
         !same(in.grant) || !provider() || !range(0,context)) return invalidate();
     for (unsigned i=0;i<context;++i) out.pages[i]=maps_[i].view;
     out.first=info.first;
     out.second=info.second;
     out.tables=info.tables;
     out.plan=info.plan;
+#ifdef ORCHARD_INSTANCE_WINDOW
+    out.header={store_.header,sizeof(store_.header)};
+#else
     out.header=info.header;
+#endif
     contextReady_=true;
     return true;
 }
 
 bool CardOwner::aperture(const Hold &h,Grant g,UploadViews &out) {
+#ifdef ORCHARD_INSTANCE_WINDOW
+    if (store_.pass!=Pass::saved) return invalidate();
+#endif
     if (!contextReady_ || unit_!=Unit::sec2 || apertureReady_ || !same(h) ||
         !same(g) || !provider() || !range(0,count)) return invalidate();
     const auto &v=maps_[data].view;
@@ -283,4 +298,7 @@ bool CardOwner::owns(const Hold &h,Grant g,const UploadViews &v) {
         exact({v.data.words,v.data.barOffset,v.data.length},maps_[data].view) &&
         same(h) && range(selector,count)) || invalidate();
 }
+#ifdef ORCHARD_INSTANCE_WINDOW
+#include "InstanceWindow.inc"
+#endif
 }

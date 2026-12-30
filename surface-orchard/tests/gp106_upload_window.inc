@@ -10,6 +10,9 @@ static constexpr unsigned uploadCases=56;
 static constexpr unsigned uploadCases=35;
 #endif
 static struct Vram {
+#ifdef ORCHARD_INSTANCE_WINDOW
+    bool fromFecs;
+#endif
 #ifdef ORCHARD_DEVICE_WINDOW
     alignas(4096) uint32_t dma[1024];
     bool scheduling;
@@ -67,12 +70,21 @@ static struct Vram {
         list=s.userdPoolVram+((s.capacity*chan::userdBytes+4095)&~4095u);
         workspace=in.reservation.offset;
         length=mirror.size();
-        low=instance&~(pr::span-1);
-        ram.assign((workspace+length+4096-low+pr::span-1)&~(pr::span-1),0xc7);
-        std::memcpy(at(instance),initial1.instance,4096);
-        std::memset(at(instance+0x210),0,8);
-        std::memset(at(userd),0,chan::userdBytes);
-        std::memset(at(list),0,4096);
+#ifdef ORCHARD_INSTANCE_WINDOW
+        if (fromFecs) {
+            assert(low==(instance&~(pr::span-1)) && !active && !control[index] &&
+                   !slot[2] && !slot[3] && ram==expected);
+            fromFecs=false;
+        } else
+#endif
+        {
+            low=instance&~(pr::span-1);
+            ram.assign((workspace+length+4096-low+pr::span-1)&~(pr::span-1),0xc7);
+            std::memcpy(at(instance),initial1.instance,4096);
+            std::memset(at(instance+0x210),0,8);
+            std::memset(at(userd),0,chan::userdBytes);
+            std::memset(at(list),0,4096);
+        }
         expected=ram;
         std::memcpy(expected.data()+(instance-low),overlay.instance,4096);
         std::memcpy(expected.data()+(list-low),base.runlist,sizeof(base.runlist));

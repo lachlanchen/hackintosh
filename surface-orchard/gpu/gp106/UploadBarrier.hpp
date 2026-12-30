@@ -29,6 +29,12 @@ constexpr bool fits(uint64_t root) {
 constexpr uint32_t directory(uint64_t root) {
     return fits(root) ? uint32_t(root>>12)<<4 | system : 0;
 }
+#ifdef ORCHARD_INSTANCE_WINDOW
+// The temporary FECS root is in device memory, not the host DMA domain.
+constexpr uint32_t localDirectory(uint64_t root) {
+    return fits(root) ? uint32_t(root>>12)<<4 : 0;
+}
+#endif
 constexpr bool space(uint32_t word) { return (word&0xff0000)!=0; }
 constexpr bool empty(uint32_t word) { return (word&0x8000)!=0; }
 

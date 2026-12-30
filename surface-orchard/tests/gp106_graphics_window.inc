@@ -154,7 +154,7 @@ bool Host::graphicsIO(Page p,uint32_t offset,bool write,uint32_t &value) {
 }
 
 template<class Controller>
-static bool runGraphics(Controller &g,GrFault fault,bool full=false) {
+static bool runGraphics(Controller &g,GrFault fault,bool full=false,bool fromCard=false) {
     if (!g.begin(backing)) return false;
     for (unsigned i=0;i<(full ? 8192u : 32u) && g.state()!=GState::complete;++i) {
         assert(!g.channel());
@@ -183,7 +183,8 @@ static bool runGraphics(Controller &g,GrFault fault,bool full=false) {
             maps={};
         } else if (!g.step(backing)) return false;
     }
-    assert(g.state()==GState::complete && g.channel() && g.channel()->golden.data==image &&
+    assert(g.state()==GState::complete && g.channel() && g.channel()->golden.data &&
+           (g.channel()->golden.data!=image)==fromCard &&
            g.channel()->golden.bytes==imageBytes && g.channel()->routing->second.ordinal==41);
     return true;
 }
