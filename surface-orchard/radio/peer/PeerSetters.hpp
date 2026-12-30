@@ -35,6 +35,9 @@ public:
 #ifdef ORCHARD_PEER_SETUP
         auto &owner=*static_cast<Owner *>(this);
         if (owner.namedIdle(117)) return owner.setupActivation(p);
+#ifdef ORCHARD_PEER_FOLLOW
+        if (owner.directFollower()) return owner.followerEnable(p,true);
+#endif
 #endif
         return accept(OrchardSyncEnable, p);
     }

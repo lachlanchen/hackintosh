@@ -290,6 +290,76 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
 #endif
 }
 
+#ifdef ORCHARD_PEER_FOLLOW
+extern "C" void peer_handoff_oscillator(const t_u64 *stamp) {
+    assert(!Host::workerNow && stamp && path && path->host.peerRenew.prediction.measure);
+    Host::workerNow=stamp;
+    auto &h=path->host;
+    Host::following=&h;
+    Host::windowJobs=Host::followCalls=0;
+    h.windowCall=&h.windowState;
+    auto &s=h.peerRenew.prediction;
+    assert(!s.wake);
+    s.wake=Host::peerWindowSchedule;
+    s.wake_context=&h;
+}
+extern "C" t_u64 peer_follow_due(unsigned state,unsigned calls) {
+    auto &h=path->host;
+    assert(Host::following==&h && h.windowState==state && Host::followCalls==calls);
+    if (state!=2 && state!=10) return 0;
+    assert(Host::windowJobs && h.windowNext>*Host::workerNow);
+    return h.windowNext;
+}
+extern "C" void peer_follow_turn() {
+    auto &h=path->host;
+    const unsigned calls=Host::followCalls;
+    assert(h.windowNext==*Host::workerNow);
+    if (h.windowState==10) {
+        for (unsigned i=0;i<8;++i) {
+            auto stale=h;
+            stale.windowCall=&stale.windowState;
+            stale.mainCall=&stale;
+            path->enter(h.windowNext);
+            // Use a different main call so a stray wake fails immediately.
+            if (i==0) --Host::clockNs;
+            if (i==1) Host::clockNs=stale.windowLatest+1;
+            if (i==2) ++stale.linkGeneration;
+            if (i==3) stale.closing=true;
+            if (i==4) stale.associated=0;
+            if (i==5) stale.published=0;
+            if (i==6) stale.windowCall=stale.mainCall;
+            if (i==7) stale.windowToken=2;
+            Host::peerWindowFired(&stale,nullptr);
+            assert(stale.windowState==11);
+            path->leave(0);
+        }
+    }
+    Host::peerWindowFired(&h,nullptr);
+    assert(Host::followCalls==calls+1);
+    if (h.windowState==11) {
+        Host::peerWindowFired(&h,nullptr);
+        assert(Host::followCalls==calls+1);
+    }
+}
+extern "C" void peer_follow_enable(t_u64 stamp,int valid) {
+    path->enter(stamp);
+    auto &port=*path->port().peer;
+    auto &p=path->host.peerRenew;
+    struct { unsigned a; apple80211_awdl_sync_enabled v; unsigned b; } held{};
+    memset(&held,0xab,sizeof(held));
+    auto wanted=held;
+    if (valid) wanted.v={1,0,1};
+    assert((port.getAWDL_SYNC_ENABLED(&held.v)==kIOReturnSuccess)==bool(valid));
+    assert(!memcmp(&held,&wanted,sizeof(held)));
+    apple80211_awdl_sync_enabled enable{0,0,1};
+    const auto generation=p.change.ticket;
+    assert((port.setAWDL_SYNC_ENABLED(&enable)==kIOReturnSuccess)==bool(valid));
+    assert(!enable.version && !enable.unk1 && enable.enabled==1 && p.change.ticket==generation);
+    assert(p.change.phase==OrchardChangeIdle && p.prediction.follow.state==OrchardFollowTaken);
+    assert((p.publication.state==OrchardReplyReady)==bool(valid));
+    path->leave(0);
+}
+#endif
 extern "C" void peer_handoff_home(t_u64 stamp,bool start,bool finished) {
     path->enter(stamp);
     auto &host=path->host;
@@ -848,6 +918,9 @@ extern "C" void peer_handoff_stop(t_u64 stamp,unsigned committed,unsigned read) 
     assert(c.work.refs==1 && c.network.refs==1 && c.irq.refs==1);
     path->leave(1);
     if (Host::workerNow) {
+#ifdef ORCHARD_PEER_FOLLOW
+        Host::following=nullptr;
+#endif
         orchard_local_tick out{};
         assert(!Host::readLocalSchedule(&path->host,&out) && !out.generation);
         Host::workerNow=nullptr;

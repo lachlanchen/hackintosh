@@ -446,6 +446,118 @@ bool checkManagement(Context *host,const orchard_peer_registration &initial,
         __atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE)==OrchardPredictDelivering;
 }
 
+#if defined(ORCHARD_PEER_FOLLOW) && defined(ORCHARD_PEER_DEVICE) && !defined(ORCHARD_FOLLOW_TIMER)
+#error "A follower device without the controller timer cannot start"
+#endif
+#if defined(ORCHARD_PEER_FOLLOW) && defined(ORCHARD_FOLLOW_TIMER)
+uint32_t followHistory(Context *host,uint64_t token) {
+    if (!host || !samePeerHost(host,token) || !samePeerPair(host,host->peerProbe.result)) return 0;
+    auto &f=host->peerRenew.prediction.follow;
+    const auto bits=__atomic_load_n(&f.history,__ATOMIC_ACQUIRE);
+    return bits && samePeerHost(host,token) ? 0x51000000u|bits : 0;
+}
+
+// A quiet network needs a separate main turn after the six software
+// commits and again after the first GET. This is the single MLAN writer.
+static int resumeFollower(void *context,uintptr_t token,unsigned index,uint64_t opening,uint64_t latest) {
+    auto *host=static_cast<Context *>(context);
+    if (!host || !host->mainCall || !samePeerPair(host,host->peerProbe.result)) return 0;
+    auto &p=host->peerRenew;
+    auto &s=p.prediction;
+    if (index>2 || s.follow.resumes!=index || token!=p.token || s.local.context!=context ||
+        s.local.read_local!=readLocalSchedule || s.local.retired ||
+        s.local.proof.marks!=2*index || s.local.clocks.issued!=index ||
+        __atomic_load_n(&s.follow.state,__ATOMIC_ACQUIRE)!=OrchardFollowTaken ||
+        __atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE)!=OrchardPredictArmed ||
+        __atomic_load_n(&p.change.phase,__ATOMIC_ACQUIRE)!=OrchardChangeIdle ||
+        __atomic_load_n(&s.clock_active,__ATOMIC_ACQUIRE)) return 0;
+    ++s.follow.resumes;
+    if (index==2) {
+        if (!peerFollowerWake(host,token,opening,latest)) return 0;
+    } else thread_call_enter(host->mainCall);
+    return samePeerPair(host,host->peerProbe.result);
+}
+
+// The holder of the gate already owns Delivering. A root announced by
+// another station is not eligible. Do not transfer a pointer into MLAN.
+bool invitePeer(Context *host,const orchard_peer_registration &initial,uint64_t station,uint64_t peer,
+                orchard_follow_source &out) {
+    if (!station || !peer || station==peer || out.probe || !samePeerPair(host,initial)) return false;
+    auto &fresh=host->peerRenew;
+    auto &s=fresh.prediction;
+    auto &f=s.follow;
+    if (__atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE)!=OrchardPredictDelivering ||
+        __atomic_load_n(&f.state,__ATOMIC_ACQUIRE)!=OrchardFollowEmpty ||
+        !s.measure || !s.bracketed || s.cross_serial!=4 || s.count!=2 ||
+        !s.clock_generation || !s.confirmed_ns ||
+        !orchard_registration_same(&s.registration,&fresh.result) ||
+        s.registration.sampled_ns!=fresh.result.sampled_ns) return false;
+    for (const auto &edge:s.edges)
+        if (__atomic_load_n(&edge.state,__ATOMIC_ACQUIRE)!=OrchardLatchDone) return false;
+    for (const auto &action:s.samples)
+        if (action.timing.root_claim!=1 || !orchard_aw_same_peer(&s.peer,&action.binding) ||
+            __builtin_memcmp(action.timing.master,s.peer.remote,6)) return false;
+    orchard_follow_source source{};
+    source.probe=fresh.token;
+    source.confirmed_ns=s.confirmed_ns;
+    __builtin_memcpy(source.master,s.peer.remote,6);
+    if (!orchard_follow_live(&source,&fresh.result,s.last_ns) || !peerSyncIdle(host,initial) ||
+        __atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE)!=OrchardPredictDelivering) return false;
+    f.source=source;
+    if (!orchard_follow_advance(&f,OrchardFollowEmpty,OrchardFollowOffered)) return false;
+    if (f.locked && !s.local.context && !s.local.read_local && !s.local.retired &&
+        !host->windowClock.generation && !host->windowSample) {
+        orchard_local_schedule clock{};
+        clock.station=station;
+        clock.peer=peer;
+        clock.probe=fresh.token;
+        clock.generation=s.clock_generation;
+        clock.binding=s.peer;
+        clock.ordinal=f.ordinal;
+        clock.edge_ns=f.start_ns;
+        clock.expires_ns=f.start_ns+2*localPeriodNs;
+        __builtin_memcpy(clock.master,source.master,6);
+        const orchard_observation link{station,peer,fresh.token,s.peer,s.worst_ns,s.ppm};
+        if (localScheduleValid(clock,link,fresh.result,s.last_ns)) {
+            host->windowClock=clock;
+            host->windowSample=s.last_ns;
+            s.local.context=host;
+            s.local.read_local=readLocalSchedule;
+            f.resume=resumeFollower;
+        }
+    }
+    orchard_follow_note(&f,OrchardSawMaster|(f.resume ? OrchardSawPhase : 0));
+    out=source;
+    return true;
+}
+
+bool selectPeer(Context *host,const orchard_peer_registration &initial,const orchard_follow_plan *v) {
+    if (!host || !samePeerPair(host,initial)) return false;
+    auto &fresh=host->peerRenew;
+    auto &s=fresh.prediction;
+    auto &f=s.follow;
+    if (!v) {
+        if (orchard_follow_stop(&f)==OrchardFollowTaken)
+            orchard_change_cancel(&fresh.change,&fresh.publication);
+        return samePeerPair(host,initial);
+    }
+    // All three states precede acquisition by the worker. The atomic
+    // offer decides a race with calibration, never a second command.
+    const auto accepting=[&] {
+        const auto phase=__atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE);
+        return phase==OrchardPredictDelivering || phase==OrchardPredictReading ||
+            phase==OrchardPredictWaiting;
+    };
+    t_u64 now=0;
+    if (!accepting() || !peerSyncIdle(host,initial) ||
+        bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS ||
+        !orchard_follow_offer(&f,&fresh.result,v,now)) return false;
+    if (samePeerPair(host,initial)) return true;
+    orchard_follow_stop(&f);
+    return false;
+}
+#endif
+
 void endManagement(Context *host) {
     auto &s=host->peerRenew.prediction;
     __builtin_memset(&s.management,0,sizeof(s.management));

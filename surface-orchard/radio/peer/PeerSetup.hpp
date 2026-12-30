@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerLocalChannels.h"
+#ifdef ORCHARD_PEER_FOLLOW
+#include "PeerFollow.h"
+#endif
 #if !defined(ORCHARD_PEER_SETUP) || !defined(ORCHARD_PEER_IDLE_QUERY)
 #error "Only for the reviewed idle peer interface"
 #endif
@@ -46,6 +49,30 @@ struct OrchardPeerSetup {
     static constexpr uint32_t listenOnce=0x80000000u;
 #endif
     unsigned fields=0;
+#ifdef ORCHARD_PEER_FOLLOW
+    orchard_follow_source selected{};
+    bool select(const apple80211_awdl_sync_state &r,const orchard_follow_source &from) {
+        if (!from.probe || !from.confirmed_ns || !(fields&home) || !(fields&identity) ||
+            !channel || r.state!=1 || !r.mode || r.mode>255 || r.reserved ||
+            r.padding[0] || r.padding[1] || __builtin_memcmp(r.master,from.master,6)) return false;
+        mode=r.mode;
+        selected=from;
+        fields|=root;
+        return true;
+    }
+    bool plan(const orchard_follow_source &from,orchard_follow_plan &v) const {
+        if (!selected.probe || selected.probe!=from.probe || selected.confirmed_ns!=from.confirmed_ns ||
+            __builtin_memcmp(selected.master,from.master,6) || !configured() ||
+            !(fields&timing) || !(fields&sequence) || !period || !mode || mode>255 ||
+            !channel || channel>165) return false;
+        v.source=from;
+        v.mode=uint8_t(mode);
+        v.channel=uint8_t(channel);
+        v.period=period;
+        __builtin_memcpy(v.slots,slots,sizeof(slots));
+        return true;
+    }
+#endif
     uint32_t election=0,metric=0,channel=0,mode=0;
     int32_t levels[4]{};
     uint8_t minimum=0,explicitMetric=0;
@@ -175,6 +202,9 @@ struct OrchardPeerSetup {
     bool ownRoot(const apple80211_awdl_sync_state &r,const uint8_t *local) {
         if (!local || !(fields&home) || !(fields&identity) || r.state!=1 || r.mode>255 ||
             __builtin_memcmp(local,r.master,6) || r.reserved) return false;
+#ifdef ORCHARD_PEER_FOLLOW
+        selected={};
+#endif
         mode=r.mode;
         fields|=root;
         return true;

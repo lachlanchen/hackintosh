@@ -397,13 +397,10 @@ static void dispatch_reject_follow(orchard_probe *p,const orchard_aw_grant *g)
 #include "peer_burst.inc"
 #endif
 
-static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
+static void configure_dispatch(void)
 {
-    const mlan_callbacks saved=adapter.callbacks;
     mlan_private *peer=adapter.priv[1];
-    const __typeof__(peer->ops) ops=peer->ops;
-    const unsigned header=peer->intf_hr_len;
-    assert(!peer->media_connected && !peer->port_open && !peer_tx.maps && !card.txbd_pending);
+    assert(!peer->media_connected && !peer->port_open && peer_tx.maps==peer_tx.unmaps && !card.txbd_pending);
     peer->ops.process_txpd=wlan_ops_sta_process_txpd;
     peer->intf_hr_len=PCIE_INTF_HEADER_LEN;
     output_fault=0;
@@ -415,6 +412,39 @@ static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
     adapter.callbacks.moal_read_reg=dispatch_read;
     adapter.callbacks.moal_write_reg=dispatch_write;
     prepare_dispatch_queues();
+}
+
+#ifdef ORCHARD_PEER_FOLLOW
+static void follow_duplex(orchard_probe *p,const orchard_aw_grant *g)
+{
+    const mlan_callbacks saved=adapter.callbacks;
+    mlan_private *peer=adapter.priv[1];
+    const __typeof__(peer->ops) ops=peer->ops;
+    const unsigned header=peer->intf_hr_len,info=peer->rx_pkt_info;
+    const __typeof__(adapter.pmlan_rx_lock) prior=adapter.pmlan_rx_lock;
+    configure_dispatch();
+    check_duplex(p,g);
+    for (unsigned i=0;i<RingSize;++i) {
+        assert(!card.tx_buf_list[i] && !peer_tx.ring[i].paddr);
+        card.txbd_ring[i]=NULL;
+    }
+    adapter.pmlan_rx_lock=prior;
+    peer->ops=ops;
+    peer->intf_hr_len=header;
+    peer->rx_pkt_info=info;
+    adapter.callbacks=saved;
+    assert(station.media_connected && station.port_open && !peer->media_connected && !peer->port_open);
+}
+#endif
+
+static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
+{
+    const mlan_callbacks saved=adapter.callbacks;
+    mlan_private *peer=adapter.priv[1];
+    const __typeof__(peer->ops) ops=peer->ops;
+    const unsigned header=peer->intf_hr_len;
+    assert(!peer_tx.maps);
+    configure_dispatch();
 
     // Negative control: PENDING does not mean the WMM classifier kept it.
     dispatch_submit(p,g,0);

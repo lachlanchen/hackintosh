@@ -258,6 +258,10 @@ struct OrchardPeerCallbacks {
     bool (*standby)(IO80211Controller *,const orchard_peer_standby &,orchard_peer_standby *)=nullptr;
 #ifdef ORCHARD_PEER_IDLE_QUERY
     bool (*idle)(IO80211Controller *,IO80211SkywalkInterface *,uint32_t)=nullptr;
+#ifdef ORCHARD_PEER_FOLLOW
+    bool (*selectPeer)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
+                       const orchard_follow_plan *)=nullptr;
+#endif
 #endif
 #endif
 };

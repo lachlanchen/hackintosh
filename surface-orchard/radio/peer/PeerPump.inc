@@ -267,6 +267,13 @@ void OrchardPeerPump::turn() {
         if (caps==Refresh::claimed) {
             reportCreation();
 #ifdef ORCHARD_PEER_DEVICE
+#ifdef ORCHARD_PEER_FOLLOW
+            if (homeTurns && !controller->isInactive() && !controller->peerOwner.stopping()) {
+                const auto bits=MarvellW8897MlanHost::followHistory(context,token);
+                if (bits && bits!=followEvidence &&
+                    controller->setProperty("OrchardPeerFollow",bits,32)) followEvidence=bits;
+            }
+#endif
             // One arm, then bounded worker wakeups for evidence and removal.
             // No polling on the MLAN thread or indefinite high-rate timer.
             if (homeTurns<20 && !controller->isInactive() && !controller->peerOwner.stopping()) {

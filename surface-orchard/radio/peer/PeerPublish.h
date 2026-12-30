@@ -165,4 +165,8 @@ static inline void orchard_worker_publish(mlan_adapter *a)
         orchard_worker_history(p,a,p->token)!=ORCHARD_MATCHED ||
         !orchard_worker_continuity(p,a) ||
         __atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE)!=p) orchard_withdraw(&p->publication);
+#ifdef ORCHARD_PEER_FOLLOW
+    else if (__atomic_load_n(&p->prediction.follow.state,__ATOMIC_ACQUIRE)==OrchardFollowTaken)
+        orchard_follow_note(&p->prediction.follow,OrchardSawReply);
+#endif
 }

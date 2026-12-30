@@ -37,6 +37,18 @@ bool OrchardPeerOwner::idleStandby(IO80211Controller *source,IO80211SkywalkInter
     auto *queue=source ? source->getWorkQueue() : nullptr;
     if (!queue || !queue->inGate() || !sender || !current_thread()) return false;
     auto &o=static_cast<MarvellW8897Controller *>(source)->peerOwner;
+#ifdef ORCHARD_PEER_FOLLOW
+    // Management input can synchronously return through the typed Apple
+    // methods. Only allow preferences on the same already-held gate.
+    if (o.delivering && o.delivering==current_thread()) {
+        if (events&~0x7fffu || !o.task.namedByFamily || o.task.writer || o.pending ||
+            o.peer!=sender || o.card!=source || o.task.last!=Advance::renewing ||
+            o.cache.phase!=Cache::current || o.cache.standby || !o.canDispatch() ||
+            !MarvellW8897MlanHost::peerSyncIdle(o.host,o.initial) || !o.valid()) return false;
+        if (events) __atomic_fetch_or(&o.preferences,events,__ATOMIC_RELAXED);
+        return true;
+    }
+#endif
     Guard running(o.task.worker);
     if (!running || !o.task.namedByFamily || o.task.writer) return false;
     Guard guard(o.busy);

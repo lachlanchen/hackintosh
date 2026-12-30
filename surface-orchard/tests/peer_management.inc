@@ -117,6 +117,48 @@ ManagementPool *orchardManagementPool(IO80211Controller *controller) {
     assert(controller==&path->card && controller->work.gate && !actionPool.held);
     return actionPool.test==NoPool ? nullptr : &actionPool;
 }
+#ifdef ORCHARD_PEER_FOLLOW
+#include "peer_setup.inc"
+static void selectDirect(OrchardPeerInterface &iface,bool reentry) {
+    auto &renew=path->host.peerRenew;
+    auto &s=renew.prediction;
+    auto &f=s.follow;
+    assert(path->card.work.gate && f.state==OrchardFollowOffered);
+    inactiveSetup(iface,44,reentry ? 0 : 1);
+    assert(f.state==OrchardFollowOffered); // Own-root request.
+    apple80211_awdl_sync_enabled enable{};
+    assert(iface.setAWDL_SYNC_ENABLED(&enable)==kIOReturnSuccess);
+    apple80211_awdl_sync_state next{1,1,{},{},1,0};
+    memcpy(next.master,s.peer.remote,6);
+    for (unsigned bit=0;bit<48;++bit) {
+        auto other=next;
+        other.master[bit/8]^=uint8_t(1u<<(bit%8));
+        assert(iface.setAWDL_SYNC_STATE(&other)!=kIOReturnSuccess);
+    }
+    for (unsigned k=0;k<5;++k) {
+        auto bad=next;
+        if (!k) bad.mode=0;
+        if (k==1) bad.mode=256;
+        if (k==2) bad.state=0;
+        if (k==3) bad.reserved=1;
+        if (k==4) bad.padding[1]=1;
+        assert(iface.setAWDL_SYNC_STATE(&bad)!=kIOReturnSuccess);
+    }
+    assert(iface.setAWDL_SYNC_STATE(&next)==kIOReturnSuccess);
+    enable.enabled=1;
+    assert(iface.setAWDL_SYNC_ENABLED(&enable)==kIOReturnNotReady);
+    assert(f.state==OrchardFollowReady && f.plan.channel==44 && f.plan.period==110 &&
+           f.plan.mode==1 && f.plan.source.probe==renew.token && f.plan.source.confirmed_ns==s.confirmed_ns &&
+           !memcmp(f.plan.source.master,s.peer.remote,6));
+    const auto saved=f.plan;
+    assert(iface.setAWDL_SYNC_ENABLED(&enable)==kIOReturnNotReady &&
+           !memcmp(&saved,&f.plan,sizeof(saved)));
+    assert(iface.getAWDL_SYNC_ENABLED(&enable)==kIOReturnSuccess && !enable.enabled);
+    assert(!renew.change.phase && !renew.publication.state);
+    printf("Direct master selection %s: 53 refused states, copied request and disabled until timing.\n",
+           reentry ? "inside input" : "after input");
+}
+#endif
 void orchardManagementInput(OrchardPeerInterface *peer,ManagementPool *p,
                             unsigned kind,void *info,unsigned long bytes) {
     assert(peer==path->port().peer && path->card.work.gate && p==&actionPool && p->held);
@@ -140,6 +182,10 @@ void orchardManagementInput(OrchardPeerInterface *peer,ManagementPool *p,
     for (unsigned i=0;i<4;++i) expected[48+i]=uint8_t(tsf>>(24-8*i));
     assert(!memcmp(info,expected,sizeof(expected)));
     assert(++p->submitted==1);
+#ifdef ORCHARD_PEER_FOLLOW
+    if (path->host.peerRenew.prediction.measure && b.timing.counter==1)
+        selectDirect(*peer,true);
+#endif
     p->held=false;
     memset(p->data,0xdd,sizeof(p->data));
     if (p->test==RetireAfter) endLink();
@@ -182,6 +228,17 @@ extern "C" void peer_handoff_management(t_u64 stamp,int mode,const t_u8 *fields)
     path->card.work.gate=false;
     assert(owner.dispatchManagement(&path->card,&path->host,path->token)==(mode==ActionGood));
     path->card.work.gate=true;
+#ifdef ORCHARD_PEER_FOLLOW
+    if (s.measure && s.samples[1].timing.counter!=1) {
+        auto &iface=*path->port().peer;
+        selectDirect(iface,false);
+        if (s.samples[1].timing.counter==3) {
+            apple80211_awdl_sync_enabled disable{};
+            assert(iface.setAWDL_SYNC_ENABLED(&disable)==kIOReturnSuccess);
+            assert(s.follow.state==OrchardFollowClosed);
+        }
+    }
+#endif
     peerID=id;
     path->host.linkGeneration=generation;
     assert(!actionPool.held && actionPool.given==actionPool.returned+actionPool.submitted);

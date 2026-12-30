@@ -95,6 +95,19 @@ static inline int orchard_worker_phase(mlan_adapter *a,orchard_probe *p)
                 orchard_window_observe(a,p);
                 if (p->watch.state==OrchardWatchRequested) return orchard_watch_begin(a,p);
             }
+#ifdef ORCHARD_PEER_FOLLOW
+            if (s->measure && s->follow.resume) {
+                const orchard_local_aw *slot=&a->orchard_aw.local;
+                const t_u64 close=slot->close_ns<g->slot.end_ns ? slot->close_ns : g->slot.end_ns;
+                if (!orchard_follow_owned(a,p) ||
+                    (proof->marks==4 && (!slot->revision || close<=g->slot.worst_ns)) ||
+                    !s->follow.resume(io->context,p->token,proof->marks/2,
+                        proof->marks==4 ? slot->open_ns : 0,
+                        proof->marks==4 ? close-g->slot.worst_ns : 0))
+                    return orchard_phase_stop(a,s);
+                if (proof->marks==4) orchard_follow_note(&s->follow,OrchardSawLocal);
+            }
+#endif
             return 0;
         }
     }

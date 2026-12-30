@@ -1,6 +1,57 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Included by the native peer and the host gate fixture.
 private:
+#ifdef ORCHARD_PEER_FOLLOW
+    friend class OrchardPeerOwner;
+    orchard_follow_source invited{};
+    bool nominated=false;
+    __attribute__((noinline)) bool nominate() {
+        orchard_follow_plan plan{};
+        return ops.selectPeer && ops.host && setup.plan(invited,plan) &&
+            ops.selectPeer(ops.host,binding,&plan);
+    }
+    bool directFollower() const {
+        return queue && queue->inGate() && !closed && nominated && invited.probe &&
+            ops.call && !ops.call->reserved();
+    }
+    // Only 117 has a direct live status reply. An owner with a reserved
+    // envelope must still pass through the original ticketed methods.
+    __attribute__((noinline)) IOReturn followerEnable(apple80211_awdl_sync_enabled *p,bool write) {
+        if (!p) return kIOReturnBadArgument;
+        if (editingSetup || !directFollower() || !permitted(OrchardSyncEnable)) return kIOReturnNotReady;
+        SetupGuard edit(editingSetup);
+        apple80211_awdl_sync_enabled enabled{};
+        enabled.version=APPLE80211_VERSION;
+        enabled.enabled=1;
+        apple80211_awdl_sync_enabled input{};
+        if (write) {
+            input=*p;
+            if (input.version>APPLE80211_VERSION || input.unk1 || input.enabled>1)
+                return kIOReturnBadArgument;
+            if (!input.enabled) {
+                if (!ops.selectPeer || !ops.host || !directFollower() ||
+                    __builtin_memcmp(&input,p,sizeof(input))) return kIOReturnNotReady;
+                const bool stopped=ops.selectPeer(ops.host,binding,nullptr);
+                clearTemplates();
+                nominated=false;
+                invited={};
+                setup.fields&=~OrchardPeerSetup::root;
+                return stopped ? kIOReturnSuccess : kIOReturnNotReady;
+            }
+        }
+        orchard_sync_request response{};
+        uint64_t serial=0;
+        if (!readSync(OrchardSyncEnable,serial,&response) || !serial ||
+            response.key!=OrchardSyncEnable || response.count!=sizeof(enabled) ||
+            __builtin_memcmp(response.bytes,&enabled,sizeof(enabled))) return kIOReturnNotReady;
+        const uint64_t expected=serial;
+        if (!directFollower() || !readSync(OrchardSyncEnable,serial,nullptr) ||
+            serial!=expected || !directFollower() ||
+            (write && __builtin_memcmp(&input,p,sizeof(input)))) return kIOReturnNotReady;
+        if (!write) *p=enabled;
+        return kIOReturnSuccess;
+    }
+#endif
     OrchardPeerSetup setup{};
     bool editingSetup=false;
     struct SetupGuard {
@@ -33,6 +84,14 @@ private:
             __builtin_memcmp(r,&copy,span)) return kIOReturnNotReady;
         if (!valid) return kIOReturnBadArgument;
         if (wantsEnable) {
+#ifdef ORCHARD_PEER_FOLLOW
+            if (invited.probe) {
+                if (!nominated) nominated=nominate();
+                // Not a successful enable until the worker has measured
+                // and committed both schedules. No synchronous wait.
+                return kIOReturnNotReady;
+            }
+#endif
 #ifdef ORCHARD_PEER_INTENT
             // Apple may enable before setting any timing preferences.
             // Start the address reads only, never acknowledge sync here.
@@ -40,6 +99,13 @@ private:
 #endif
             return kIOReturnNotReady;
         }
+#ifdef ORCHARD_PEER_FOLLOW
+        if (nominated) {
+            if (ops.selectPeer && ops.host) (void)ops.selectPeer(ops.host,binding,nullptr);
+            nominated=false;
+            invited={};
+        }
+#endif
         clearTemplates();
         setup=next;
         return kIOReturnSuccess;
@@ -62,6 +128,9 @@ private:
     }
     IOReturn setupState(const apple80211_awdl_sync_state *p) {
         return setPreference(134,p,[this](auto &next,const auto &copy) {
+#ifdef ORCHARD_PEER_FOLLOW
+            if (invited.probe && next.select(copy,invited)) return true;
+#endif
             return next.ownRoot(copy,portAddress(1));
         });
     }

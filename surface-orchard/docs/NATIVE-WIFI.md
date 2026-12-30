@@ -2789,6 +2789,48 @@ removed. Two of four synthetic projections passed. This is not evidence
 of a shared clock on physical firmware, an active local Apple schedule,
 transmission, file delivery or cross-device paste.
 
+### Following an elected peer
+
+Optional private build: add `--peer-intent --peer-latch --peer-follow`
+to the Carry switches. The first two options cover Apple sync demand
+and the paired firmware clocks above. The last connects them to one
+local schedule and the existing data path. It does not start a peer
+interface at login or change station association.
+
+The [OnePlus implementation](https://github.com/yzddmr6/onepluspad-2pro-macos/blob/7e6ee045c7da64aacc8f24fb7ec8e6a7ea2e34e0/drivers/soc/wifi/Sm8750Wifi/WifiAwdlBridge.h#L1517)
+keeps a local phase, a useful distinction from accepting a caller's
+claim that a window is open. Here the [first qualified action](../radio/peer/PeerFollowClock.h)
+from a direct election-v2 root fixes the **next** 16 TU edge in continuous
+time. The second must agree to within one TU. It may veto the first
+prediction but cannot move it. This build requires adjacent observations
+in one extended window, on the joined channel, with independent station
+and secondary readings. No retune or substitution of host arrival times.
+
+An [Apple selection](../radio/peer/PeerSetupMethods.inc) can arrive
+during the second input callback or just after it. The gate copies
+the typed settings, not a pointer to the request. The
+[worker](../radio/peer/PeerFollowWorker.h) checks six controls, verifies
+two additional firmware reads and wakes for the intersection of the
+local and peer windows. Selecting the master (134) does not acknowledge
+sync (117). A positive reply needs the current port, probe, registration,
+generation and a live published window. Disable cancels the selection.
+
+`OrchardPeerFollow` is diagnostic history only. Its low six bits record,
+from least significant to most significant: direct pair, local phase,
+Apple selection, control commits, local reads and published window.
+The [observer](../tools/check_airdrop.py) checks the tag and reserved
+bits. Neither this history nor finding a device in Finder proves data
+flow. No peer address, clock reading or packet data in this property.
+
+The [host visit](../tests/peer_prediction.inc) started without a known
+peer. Two of four synthetic projections reached an opening, one for
+each ordering of the selection. Each successful case checked six control
+replies and [64 IPv6 echo exchanges](../tests/peer_dispatch.inc) across
+the RX and TX rings, then expired. No hardware transmission. This tests
+one short interval, not sustained advertising, AirDrop delivery or
+Universal Clipboard. The real Marvell BSS clock, Apple election and
+both directions of a transfer still need separate observations.
+
 ### Overlapping peer output
 
 Optional private build: add `--tx-overlap` to the Wave build switches.

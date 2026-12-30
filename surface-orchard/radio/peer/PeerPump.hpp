@@ -102,6 +102,9 @@ private:
 #endif
 #ifdef ORCHARD_PEER_DEVICE
     uint32_t homeStatus=0,homeTurns=0;
+#ifdef ORCHARD_PEER_FOLLOW
+    uint32_t followEvidence=0;
+#endif
 #ifdef ORCHARD_HOME_RECEIPTS
     uint32_t homeEvidence=0;
 #endif

@@ -35,6 +35,10 @@ public:
 #ifdef ORCHARD_PEER_IDLE_QUERY
         if (orchardIdleReply(p,[this] { return static_cast<Owner *>(this)->namedIdle(); }))
             return kIOReturnSuccess;
+#ifdef ORCHARD_PEER_FOLLOW
+        auto &owner=*static_cast<Owner *>(this);
+        if (owner.directFollower()) return owner.followerEnable(p,false);
+#endif
 #endif
         return answer(OrchardSyncEnable,p);
     }

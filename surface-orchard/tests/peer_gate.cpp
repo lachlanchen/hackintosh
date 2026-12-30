@@ -38,6 +38,10 @@ struct Context {
     t_u32 peerSignal=0;
 #endif
 };
+#ifdef ORCHARD_PEER_FOLLOW
+static Context *following;
+static unsigned followCalls;
+#endif
 static Context *active;
 static t_u64 clockNs;
 static const t_u64 *workerNow;
@@ -103,11 +107,25 @@ static void clock_interval_to_deadline(unsigned ns,unsigned scale,uint64_t *out)
     *out=uptime+ns;
 }
 static void thread_call_enter_delayed(void *call,uint64_t deadline) {
+#ifdef ORCHARD_PEER_FOLLOW
+    if (!active && following && following->windowCall==call) {
+        assert(workerNow && !locked && deadline>uptime);
+        dueTicks=deadline;
+        ++windowJobs;
+        return;
+    }
+#endif
     assert(active && call==active->windowCall && call!=active->mainCall && !locked);
     dueTicks=deadline;
     ++windowJobs;
 }
 static void thread_call_enter(void *call) {
+#ifdef ORCHARD_PEER_FOLLOW
+    if (!active && following && following->mainCall==call) {
+        assert(workerNow && !locked && ++followCalls<21);
+        return;
+    }
+#endif
     if (active && call && call==active->windowCall)
         return thread_call_enter_delayed(call,uptime);
     assert(!locked && active && call==active && call==active->mainCall);

@@ -74,6 +74,9 @@ public:
         return true;
     }
     void cancel() { live=false; spent=false; grant={}; }
+#ifdef ORCHARD_PEER_FOLLOW
+    bool reserved() const { return open; }
+#endif
 private:
     struct {
         const void *controller;

@@ -7,6 +7,10 @@
 #include "PeerApply.h"
 #include "PeerArrival.h"
 #include "PeerCrossTime.h"
+#ifdef ORCHARD_PEER_FOLLOW
+#include "PeerFollowClock.h"
+#include "PeerFollowWorker.h"
+#endif
 
 /* One nonmoving renewal, one prediction, no retuning.
  * The RX and main workers never wait for each other. The station owner
@@ -231,6 +235,9 @@ static inline int orchard_predict_confirm_evidence(mlan_adapter *a,orchard_probe
                                     const orchard_rx_latch *first,const orchard_rx_latch *second)
 {
     orchard_prediction *s=&p->prediction;
+#ifdef ORCHARD_PEER_FOLLOW
+    const orchard_rx_stamp receipt=s->pending.stamp;
+#endif
     if (s->count>=2 || !first || !second || first->device_ns<=s->device_ns ||
         (s->count && (s->device_period!=first->period_ns ||
                       s->clock_generation!=first->clock_generation)) ||
@@ -240,6 +247,9 @@ static inline int orchard_predict_confirm_evidence(mlan_adapter *a,orchard_probe
     s->device_ns=second->device_ns;
     s->device_period=second->period_ns;
     s->clock_generation=second->clock_generation;
+#ifdef ORCHARD_PEER_FOLLOW
+    if (s->measure) orchard_follow_sample(s,receipt);
+#endif
     ++s->count;
     __atomic_store_n(&s->filter.window,s->count==1 ? 2 : 0,__ATOMIC_RELEASE);
     if (s->count==2) s->confirmed_ns=s->last_ns;
@@ -454,7 +464,19 @@ static inline int orchard_predict_step(mlan_adapter *a)
     }
     if (!orchard_worker_target_since(a,g,s->last_ns))
         return orchard_predict_publish(s,OrchardPredictRetired);
-    if (orchard_predict_publish(s,OrchardPredictArmed)) return 1;
+    if (orchard_predict_publish(s,OrchardPredictArmed)) {
+#ifdef ORCHARD_PEER_FOLLOW
+        if (s->measure && s->follow.resume) {
+            if (orchard_follow_apply(a,p)) {
+                orchard_follow_note(&s->follow,OrchardSawControls);
+                return 1;
+            }
+            orchard_follow_stop(&s->follow);
+            orchard_predict_move(s,OrchardPredictArmed,OrchardPredictRetired);
+        } else
+#endif
+        return 1;
+    }
     orchard_change_cancel(&p->change,&p->publication);
     orchard_aw_revoke(&a->orchard_aw);
     return 0;

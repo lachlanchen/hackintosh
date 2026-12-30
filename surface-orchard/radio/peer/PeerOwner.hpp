@@ -22,6 +22,9 @@
 #include "PeerGroups.h"
 #include "PeerManagement.h"
 #include "PeerObservation.h"
+#ifdef ORCHARD_PEER_FOLLOW
+#include "PeerFollow.h"
+#endif
 #include "PeerTemplate.hpp"
 #ifdef ORCHARD_PEER_STANDBY
 #include "PeerStandby.h"
@@ -48,6 +51,11 @@ bool readPeer(Context *,uint64_t,bool,orchard_peer_registration &);
 bool stationPeerCurrent(Context *,const orchard_peer_registration &);
 #ifdef ORCHARD_PEER_IDLE_QUERY
 bool peerSyncIdle(Context *,const orchard_peer_registration &);
+#ifdef ORCHARD_PEER_FOLLOW
+uint32_t followHistory(Context *,uint64_t);
+bool invitePeer(Context *,const orchard_peer_registration &,uint64_t,uint64_t,orchard_follow_source &);
+bool selectPeer(Context *,const orchard_peer_registration &,const orchard_follow_plan *);
+#endif
 #endif
 bool renewPeer(Context *,uint64_t,uint64_t);
 bool armPeerClock(Context *,const orchard_peer_registration &);
@@ -305,6 +313,9 @@ private:
 #endif
 #ifdef ORCHARD_PEER_SETUP
     uint32_t preferences=0;
+#ifdef ORCHARD_PEER_FOLLOW
+    thread_t delivering=nullptr;
+#endif
 #endif
     void note(CreationBit bit) { __atomic_fetch_or(&history,uint32_t(bit),__ATOMIC_RELAXED); }
     static uint64_t timeNS();

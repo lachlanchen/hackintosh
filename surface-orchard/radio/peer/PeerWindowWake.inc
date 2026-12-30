@@ -40,9 +40,64 @@ static void peerWindowArm(Context *host,t_u64 now,t_u64 next,bool ending,bool fo
     else thread_call_enter(host->windowCall);
 }
 
+#ifdef ORCHARD_PEER_FOLLOW
+#define ORCHARD_FOLLOW_TIMER 1
+// The published radio interval can open before the narrower local one.
+// Claim the completed opening timer once; never borrow a window-end call.
+static bool followerLive(Context *host) {
+    const auto &p=host->peerRenew;
+    const auto &s=p.prediction;
+    const auto token=host->windowToken;
+    return token>3 && token-3<=UINT32_MAX && !isShuttingDown(host) &&
+        host->mainCall && host->windowCall && host->mainCall!=host->windowCall &&
+        __atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE)==token-3 &&
+        __atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&host->published,__ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&host->peerProbe.box.cancelled,__ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&p.box.cancelled,__ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&s.follow.state,__ATOMIC_ACQUIRE)==OrchardFollowTaken &&
+        __atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE)==OrchardPredictArmed &&
+        __atomic_load_n(&p.change.phase,__ATOMIC_ACQUIRE)==OrchardChangeIdle;
+}
+
+static bool peerFollowerWake(Context *host,t_ptr token,t_u64 opening,t_u64 latest) {
+    t_u32 done=4;
+    if (!opening || opening>latest ||
+        !__atomic_compare_exchange_n(&host->windowState,&done,9,false,
+                                     __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return false;
+    t_u64 now=0;
+    if (host->windowToken!=token || !followerLive(host) ||
+        host->windowOpening>opening || latest>host->windowLatest ||
+        bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS || now>latest ||
+        latest-now>=16384000 || !followerLive(host)) return false;
+    host->windowNext=opening;
+    host->windowLatest=latest;
+    if (now>=opening) {
+        __atomic_store_n(&host->windowState,11u,__ATOMIC_RELEASE);
+        return true; // This very turn reaches the normal publisher.
+    }
+    uint64_t deadline=0;
+    clock_interval_to_deadline(t_u32(opening-now),1,&deadline);
+    __atomic_store_n(&host->windowState,10u,__ATOMIC_RELEASE);
+    thread_call_enter_delayed(host->windowCall,deadline);
+    return true;
+}
+#endif
+
 static void peerWindowFired(thread_call_param_t arg,thread_call_param_t) {
     auto *host=static_cast<Context *>(arg);
     t_u32 armed=__atomic_load_n(&host->windowState,__ATOMIC_ACQUIRE);
+#ifdef ORCHARD_PEER_FOLLOW
+    if (armed==10) {
+        t_u64 stamp=0;
+        if (__atomic_compare_exchange_n(&host->windowState,&armed,11,false,
+                                        __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE) &&
+            followerLive(host) && bootTimeCallback(nullptr,&stamp)==MLAN_STATUS_SUCCESS &&
+            stamp>=host->windowNext && stamp<=host->windowLatest && followerLive(host))
+            thread_call_enter(host->mainCall);
+        return;
+    }
+#endif
     if (armed!=2 && armed!=6 && armed!=8) return;
     const bool ending=armed!=2,follow=armed==8;
     if (!__atomic_compare_exchange_n(&host->windowState,&armed,ending ? 7u : 3u,false,

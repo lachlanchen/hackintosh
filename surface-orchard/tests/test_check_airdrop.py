@@ -654,6 +654,18 @@ class StationCheck(unittest.TestCase):
             self.assertFalse(check.discovery_closed(other, released))
             self.assertFalse(check.discovery_closed(released, other))
 
+    def test_direct_follow_history_requires_one_known_matching_claim(self):
+        self.assertIsNone(check.follow_history({}, {}))
+        for bits in range(64):
+            node = dict(OrchardPeerCreateHistory=259, OrchardPeerFollow=0x51000000 | bits)
+            stable = bits in (1, 3, 5, 7, 15, 31, 63)
+            self.assertEqual("Not proof of a transfer" in check.follow_history(node, node), stable)
+            self.assertEqual("window published" in check.follow_history(node, node), bits==63)
+            for bad in ({}, dict(node, OrchardPeerCreateHistory=3),
+                        dict(node, OrchardPeerFollow=True), dict(node, OrchardPeerFollow=0x51000040)):
+                self.assertIn("No stable", check.follow_history(node, bad))
+        self.assertIn("No stable", check.follow_history(node, dict(node, OrchardPeerFollow=0x5100001f)))
+
     def test_home_receipts_require_one_claim_and_synchronized_histories(self):
         def sample(first, last, flags=31):
             return dict(OrchardPeerCreateHistory=259, OrchardPeerDiscovery=0x11800600 | flags,

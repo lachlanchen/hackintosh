@@ -764,6 +764,21 @@ def discovery_closed(before, current, *, required=False):
     return bool(fields and fields[1] == 6 and fields[3] in (4, 5, 6, 7, 8, 9))
 
 
+def follow_history(before, current):
+    key = "OrchardPeerFollow"
+    if key not in before and key not in current:
+        return None
+    word = _repeatable_uint(before, current, key, 0x51000001, 0x5100003f)
+    claim = claimed_history(before)
+    stages = {1: "observed direct master", 3: "local phase measured",
+              5: "Apple chose the peer; no matching local phase",
+              7: "Apple chose the measured peer", 15: "six timing controls applied",
+              31: "local clock checks completed", 63: "one data window published"}
+    if not word or claim is None or claim != claimed_history(current) or word & 63 not in stages:
+        return "No stable peer election history."
+    return f"Peer timing history: {stages[word & 63]}. Not proof of a transfer."
+
+
 def home_receipts(before, current):
     """Observation order at the receiver, not the order in the air."""
     key = "OrchardPeerHomeReceipts"
@@ -896,6 +911,9 @@ def explain_creation(before, current):
         classes = home_receipts(before, current)
         if classes:
             print(classes)
+        timing = follow_history(before, current)
+        if timing:
+            print(timing)
     return True
 
 

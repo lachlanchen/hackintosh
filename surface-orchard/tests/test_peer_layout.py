@@ -57,7 +57,7 @@ class PeerLayoutTests(unittest.TestCase):
             check(None, None, None, child_id=True)
 
     def test_linked_bind_variants_must_not_mix(self):
-        from build_peer_device import check_bind_symbols
+        from build_peer_device import check_bind_symbols, FOLLOW_SYMBOLS
         legacy = ("__ZN15OrchardPeerPort14bindRegisteredERj", "__ZN15OrchardPeerPort5gatedENS_4StepE")
         guarded = (legacy[0]+"20OrchardPeerBindCheck", legacy[1]+"PK20OrchardPeerBindCheck",
                    "__ZNK15OrchardPeerPort9sameChildEP7__ifnet",
@@ -150,6 +150,15 @@ class PeerLayoutTests(unittest.TestCase):
                 latches = {"_orchard_latch_query", "_orchard_latch_reply"}
                 sync = dict(baseline, rx_info=True, tx_overlap=True, peer_intent=True)
                 check_bind_symbols(asked | latches, peer_latch=True, **sync)
+                follower = asked | latches | FOLLOW_SYMBOLS
+                check_bind_symbols(follower, peer_latch=True, peer_follow=True, **sync)
+                for symbol in FOLLOW_SYMBOLS:
+                    with self.assertRaisesRegex(ValueError, "Mismatched typed follower"):
+                        check_bind_symbols(follower-{symbol}, peer_latch=True, peer_follow=True, **sync)
+                    with self.assertRaisesRegex(ValueError, "Mismatched typed follower"):
+                        check_bind_symbols(asked | latches | {symbol}, peer_latch=True, **sync)
+                with self.assertRaisesRegex(ValueError, "Follow requires paired firmware"):
+                    check_bind_symbols(follower, peer_follow=True, **sync)
                 for one in latches:
                     with self.assertRaisesRegex(ValueError, "Mismatched secondary clock"):
                         check_bind_symbols(asked | {one}, peer_latch=True, **sync)

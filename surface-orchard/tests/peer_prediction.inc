@@ -20,6 +20,12 @@ extern void peer_handoff_clock_checks(void);
 extern void peer_handoff_receipts(t_u64,unsigned,const orchard_cross_event *,const orchard_cross_event *);
 extern void peer_handoff_confirm(t_u64,unsigned,const orchard_rx_latch *,const orchard_rx_latch *);
 extern void peer_handoff_management(t_u64,int,const t_u8 *);
+#ifdef ORCHARD_PEER_FOLLOW
+extern void peer_handoff_oscillator(const t_u64 *);
+extern t_u64 peer_follow_due(unsigned,unsigned);
+extern void peer_follow_turn(void);
+extern void peer_follow_enable(t_u64 stamp,int valid);
+#endif
 extern void peer_handoff_offer(t_u64,const orchard_sync_request *);
 extern void peer_handoff_finish(t_u64);
 extern void peer_handoff_read(t_u64,const orchard_sync_request *);
@@ -375,6 +381,9 @@ static void measure_local(orchard_probe *p,const orchard_local_tick *start)
     }
     timed=NULL;
     assert(q->consumed && !q->discard && orchard_clock_idle(&adapter));
+#ifdef ORCHARD_PEER_FOLLOW
+    if (s->measure) return;
+#endif
     if (aligned_at) ++local_aligned;
     ++local_accepted;
 }
@@ -1047,6 +1056,94 @@ static void home_latch_faults(orchard_probe *first,orchard_probe *p,t_u8 fields[
 }
 #endif
 
+#ifdef ORCHARD_PEER_FOLLOW
+static void follow_refusals(const orchard_probe *p)
+{
+    const orchard_prediction *s=&p->prediction;
+    const orchard_follower *f=&s->follow;
+    for (unsigned i=0;i<22;++i) {
+        orchard_follower test=*f;
+        orchard_follow_plan plan=f->plan;
+        t_u64 sample=s->last_ns;
+        test.state=OrchardFollowOffered;
+        switch (i) {
+        case 0: ++plan.source.probe; break;
+        case 1: ++plan.source.confirmed_ns; break;
+        case 2: plan.source.master[5]^=2; break;
+        case 3: plan.period=0; break;
+        case 4: plan.mode=0; break;
+        case 5: plan.channel=6; break;
+        case 6: plan.slots[5]=32; break;
+        case 7: for (unsigned j=0;j<16;++j) plan.slots[16+j*12]=36; break;
+        case 8: sample=f->source.confirmed_ns+16384000; break;
+        case 9: sample=f->source.confirmed_ns-1; break;
+        case 10: test.state=OrchardFollowReady; break;
+        case 11: test.state=OrchardFollowTaken; break;
+        case 12: test.state=OrchardFollowClosed; break;
+        case 13: test.state=OrchardFollowEmpty; break;
+        case 14: test.state=OrchardFollowCopying; break;
+        case 15: test.source.master[0]|=1; break;
+        case 16: __builtin_memset(test.source.master,0,6); break;
+        case 17: __builtin_memcpy(test.source.master,p->result.bssid,6); break;
+        case 18: __builtin_memcpy(test.source.master,p->result.local[0],6); break;
+        case 19: __builtin_memcpy(test.source.master,p->result.local[1],6); break;
+        case 20: ++test.source.probe; break;
+        case 21: test.source.confirmed_ns=p->result.sampled_ns-1; break;
+        }
+        if (i>=15) plan.source=test.source;
+        assert(!orchard_follow_offer(&test,&p->result,&plan,sample));
+    }
+}
+
+static void home_follower(orchard_probe *p)
+{
+    orchard_prediction *s=&p->prediction;
+    const orchard_aw_grant *g=&s->target.grant;
+    unsigned turns=0;
+    assert(s->follow.state==OrchardFollowReady && !s->follow.resumes && !s->local.retired);
+    follow_refusals(p);
+    while (now<g->slot.start_ns) {
+        assert(turns<17);
+        now=peer_follow_due(2,turns);
+        peer_follow_turn();
+        ++turns;
+        predict_main();
+        if (now<g->slot.start_ns)
+            assert(s->target.phase==OrchardPredictWaiting && !p->change.phase);
+    }
+    assert(s->target.phase==OrchardPredictArmed && s->follow.state==OrchardFollowTaken);
+    assert(!peer_follow_due(4,turns+1) && s->follow.resumes==1);
+    assert(orchard_aw_configured(&adapter.orchard_aw.control,g) && p->change.ticket==6);
+    assert(!s->local.proof.target && !adapter.orchard_aw.local.revision && !p->publication.state);
+    peer_follow_enable(now,0);
+    aligned_at=s->follow.start_ns+16384000;
+    measure_local(p,NULL);
+    aligned_at=0;
+    assert(s->follow.resumes==3 && !p->publication.state);
+    const orchard_local_aw *local=&adapter.orchard_aw.local;
+    assert(local->counter==s->follow.ordinal+1 && local->revision && local->policy==6);
+    now=peer_follow_due(10,turns+2);
+    assert(now==local->open_ns);
+    peer_follow_turn();
+    assert(!peer_follow_due(11,turns+3));
+    predict_main();
+    assert(p->publication.state==OrchardReplyReady);
+    peer_follow_enable(now,1);
+    for (unsigned j=0;j<6;++j) {
+        orchard_sync_request expected={0};
+        assert(orchard_follow_record(&s->follow.plan,fields_sync[j],&expected));
+        peer_handoff_read(now,&expected);
+    }
+    follow_duplex(p,g);
+    peer_follow_enable(now,1);
+    now=p->publication.until_ns+1;
+    predict_main();
+    assert(!p->publication.state);
+    peer_follow_enable(now,0);
+    printf("Direct follower: %u host wakes, six controls and six replies, one expired window.\n",turns+3);
+}
+#endif
+
 /* Start with no remote, as the desktop worker does. Synthetic receipt
  * pairs are independent of the station completions counted above. */
 static void home_visit(orchard_probe *first,orchard_probe *p,const t_u8 normal[77])
@@ -1104,6 +1201,12 @@ static void home_visit(orchard_probe *first,orchard_probe *p,const t_u8 normal[7
                s->cross_serial==4 && s->filter.phase==OrchardActionReleased);
         peer_handoff_home(now,0,1);
         peer_handoff_management(now,0,fields);
+#ifdef ORCHARD_PEER_FOLLOW
+        assert(s->follow.locked==(trial<2));
+        assert(!!s->local.read_local==(trial<2));
+        assert(s->follow.state==(trial==2 ? OrchardFollowClosed : OrchardFollowReady));
+        peer_handoff_oscillator(&now);
+#endif
         prediction_commands();
 #ifdef ORCHARD_SINGLE_VISIT
         const int valid=trial<2;
@@ -1135,7 +1238,12 @@ static void home_visit(orchard_probe *first,orchard_probe *p,const t_u8 normal[7
             ++projected;
         } else assert(s->target.phase==OrchardPredictRetired && !slot.start_ns && !slot.end_ns);
         assert(!p->change.phase && !p->publication.state && !adapter.orchard_aw.local.revision);
+#ifdef ORCHARD_PEER_FOLLOW
+        if (valid) home_follower(p);
+        peer_handoff_stop(now,0,valid ? 6 : 0);
+#else
         peer_handoff_stop(now,0,0);
+#endif
         orchard_aw_disconnected(&adapter.orchard_aw);
         adapter.orchard_probe_slot=NULL;
         adapter.orchard_secondary_owner=NULL;
@@ -1570,7 +1678,12 @@ static void prediction_cases(t_u8 fields[77])
         assert(station_test_unmap(p->pbuf+p->data_offset,p->buf_pa,RxBytes,PCI_DMA_FROMDEVICE));
         card.rx_buf_list[i]=NULL;
     }
-    assert(peer_tx.posted==DispatchTurns+EchoTurns+BurstTurns+OrderTurns && peer_tx.maps==peer_tx.unmaps);
+#ifdef ORCHARD_PEER_FOLLOW
+    enum { FollowTurns=2*EchoTurns };
+#else
+    enum { FollowTurns=0 };
+#endif
+    assert(peer_tx.posted==DispatchTurns+EchoTurns+BurstTurns+OrderTurns+FollowTurns && peer_tx.maps==peer_tx.unmaps);
 #ifdef ORCHARD_TX_DRAIN
     assert(drain_reads==peer_tx.posted);
 #endif

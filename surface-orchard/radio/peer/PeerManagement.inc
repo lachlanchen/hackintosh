@@ -122,7 +122,13 @@ bool OrchardPeerOwner::management() {
     }
     // Entry transfers the lease even if the peer manager then drops it.
     // No retry, post-submit access, success inference or fallback to en*.
+#ifdef ORCHARD_PEER_FOLLOW
+    if (Host::invitePeer(host,initial,ports.station,ports.peer,peer->invited)) delivering=current_thread();
+#endif
     orchardManagementInput(peer,buffer,12,&info,sizeof(info));
+#ifdef ORCHARD_PEER_FOLLOW
+    delivering=nullptr;
+#endif
     if (!current()) return false;
     finish.release();
     return Host::armPeerClock(host,initial);

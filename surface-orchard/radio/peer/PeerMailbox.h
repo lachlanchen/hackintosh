@@ -17,6 +17,12 @@
 #include "PeerEndLease.h"
 #include "PeerManagement.h"
 #include "PeerActionIO.h"
+#ifdef ORCHARD_PEER_FOLLOW
+#ifndef ORCHARD_PEER_LATCH
+#error "Follow requires paired firmware clocks"
+#endif
+#include "PeerFollow.h"
+#endif
 
 #ifdef ORCHARD_PEER_LATCH
 #if !defined(ORCHARD_PEER_INTENT) || !defined(ORCHARD_PEER_FUSION)
@@ -81,6 +87,9 @@ typedef struct {
 #ifdef ORCHARD_PEER_LATCH
     orchard_peer_latch edges[OrchardLatchCount];
     t_u32 measure;
+#ifdef ORCHARD_PEER_FOLLOW
+    orchard_follower follow;
+#endif
 #endif
     t_u32 clock_active;
     t_u8 country[COUNTRY_CODE_LEN],count,bracketed;
