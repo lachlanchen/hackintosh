@@ -18,6 +18,9 @@ enum class ContextFault {
     none, delayed, lateValue, noMapping, shortPage, stalePage, repeatedPage, controllerPage,
     missingTable, badProgram, badHeader, earlyRead, aliased, wrongReset, laterPair, badEngine,
     changedCapacity, powerOff, idleStuck, bundleStuck, otherContext, fifoFault, badTimeout,
+#ifdef ORCHARD_RESIDENT_WINDOW
+    fifoBusy, switchBusy,
+#endif
     droppedClear, lostRestore, duringWait, atEnd, lateReply, movedPlan
 };
 struct ContextModel {
@@ -105,6 +108,10 @@ bool Host::boundIO(Page p,uint32_t offset,bool write,uint32_t &value) {
         value=slot;
         if (key==0x200 && f==ContextFault::powerOff) value=0;
         if (key==0x2640 && f==ContextFault::fifoFault) value=0x40000000;
+#ifdef ORCHARD_RESIDENT_WINDOW
+        if (key==0x2640 && f==ContextFault::fifoBusy) value=0x80000000;
+        if (key==0x2640 && f==ContextFault::switchBusy) value=0x8000;
+#endif
         if (key==0x40060c) {
             ++m.idles;
             if (m.idles==1 && f==ContextFault::lateValue) reg(0x404154)=0x31415926;

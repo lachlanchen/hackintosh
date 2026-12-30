@@ -9,6 +9,9 @@
 #ifdef ORCHARD_UPLOAD_WINDOW
 #include "FifoRegisters.hpp"
 #endif
+#ifdef ORCHARD_RESIDENT_WINDOW
+#include "Resident.hpp"
+#endif
 
 namespace orchard::pascal::frame::acr {
 struct ContextViews {
@@ -57,6 +60,41 @@ public:
 #ifdef ORCHARD_UPLOAD_PORT
     Page fifoPage() const { return views_.pages[1]; }
     uint32_t fifoRoute() const { return list_; }
+#ifdef ORCHARD_RESIDENT_WINDOW
+    bool resident(const Hold &hold,const channel::Binding &id,const Page &slot) const {
+        namespace r=channel::resident;
+        namespace f=channel::fifo;
+        if (!channel() || list_>=f::lists || engine_<0x2640 || engine_>0x2680 ||
+            ((engine_-0x2640)%8) || id.target!=channel::Target::video ||
+            id.bindWord()==UINT32_MAX || id.channel>=f::channels ||
+            !slot.exact(f::slotPage(id.channel)) || !owner_.stable(hold,g_.views_) || !channel())
+            return false;
+        const auto *ccsr=slot.words+f::slot(id.channel)%page/4;
+        const auto *mc=views_.pages[0].words;
+        const auto *fifo=views_.pages[1].words;
+        const auto *gr=views_.pages[2].words;
+        static_assert(ContextViews::offsets[0]==0 && ContextViews::offsets[1]==f::global &&
+                      ContextViews::offsets[2]==0x400000);
+        // Use only the already pinned BAR pages. Never acknowledge an
+        // interrupt from the polling path. A runlist event isn't a fault.
+        auto sample=[&]() {
+            const uint32_t power=mc[enable/4];
+            if (!mmio::readable(power) || !(power&0x1000) ||
+                ccsr[0]!=id.bindWord() || !f::channelState(ccsr[1],true) ||
+                !f::complete(fifo[f::preempt%page/4]) ||
+                !f::complete(fifo[f::status(list_)%page/4]) ||
+                !r::context(fifo[engine_%page/4],id.channel,id.group)) return false;
+            const uint32_t ctx=g_.views_.fecs.words[Window::current/4];
+            return (!(ctx&(1u<<31)) ? (!ctx || ctx==(id.instance>>12)) : ctx==id.bindWord()) &&
+                !(fifo[r::interrupt%page/4]&~r::runlistEvent) &&
+                !fifo[r::mmu%page/4] && !fifo[r::pbdma%page/4] && !gr[r::graphics%page/4];
+        };
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (!sample()) return false;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        return sample() && owner_.stable(hold,g_.views_) && channel();
+    }
+#endif
 #endif
 #ifdef ORCHARD_UPLOAD_WINDOW
     bool inactive(const Hold &hold) const {
@@ -183,7 +221,11 @@ bool BoundWindow<Words>::idle(bool &wait) {
     uint32_t posted,mc,engine,grBusy;
     if (!read(status,posted) || !read(enable,mc) || !(mc&0x1000) ||
         !read(engine_,engine) || (engine&0x40000000) || !read(busy,grBusy)) return false;
+#ifdef ORCHARD_RESIDENT_WINDOW
+    wait=channel::resident::executing(engine,grBusy);
+#else
     wait=(engine&0x8000) || (grBusy&1);
+#endif
     return true;
 }
 

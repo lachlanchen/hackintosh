@@ -21,6 +21,28 @@ using channel::Action;
 }
 
 namespace windowtest {
+#ifdef ORCHARD_RESIDENT_WINDOW
+static void checkContext() {
+    namespace r=chan::resident;
+    constexpr unsigned cid=41,group=88;
+    for (unsigned n=0;n<4096;++n) {
+        for (auto type : {0u,0x1000u}) {
+            const auto id=type|n;
+            const bool expected=n==(type ? group : cid);
+            assert(r::context(0x80002000|id,cid,group)==expected);
+            assert(r::context(0x0000c000|id,cid,group)==expected);
+            assert(r::context(0x0000a000|(id<<16),cid,group)==expected);
+            assert(r::context(0x0000e000|id|((0x1000|group)<<16),cid,group)==expected);
+            assert(r::context(0x0000e000|cid|(id<<16),cid,group)==expected);
+            assert(!r::context(0x40002000|id,cid,group));
+        }
+    }
+    assert(r::context(0,cid,group) && !r::context(0x80000000,cid,group));
+    assert(!r::context(0x4000,cid,group) && !r::context(0x6000,cid,group));
+    assert(!r::context(0x8000,cid,group) && !r::context(0,4096,group));
+    assert(!r::context(0,cid,4096) && !r::context(0xbad02029,cid,group));
+}
+#endif
 static void verifyTrainingWindow(const Components &c) {
     using Worker=TrainingWindow<Bus>;
     using Phase=Worker::State;
@@ -38,7 +60,13 @@ static void verifyTrainingWindow(const Components &c) {
 #else
     constexpr unsigned swaps=0;
 #endif
-    for (unsigned trial=0;trial<trials+swaps;++trial) {
+#ifdef ORCHARD_RESIDENT_WINDOW
+    checkContext();
+    constexpr unsigned incidents=14;
+#else
+    constexpr unsigned incidents=0;
+#endif
+    for (unsigned trial=0;trial<trials+swaps+incidents;++trial) {
         const unsigned fault=trial<trials ? trial : 0;
         Trial<> t(c);
         FirmwarePin pin(t.image);
@@ -83,7 +111,7 @@ static void verifyTrainingWindow(const Components &c) {
         trainingtest::Registers registers(modelFifo);
         trainingtest::WindowRam ram(port,usable);
 #ifdef ORCHARD_UPLOAD_PORT
-        const unsigned swap=trial<trials ? 0 : trial-trials+1;
+        const unsigned swap=trial>=trials && trial<trials+swaps ? trial-trials+1 : 0;
         if (swap<=2) ram.fault=swap;
         else registers.fault=34+swap;
 #endif
@@ -105,6 +133,39 @@ static void verifyTrainingWindow(const Components &c) {
         assert(port.bound && !port.put() && !q->retire(backing));
         Worker other(*q,window,registers);
         assert(!other.begin(backing) && !other.step() && !other.passed());
+#ifdef ORCHARD_RESIDENT_WINDOW
+        if (trial>=trials+swaps) {
+            assert(run.step() && ram.drains==1 && port.put()==2 && !port.get());
+            port.sent=ram.drains;
+            port.fetch();
+            port.reply(0);
+            // Progress and the response agree, but the GPU has lost the
+            // channel. No second request or teardown through stale MMIO.
+            switch (trial-trials-swaps) {
+            case 0: reg(0x2100)|=1; break;
+            case 1: reg(0x259c)=1; break;
+            case 2: reg(0x25a0)=1; break;
+            case 3: reg(0x2640)|=0x40000000; break;
+            case 4: reg(0x2640)^=1; break;
+            case 5: reg(0x2640)|=0xc000|(7u<<16); break;
+            case 6: reg(0x400100)=1; break;
+            case 7: ++t.host.fe[0xb00/4]; break;
+            case 8: ap.slot[registers.index]^=1; break;
+            case 9: ap.slot[registers.index+1]^=1; break;
+            case 10: reg(0x200)=0; break;
+            case 11: reg(0x2634)=1<<20; break;
+            case 12: reg(0x2284+8*routes.graphics.list)=1<<20; break;
+            case 13: reg(0x2640)=0xdead2001; break;
+            }
+            assert(!run.step() && run.state()==Phase::isolated && !run.passed() &&
+                   !run.verifiedSteps() && !bus.releases && !bus.fifo.releases &&
+                   port.holds==1 && !port.stops && ram.drains==1 && port.put()==2);
+            assert(!run.step() && !run.cancel() && !run.releaseAfterReset());
+            port.reset=true;
+            assert(run.releaseAfterReset() && !run.passed() && run.state()==Phase::reset);
+            continue;
+        }
+#endif
         for (unsigned i=0;i<count;++i) {
             assert(bus.bytes==data && bus.fifo.bytes==fifo && !bus.releases && !bus.fifo.releases);
             assert(run.step() && ram.drains==i+1 && port.put()==i+2 && port.get()==(i ? i+1 : 0));
@@ -168,6 +229,7 @@ static void verifyTrainingWindow(const Components &c) {
     }
 #ifdef ORCHARD_UPLOAD_WINDOW
     if (swaps) std::printf("Pinned ports: %u swapped views and changed lists refused before FIFO writes. Host only.\n",swaps);
+    if (incidents) std::printf("Resident queue: %u faults after fetch isolated despite a correct reply. Host only.\n",incidents);
     std::printf("Upload: %u refusals, full PRAMIN comparison before 24 host responses. No GPU execution.\n",
                 trials-1);
 #else

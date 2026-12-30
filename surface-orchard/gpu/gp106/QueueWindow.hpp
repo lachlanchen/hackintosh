@@ -129,6 +129,24 @@ private:
 #ifdef ORCHARD_TRAINING_WINDOW
     template<class> friend class TrainingWindow;
     bool advanceRun(const Backing &,TrainingRun &,bool cancel);
+#ifdef ORCHARD_RESIDENT_WINDOW
+    bool resident(const Backing &b,const channel::Binding &id) {
+        const auto &h=controller_.hold_;
+        const auto &v=transfer_.views;
+        auto liveLease=[&] {
+            firmware::sec2boot::Stamp now{};
+            if (!busy_ || phase_!=Progress::delivered || transfer_.stage!=Stage::ready ||
+                space_.phase_!=Phase::training || !(id==queue_.identity_) ||
+                id.generation!=v.generation || v.ticket!=space_.grant_.ticket ||
+                !same(b) || !owner_.owns(h,space_.grant_,v) || !live(b) ||
+                !owner_.held(h,nullptr,now) || !live(b) ||
+                now.generation!=h.attempt.generation || now.us<controller_.last_) return false;
+            controller_.last_=now.us;
+            return true;
+        };
+        return liveLease() && graphics_.resident(h,id,v.slot) && liveLease();
+    }
+#endif
 #endif
     enum class Progress { empty, reserved, started, placed, composed, delivered, retired, failed };
     ControllerWindow<Words> &controller_;

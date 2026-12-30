@@ -11,7 +11,11 @@ namespace orchard::pascal::frame::acr {
 // QueueWindow outlive this object, including during isolation. No submit
 // or address arguments cross the interface. One turn per event or poll.
 template<class Words>
-class TrainingWindow final : private QueueWindow<Words>::Consumer {
+class TrainingWindow final : private QueueWindow<Words>::Consumer
+#ifdef ORCHARD_RESIDENT_WINDOW
+    , private channel::EngineWatch
+#endif
+{
     using Window=QueueWindow<Words>;
     using Ready=typename Window::Ready;
     using Turn=firmware::sec2boot::ControllerTurn;
@@ -37,6 +41,11 @@ public:
         return state_==State::retired && session_ && session_->run.passed() && verifiedSteps()==steps;
     }
 private:
+#ifdef ORCHARD_RESIDENT_WINDOW
+    bool resident(const channel::Binding &id) override {
+        return busy_ && state_==State::running && session_ && window_.resident(backing_,id);
+    }
+#endif
     // These constructors capture queue identity. Construct in-place only
     // when the saved context and its published mappings are immutable.
     struct Session {
@@ -45,8 +54,14 @@ private:
         channel::QueueControl control;
         TrainingRun run;
         static void *operator new(size_t,void *p) noexcept { return p; }
+#ifdef ORCHARD_RESIDENT_WINDOW
+        Session(const Ready &v,channel::EngineOwner &mapping,channel::SchedulerPort &device,
+                channel::EngineWatch &watch)
+            : engine(v.queue,v.arena,v.grant,{v.input,v.base,v.layout,v.workspace,v.length,watch},mapping,device),
+#else
         Session(const Ready &v,channel::EngineOwner &mapping,channel::SchedulerPort &device)
             : engine(v.queue,v.arena,v.grant,{v.input,v.base,v.layout,v.workspace,v.length},mapping,device),
+#endif
               port(v.queue,engine),control(v.queue,port),run(control) {}
     };
     Window &window_;
@@ -70,7 +85,11 @@ private:
         if (a.generation!=v.grant.generation || a.ticket!=v.grant.ticket ||
             !pins.sane() || !mapping_.pin(pins) || !device_.pin(pins)) return false;
 #endif
+#ifdef ORCHARD_RESIDENT_WINDOW
+        session_=new (storage_) Session(v,mapping_,device_,*this);
+#else
         session_=new (storage_) Session(v,mapping_,device_);
+#endif
         return true;
     }
     bool isolate() {

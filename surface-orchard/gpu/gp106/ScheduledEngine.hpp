@@ -4,6 +4,14 @@
 #include "UserdPort.hpp"
 
 namespace orchard::pascal::channel {
+#ifdef ORCHARD_RESIDENT_WINDOW
+class EngineWatch {
+public:
+    virtual bool resident(const Binding &)=0;
+protected:
+    ~EngineWatch()=default;
+};
+#endif
 // Serialized owner only. The page is a separate readback pinned between
 // two idle observations, never the staging image or a caller's BAR offset.
 struct ScheduleImage {
@@ -12,6 +20,9 @@ struct ScheduleImage {
     const gr::Overlay &layout;
     const uint8_t *workspace;
     size_t length;
+#ifdef ORCHARD_RESIDENT_WINDOW
+    EngineWatch &watch;
+#endif
 };
 struct ScheduleReadback {
     RunlistReading before, after;
@@ -62,5 +73,8 @@ private:
     UserdBlock block_{};
     Phase phase_=Phase::fresh;
     uint64_t last_=0;
+#ifdef ORCHARD_RESIDENT_WINDOW
+    mutable bool lost_=false;
+#endif
 };
 }

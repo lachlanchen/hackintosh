@@ -29,6 +29,11 @@ struct Registers final : channel::SchedulerPort,channel::FifoOwner {
         pending=0x284/4+2*r.before.id;
         for (unsigned i=0;i<words;++i) regs[i]=slots[i]=sentinel;
         regs[preempt]=regs[pending]=slots[index]=0;
+#ifdef ORCHARD_RESIDENT_WINDOW
+        regs[0x100/4]=0x40000000; // runlist update notification
+        regs[0x59c/4]=regs[0x5a0/4]=0;
+        regs[0x640/4]=0x2000|b.channel;
+#endif
         slots[index+1]=0x3020; // unrelated fields; no command or active state
         std::memcpy(want,regs,page);
         std::memcpy(expected,slots,page);

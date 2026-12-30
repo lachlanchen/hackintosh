@@ -51,8 +51,18 @@ bool ScheduledEngine::acquire(const Binding &id, UserdBlock &out) {
 }
 
 bool ScheduledEngine::current(const Binding &id,const UserdBlock &b) const {
+#ifdef ORCHARD_RESIDENT_WINDOW
+    // A cursor can advance before the engine faults. Latch the first
+    // failure; never stop or release a queue after losing its identity.
+    if (lost_ || phase_!=Phase::online || !(id_==id) || !b.valid(id) ||
+        b.words!=block_.words || b.ticket!=block_.ticket) return false;
+    lost_=!mapping_.current(id_,block_) || !image_.watch.resident(id_) ||
+          !mapping_.current(id_,block_);
+    return !lost_;
+#else
     return phase_==Phase::online && id_==id && b.valid(id) && b.words==block_.words &&
         b.ticket==block_.ticket && mapping_.current(id_,block_);
+#endif
 }
 
 bool ScheduledEngine::drainDeviceWrites(const Binding &id,const UserdBlock &b) {
@@ -62,6 +72,9 @@ bool ScheduledEngine::drainDeviceWrites(const Binding &id,const UserdBlock &b) {
 bool ScheduledEngine::revoke(const Binding &id) {
     if (!(id_==id) || (phase_!=Phase::mapping && phase_!=Phase::online)) return false;
     const bool started=phase_==Phase::online;
+#ifdef ORCHARD_RESIDENT_WINDOW
+    if (started && !current(id,block_)) return false;
+#endif
     phase_=Phase::stopping;
     if (started && !drive(true,{nowUs(),Runlist::budgetUs})) return false;
     if (!mapping_.revoke(id_)) return false;

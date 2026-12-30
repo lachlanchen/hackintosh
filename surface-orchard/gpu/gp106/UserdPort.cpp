@@ -63,6 +63,9 @@ bool UserdPort::publish(const Binding &b,unsigned offset,uint32_t before,uint32_
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     const uint64_t ready=monotonicUs();
     if (ready<start || !window.open(ready)) return reject();
+#ifdef ORCHARD_RESIDENT_WINDOW
+    if (!active()) return reject();
+#endif
 
     // Exactly one possible store. A changed ticket, timeout or unconfirmed
     // readback after this point is ambiguous and must never be retried.

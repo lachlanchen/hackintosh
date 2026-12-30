@@ -1785,6 +1785,40 @@ mappings, a replacement ticket, and a different valid route. The
 relocatable object is not linked into either normal boot or Wave.
 It supplies neither a CUDA runtime nor a working `nvidia-smi`.
 
+### Checking a running channel
+
+The separate `resident-window` build checks the engine after the runlist
+is installed. A GPU can fetch a command before faulting. Even a matching
+response in RAM is not enough to release its buffers. This distinction
+also appears in Pectin's [job outcomes](https://github.com/Cosmo/pectin/blob/3fe0705be7b96dc822ed074476ec808b1b0c9222/drivers/gpu/completion.hpp)
+and [buffer lifetime](https://github.com/Cosmo/pectin/blob/3fe0705be7b96dc822ed074476ec808b1b0c9222/drivers/gpu/buffer_use.hpp).
+The OnePlus [fence wait](https://github.com/yzddmr6/onepluspad-2pro-macos/blob/7e6ee045c7da64aacc8f24fb7ec8e6a7ea2e34e0/drivers/soc/gpu/Sm8750Gpu/adreno830/A830Fence.cpp)
+rechecks progress before sleeping. Neither V3D nor Adreno register values
+apply here.
+
+The [GP106 PFIFO definitions](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_fifo_gp106.h#L419-L505)
+distinguish engine busy (bit 31) from context switch (bit 15). Wait for
+both during context construction. During execution, [check the valid
+channel or group IDs](../gpu/gp106/Resident.hpp) for each context state,
+the bound instance, graphics power, preemption, runlist, FECS context,
+PFIFO, GR, PBDMA and MMU faults through the original mappings. A runlist
+notification alone is not a fault. The worker doesn't acknowledge any
+interrupt. On failure, stop submitting and retain the allocation until
+independent reset confirmation. A reset is never a passing result.
+
+```sh
+bash scripts/build_gp106.sh resident-window
+python3 -B tools/gp106_imports.py resident-window "$RESIDENT_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$NOUVEAU" "$GP106_FIRMWARE" --resident "$GP106_HEADERS"
+```
+
+Both macOS object builds matched, including 16 boot imports. The
+[host test](../tests/gp106_training_window.inc) injects 14 faults after a
+fetch and a valid reply, verifies no second submission or early release,
+and exercises a successful 24-step sequence in RAM. The original
+`ports-window` object still matches its earlier digest. No new MMIO,
+GPU power-up, kernel launch or CUDA result on the physical Surface.
+
 ### Training queue backing
 
 [QueueBacking](../gpu/gp106/QueueBacking.cpp) connects the saved-context
