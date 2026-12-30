@@ -32,7 +32,13 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
-**December 30: [Carry](docs/FUSION.md#carry).** For the latest optional
+**December 30: [Signal](docs/FUSION.md#signal).** The optional Kingston
+entry is `configfile /signal.cfg`, no second key. It keeps Carry's daily
+device configuration and tests [direct Apple peer timing](docs/NATIVE-WIFI.md#following-an-elected-peer)
+on an already joined station. The GTX status reader is unchanged.
+This is not a CUDA driver, a verified transfer or a required restart.
+
+**December 30: [Carry](docs/FUSION.md#carry).** For the preceding optional
 Marvell trial, use `configfile /carry.cfg` at Kingston GRUB, with no
 second key. For daily use, stay on normal macOS. Carry keeps Wave as
 rollback and changes only the radio executable in its boot payload.
@@ -731,7 +737,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | [Battery](docs/BATTERY.md) | One pack published on macOS; optional read-only historical Windows two-pack comparison | Live base-pack telemetry and accurate whole-device percentage |
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
 | [Touchpad while typing](docs/DAILY-USE.md#type-cover-typing-guard) | Combined USB boot reports the 400 ms guard enabled. The automatic `work.cfg` also includes the plugin. | Physical typing, click, drag and wake tests; internal daily driver unchanged |
-| AirDrop and Universal Clipboard | Bidirectional discovery on earlier trials. No AWDL interface on plain boot. [Carry](docs/FUSION.md#carry) adds a host-tested fix for overlapping transmissions. | Physical Carry boot, native peer transfer and cross-device paste |
+| AirDrop and Universal Clipboard | Bidirectional discovery on earlier trials. No AWDL interface on plain boot. [Signal](docs/FUSION.md#signal) adds host-tested election and clock handling to Carry. | Physical Signal boot, native peer transfer and cross-device paste |
 | Internal display | Intel drives the panel. A mode switch recovered a black panel after wake. [Graphics preflight](docs/references/STALLS.md#intel-display-watchdog) caught the recorded restart loop in replay. | Preventing another WindowServer hang, reliable wake |
 | [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Build 14 active with both formats on plain boot. OV7251 test bars passed separately. | Build 14 video calls, front full-window rate and a passive IR scene |
 | NVIDIA/CUDA | [GP106 identified](docs/NVIDIA-RESEARCH.md#cached-pci-queries) at PCIe Gen 3 x4. [Join](docs/NVIDIA-RESEARCH.md#wake-and-join) measured controller storage, not VRAM. The [nested PPWR port](docs/NVIDIA-RESEARCH.md#nested-port) is offline only. Normal boot keeps the GTX off. | Trusted board firmware, physical VRAM measurement, GPU command completion, NVML and CUDA training on macOS 15 |

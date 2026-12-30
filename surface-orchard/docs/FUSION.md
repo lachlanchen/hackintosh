@@ -1,5 +1,64 @@
 # One boot for three attended tests
 
+## Signal
+
+**Original Surface Book 2, macOS 24G720 and paired Kingston only.**
+At Kingston GRUB press `c`, enter `configfile /signal.cfg`, press Return
+and select macOS. No second hotkey. Keep AC, the keyboard base and the
+separate network adapter connected, sign in promptly and keep Camera
+closed during hardware checks. Previous USB entry: `configfile /carry.cfg`.
+For the ordinary internal boot, power off and remove the Kingston.
+Signal does not replace either path or select itself at power-on.
+
+Signal replaces just the Marvell executable among Carry's 392 files.
+The [peer change](NATIVE-WIFI.md#following-an-elected-peer) defers the
+probe until a sync request, pairs two firmware clocks and follows one
+direct election. It is not evidence of an iPad receiving a file. The
+ordinary station, USB Bluetooth recovery, RGB camera services, touchscreen
+and typing guard do not wait for a peer or GPU test. Camera availability
+does not mean automatic capture. The [power-lines reader](NVIDIA-RESEARCH.md#flow-power-lines)
+remains status-only. There is no new automatic GPU or IR request.
+
+Before a live trial check `./orchard startup`, `./orchard bluetooth --health`
+and a station-bound `./orchard wifi-link --https`. A service integrity
+failure, recent bus error, blackout or missing recovery device blocks
+the trial. Use `./orchard airdrop` for observation. Peer history is
+specific to the loaded driver; record an actual received file separately
+in each direction and pasted content separately for Handoff.
+
+Private reproduction: add `--peer-intent --peer-latch --peer-follow` to
+the Carry build flags. Use two independently compiled radio directories
+and rebuild the two signed startup helpers from this catalog.
+
+```sh
+python3 -B tools/stage_reply.py --signal prepare --radios "$R1" "$R2"
+python3 -B tools/stage_reply.py --signal private
+python3 -B tools/flow_startup.py --signal review "$POWER" "$BLUETOOTH"
+python3 -B tools/flow_startup.py --signal upgrade "$POWER" "$BLUETOOTH"
+python3 -B tools/flow_startup.py --signal verify
+python3 -B tools/stage_reply.py --signal publish
+python3 -B tools/stage_reply.py --signal check
+./orchard check-defaults --usb "$KINGSTON" --signal
+```
+
+The desktop rollback is `tools/flow_startup.py --signal restore`, returning
+to Carry's three files. Hotspot 19 is independent: `tools/update_hotspot.py
+--from-version 18` selects its update and restore pair. None of these
+commands installs private firmware from GitHub.
+
+**December 30.** Two complete builds produced the same driver; the
+thread and address/undefined sanitizer runs passed. 944 regression
+tests and seven synthetic GRUB starts passed. Signed startup helpers
+and the next-launch menu passed readback; the Hotspot update and
+retained rollback pair verified. The ordinary desktop still failed the
+Apple Bluetooth service signature check. No live peer or GTX request.
+
+The physical Kingston passed complete readback of Signal, Carry,
+the boot chain, 1,042 recovery files and rollback helpers after one
+publication. The command is available; a real Signal boot, radio-clock
+measurements, transfer and paste are still unverified. No internal EFI
+or firmware boot order change.
+
 ## Carry
 
 **Original Surface, Kingston and macOS 24G720 only.** Carry is the optional

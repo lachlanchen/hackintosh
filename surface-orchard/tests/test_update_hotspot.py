@@ -29,6 +29,9 @@ class HotspotSwap(unittest.TestCase):
     def test_late_phone_search_preserves_switch_rollback(self):
         self.check_pair(16, "SIXTEEN", "SEVENTEEN")
 
+    def test_signal_catalog_preserves_carry_rollback(self):
+        self.check_pair(18, "EIGHTEEN", "NINETEEN")
+
     def test_carry_catalog_preserves_wave_rollback(self):
         self.check_pair(17, "SEVENTEEN", "EIGHTEEN")
 
@@ -65,7 +68,7 @@ class HotspotSwap(unittest.TestCase):
         retained = self.target.parent / "hotspot-12-rollback"
         retained.mkdir()
         with patch.multiple(app, THIRTEEN=app.TEN, FOURTEEN=app.ELEVEN):
-            for version in (8, 18, 19, 13.0, "13"):
+            for version in (8, 19, 20, 13.0, "13"):
                 with self.assertRaises(ValueError):
                     app.update(self.pair, from_version=version)
             with self.assertRaises(ValueError):

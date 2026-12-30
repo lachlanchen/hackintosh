@@ -49,6 +49,8 @@ WAVE = Trial("wave", NEAR.driver, "Near with bounded peer turns and radio metada
 WAVE_TREE = "caefa45a5cc22e2203fd189be627c822d673121bf7c62322a8728e952854be90"
 CARRY = Trial("carry", WAVE.driver, "Wave with matched concurrent peer transmit", "-1")
 CARRY_TREE = "aefba1fa3631309fd156764a28f0ee2460e1445c3af55e06b81d8cc8124d57fb"
+SIGNAL = Trial("signal", CARRY.driver, "Carry with measured direct peer timing", "-1")
+SIGNAL_TREE = "05e831ec220846f75b4c0c1860beedb335cb97181213ae2b087ad0ada3a395a3"
 WAKE_TREE = "d27078c5b0cf2670ee05fcbe040449649d99b0b04cdbf275cce6fddc586bca6c"
 COMBO_TREE = "2d9f1142c81b3e22e6d55fc27a8e79b5a3f781c93d8a44ab68d3de9781c7c6ee"
 START_TREE = "3c08add4d6afec208b1c5e9556c9c2148343b94fc7b8883de7b961687250853f"
@@ -186,6 +188,11 @@ def check_host(folder, files):
 def check_near(folder, files):
     require(folder.resolve(strict=True) == folder and len(files) == 392 and
             fingerprint(files) == NEAR_TREE and inventory(folder) == files, "Unexpected Near payload")
+
+
+def check_signal(folder, files):
+    require(folder.resolve(strict=True) == folder and len(files) == 392 and
+            fingerprint(files) == SIGNAL_TREE and inventory(folder) == files, "Unexpected Signal payload")
 
 
 def check_carry(folder, files):

@@ -2791,7 +2791,7 @@ transmission, file delivery or cross-device paste.
 
 ### Following an elected peer
 
-Optional private build: add `--peer-intent --peer-latch --peer-follow`
+Optional [Signal](FUSION.md#signal) build: add `--peer-intent --peer-latch --peer-follow`
 to the Carry switches. The first two options cover Apple sync demand
 and the paired firmware clocks above. The last connects them to one
 local schedule and the existing data path. It does not start a peer

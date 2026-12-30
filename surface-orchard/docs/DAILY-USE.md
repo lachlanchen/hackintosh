@@ -19,7 +19,8 @@ join, the Marvell source address and the separate primary route intact.
 That confirms sampled Wi-Fi traffic, not an iPhone hotspot.
 HCI connected but Apple's Bluetooth service still failed verification.
 Keep using the working connection. Do not replay a radio request or
-authorize a hardware trial from that result. [Carry](FUSION.md#carry), [Wave](FUSION.md#wave),
+authorize a hardware trial from that result. [Signal](FUSION.md#signal),
+[Carry](FUSION.md#carry), [Wave](FUSION.md#wave),
 [Near](FUSION.md#near),
 [Send](FUSION.md#send),
 [Burst](FUSION.md#burst),
@@ -33,13 +34,14 @@ another attempt.
 The [station catalog](../menu/StationCatalog.swift) is shared by the
 Wi-Fi menu, pre-login power helper, USB Bluetooth helper and Hotspot
 app. It identifies the loaded driver, not a filename on the stick.
-Wi-Fi power accepts 23 reviewed independent desktop stations in
-addition to the original bindings. Ten match the USB Host startup path;
-nine of those support the mixed-mode hotspot check in Hotspot 18. The internal
+Wi-Fi power accepts 24 reviewed independent desktop stations in
+addition to the original bindings. Eleven match the USB Host startup path;
+ten of those support the mixed-mode hotspot check in Hotspot 19. The internal
 binding keeps its own firmware and Bluetooth paths. Renaming an old
 manual trial does not equip it with automatic startup.
 
-On [Carry](FUSION.md#carry) and [Wave](FUSION.md#wave) the USB Bluetooth helper checks the loaded
+On [Signal](FUSION.md#signal), [Carry](FUSION.md#carry) and
+[Wave](FUSION.md#wave) the USB Bluetooth helper checks the loaded
 station **identity**, not a successful network join. It checks for a
 specific failed first Apple service launch and the exact HS06 USB pair.
 It leaves a healthy controller alone. A Wi-Fi login fallback is not a
@@ -493,8 +495,9 @@ Xcode. It does not install a driver. **Find Networks** lists visible,
 uniquely named WPA2 Personal candidates, even while you are connected.
 It will not disconnect the current network. Build 13 recognizes
 some WPA2/WPA3 Personal advertisements on **Wake, Join, Flow, Reply,
-Burst and Send, 24G720**. Build 15 adds Near, build 17 adds Wave, and
-build 18 adds Carry. Updating the app does not disconnect the active station.
+Burst and Send, 24G720**. Build 15 adds Near, build 17 adds Wave,
+build 18 adds Carry and build 19 adds Signal. Updating the app does
+not disconnect the active station.
 It still uses WPA2, not WPA3. Other driver builds, including the
 original internal station, retain the WPA2-only check.
 
