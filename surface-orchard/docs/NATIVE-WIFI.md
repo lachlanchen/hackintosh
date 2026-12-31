@@ -2976,6 +2976,20 @@ is rejected without withdrawing the newer agreement. No packet is
 retimed or carried forward. Receive, commit and worker checks still
 withdraw on backwards time. See [the outbox fixture](../tests/peer_outbox.cpp).
 
+#### Private receipt clients
+
+For the isolated 24G720 build with repeated timing controls and delayed
+receipts, run `python3 -B tools/build_receipt_clients.py "$RADIO_BUILD"`
+with the radio build directory (not the kext). This checks the linked
+image digest and UUID and builds both peer request clients twice.
+Only the private source copy gets the extra station identity for the
+pre-login Wi-Fi and Bluetooth helpers, menu and hotspot app. The menu
+test requires every prior identity plus exactly the new one.
+
+This is not an installer or a boot profile. Do not replace the Pulse
+binary by hand: its installed clients do not recognize the new driver.
+The host tests do not verify actual startup, association or file delivery.
+
 ### Overlapping peer output
 
 Optional private build: add `--tx-overlap` to the Wave build switches.
