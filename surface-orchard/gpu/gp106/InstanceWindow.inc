@@ -17,7 +17,7 @@ template<class T> void release(T *&p,size_t size) {
 
 void CardOwner::InstanceStore::clear() {
     firstContext::release(image,bytes);
-    firstContext::release(scratch,firstContext::prefix+bytes);
+    firstContext::release(scratch,bytes);
     firstContext::release(second,sizeof(*second));
     firstContext::release(first,sizeof(*first));
     *this={};
@@ -199,23 +199,28 @@ public:
         out={raw,context};
         return true;
     }
-    bool capture(const initial::Input &in) {
+    bool capture(const initial::Input &in,uint64_t &source) {
         // FECS has completed WFI save, and GraphicsWindow has invalidated
         // the current context. Read twice across a visibility barrier.
         uint8_t zero[8]{};
+        if (s.base>=s.scratchEnd || s.scratchEnd-s.base<=firstContext::prefix ||
+            !s.bytes || s.bytes>s.scratchEnd-s.base-firstContext::prefix) return false;
+        const uint64_t image=s.base+firstContext::prefix;
         if (!enter(in) || !flush(UploadSync::visibility) || !matches() ||
-            !transfer(s.base,s.scratch,firstContext::prefix+s.bytes,Op::get) ||
+            !transfer(image,s.scratch,s.bytes,Op::get) ||
             !select(0) || !flush(UploadSync::visibility) ||
-            !transfer(s.base+firstContext::prefix,s.image,s.bytes,Op::get) ||
-            __builtin_memcmp(s.scratch+firstContext::prefix,s.image,s.bytes) || !matches() || !tablesMatch() ||
+            !transfer(image,s.image,s.bytes,Op::get) ||
+            __builtin_memcmp(s.scratch,s.image,s.bytes) || !matches() || !tablesMatch() ||
             !transfer(s.instance+firstContext::pointer,zero,8,Op::put) ||
             !select(0) || !flush(UploadSync::visibility) || !flush(UploadSync::invalidate))
             return false;
         constexpr size_t at=firstContext::pointer, next=at+8;
-        return transfer(s.instance,s.first->instance,at,Op::compare) &&
-            transfer(s.instance+at,zero,8,Op::compare) &&
-            transfer(s.instance+next,s.first->instance+next,page-next,Op::compare) && tablesMatch() &&
-            select(0) && enter(in);
+        if (!transfer(s.instance,s.first->instance,at,Op::compare) ||
+            !transfer(s.instance+at,zero,8,Op::compare) ||
+            !transfer(s.instance+next,s.first->instance+next,page-next,Op::compare) || !tablesMatch() ||
+            !select(0) || !enter(in)) return false;
+        source=image;
+        return true;
     }
 };
 
@@ -257,7 +262,7 @@ bool CardOwner::install(const Hold &h,const initial::Input &in,InstanceViews &ou
     s.binding=in.binding;
     s.first=static_cast<initial::Mirror *>(IOMalloc(sizeof(*s.first)));
     s.second=static_cast<initial::Mirror *>(IOMalloc(sizeof(*s.second)));
-    s.scratch=static_cast<uint8_t *>(IOMalloc(firstContext::prefix+n));
+    s.scratch=static_cast<uint8_t *>(IOMalloc(n));
     s.image=static_cast<uint8_t *>(IOMalloc(n));
     if (!s.first || !s.second || !s.scratch || !s.image || !same(h) ||
         !InstanceIO(*this,h,Pass::writing,0).put(in)) return invalidate();
@@ -288,8 +293,9 @@ bool CardOwner::saved(const Hold &h,const initial::Input &in,SavedViews &out) {
     auto &s=store_;
     if (!contextReady_ || s.pass!=Pass::generated) return invalidate();
     s.pass=Pass::saving;
-    if (!InstanceIO(*this,h,s.pass,s.binding.instance&~(1u<<31)).capture(in)) return invalidate();
+    uint64_t image=0;
+    if (!InstanceIO(*this,h,s.pass,s.binding.instance&~(1u<<31)).capture(in,image)) return invalidate();
     s.pass=Pass::saved;
-    out={0,{s.scratch,firstContext::prefix+s.bytes},{s.image,s.bytes}};
+    out={0,{s.scratch,s.bytes},{s.image,s.bytes},image};
     return true;
 }

@@ -1944,6 +1944,28 @@ The unchanged case saved 65,536 bytes and continued through all 24 training
 responses in the model. This did not run code on the GTX or change its
 boot driver.
 
+#### Read only the saved context
+
+On December 31 the isolated `instance-window` build stopped copying the
+512 KiB dummy prefix during the first post-save read. The prefix still
+exists in VRAM. The header is initialized and checked before generation,
+and both saved-image reads now start at the exact reserved offset
+(`scratch.offset + 0x80000`). The [session](../gpu/gp106/FecsExchange.cpp)
+checks that address against its original allocation, not the current
+instance pointer. It requires two non-overlapping host views of exactly
+the reported size. The barrier between reads, all page-table comparisons,
+the cleared-pointer readback and the second invalidation remain mandatory.
+
+For a 65,536-byte image this changes context-data reads from 655,360
+to 131,072 bytes, avoiding 131,072 32-bit aperture reads and a 524,288-byte
+host allocation overhead. This is a size calculation, not measured GPU
+latency. The RAM fixture rejected eight additional readback faults
+(53 graphics cases total) and 29 interrupted card jobs. It retained the
+24-step queue test. Two object builds matched SHA-256
+`beea9e3c1779a6dae4666858a3d45c77fb66e5eb1464fc34d2961997928201bf`
+and the same 24 import providers. The preceding `card-window` build kept
+its original digest. **No live card command, CUDA or NVML result.**
+
 ### Training queue backing
 
 [QueueBacking](../gpu/gp106/QueueBacking.cpp) connects the saved-context

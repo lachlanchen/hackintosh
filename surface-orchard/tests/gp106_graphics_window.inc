@@ -12,7 +12,11 @@ enum class GrFault {
     scrub, running, stale, badDma, badIdle, dead, notCleared, lost, timeout, back, wrongGeneration,
     bootReply, oddSize, badRoute, badData, badTag, beforeInstall, badTable, sameMirror,
     badPointer, nullMirror, pending, bindError, others, busy, changed, newOwner, saveError,
-    invalid, reset, notClearedPointer, badRead, overlapping, shorter, badBind, badSave, switchOff
+    invalid, reset, notClearedPointer, badRead, overlapping, shorter, badBind, badSave,
+#ifdef ORCHARD_INSTANCE_WINDOW
+    noAddress, wrongAddress, virtualAddress, wrappedAddress, fullScratch, shortCopy, firstChanged, lastChanged,
+#endif
+    switchOff
 };
 static struct Transaction {
     GrFault fault;
@@ -90,12 +94,29 @@ bool Host::saved(const Hold &,const init::Input &in,SavedViews &v) {
     auto *gold=scratch+graph::fecs::reserved;
     gold[0x100]=7;
     std::memcpy(image,gold,imageBytes);
+#ifdef ORCHARD_INSTANCE_WINDOW
+    frame::Placement initial{};
+    graph::Workspace workspace{};
+    assert(in.arena.initial(in.grant,in.channel,in.binding,initial,workspace));
+    v={0,{gold,imageBytes},{image,imageBytes},initial.storage.scratch.offset+graph::fecs::reserved};
+#else
     v={0,{scratch,sizeof(scratch)},{image,imageBytes}};
+#endif
     switch (txn.fault) {
     case GrFault::notClearedPointer: v.pointer=in.binding.pointer; break;
     case GrFault::badRead: ++image[0x101]; break;
     case GrFault::overlapping: v.context.p=gold; break;
     case GrFault::shorter: --v.scratch.size; break;
+#ifdef ORCHARD_INSTANCE_WINDOW
+    case GrFault::noAddress: v.vram=0; break;
+    case GrFault::wrongAddress: v.vram-=graph::fecs::reserved; break;
+    case GrFault::virtualAddress: v.vram=in.binding.pointer; break;
+    case GrFault::wrappedAddress: v.vram=UINT64_MAX-4095; break;
+    case GrFault::fullScratch: v.scratch={scratch,sizeof(scratch)}; break;
+    case GrFault::shortCopy: --v.context.size; break;
+    case GrFault::firstChanged: image[0]^=1; break;
+    case GrFault::lastChanged: image[imageBytes-1]^=1; break;
+#endif
     case GrFault::switchOff: d.time+=2000000; break;
     default: break;
     }

@@ -48,9 +48,18 @@ public:
     // second read backs the returned view. Both must be frozen by the owner.
     bool finish(Stamp, uint64_t clearedPointer, firmware::Bytes scratch,
                 firmware::Bytes context, Input &in);
+#ifdef ORCHARD_INSTANCE_WINDOW
+    // Two host views of the same, exact physical context span. Neither
+    // includes the preceding FECS scratch header and reserved region.
+    bool finishRegion(Stamp, uint64_t clearedPointer, uint64_t vram,
+                      firmware::Bytes first, firmware::Bytes second, Input &in);
+#endif
     bool tick(Stamp);
     void cancel();
 private:
+#ifdef ORCHARD_INSTANCE_WINDOW
+    bool finishViews(Stamp, uint64_t, firmware::Bytes, size_t prefix, firmware::Bytes, Input &);
+#endif
     bool fail();
     void next(State);
     State state_ = State::initial;

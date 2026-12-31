@@ -10,7 +10,13 @@
 namespace orchard::pascal::frame::acr {
 struct GraphicsViews { channel::FifoPage fecs, gpccs; };
 struct InstanceViews { const initial::Mirror *first, *second; };
-struct SavedViews { uint64_t pointer; firmware::Bytes scratch, context; };
+struct SavedViews {
+    uint64_t pointer;
+    firmware::Bytes scratch, context;
+#ifdef ORCHARD_INSTANCE_WINDOW
+    uint64_t vram=0;
+#endif
+};
 
 // The original exclusive controller owner must keep GR powered, out of
 // reset, initialized and interrupt-serviced. All readbacks are independent,
@@ -227,7 +233,11 @@ bool GraphicsWindow<Words>::capture() {
         !read(views_.fecs,current,ctx) || ctx!=(binding_.instance&~validContext) ||
         !owner_.saved(w_.hold_,initialSpace(),data) || !check() ||
         !host(data.scratch.p,data.scratch.size) || !host(data.context.p,data.context.size) ||
+#ifdef ORCHARD_INSTANCE_WINDOW
+        !session_.finishRegion(now_,data.pointer,data.vram,data.scratch,data.context,input_) ||
+#else
         !session_.finish(now_,data.pointer,data.scratch,data.context,input_) ||
+#endif
         !space_.arena_.contains(grant_,input_)) return false;
     expected_=space_.phase_=Phase::placed;
     return true;

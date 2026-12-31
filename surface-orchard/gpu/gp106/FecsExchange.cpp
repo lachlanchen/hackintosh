@@ -44,13 +44,18 @@ bool compatible(const Input &in, const Storage &s, firmware::BankPlacement bank,
            apart(r.offset,r.bytes,bank.shadowStart,bank.allocationBytes);
 }
 
+#ifdef ORCHARD_INSTANCE_WINDOW
+bool matches(firmware::Bytes scratch, size_t prefix, firmware::Bytes copy, size_t n) {
+#else
 bool matches(firmware::Bytes scratch, firmware::Bytes copy, size_t n) {
+    constexpr size_t prefix=reserved;
+#endif
     const auto a = reinterpret_cast<uintptr_t>(scratch.p), b = reinterpret_cast<uintptr_t>(copy.p);
-    if (!a || !b || scratch.size != reserved+n || copy.size != n ||
+    if (!a || !b || scratch.size != prefix+n || copy.size != n ||
         a > UINTPTR_MAX-scratch.size || b > UINTPTR_MAX-n || !apart(a,scratch.size,b,n)) return false;
     bool nonzero=false, nonFF=false;
     for (size_t i=0; i<n; ++i) {
-        if (scratch.p[reserved+i]!=copy.p[i]) return false;
+        if (scratch.p[prefix+i]!=copy.p[i]) return false;
         if (i>=0x100) { nonzero |= copy.p[i]!=0; nonFF |= copy.p[i]!=0xff; }
     }
     return nonzero && nonFF;
@@ -162,14 +167,36 @@ bool Session::generated(Stamp now, Binding observed) {
     return true;
 }
 
+#ifdef ORCHARD_INSTANCE_WINDOW
 bool Session::finish(Stamp now, uint64_t pointer, firmware::Bytes scratch,
                      firmware::Bytes context, Input &in) {
+    return finishViews(now,pointer,scratch,reserved,context,in);
+}
+
+bool Session::finishRegion(Stamp now, uint64_t pointer, uint64_t vram,
+                           firmware::Bytes first, firmware::Bytes second, Input &in) {
+    const auto r=storage_.scratch;
+    if (r.bytes<=reserved || r.offset>UINT64_MAX-r.bytes ||
+        vram!=r.offset+reserved || sizes_.context>r.bytes-reserved) return fail();
+    return finishViews(now,pointer,first,0,second,in);
+}
+
+bool Session::finishViews(Stamp now, uint64_t pointer, firmware::Bytes scratch, size_t prefix,
+                          firmware::Bytes context, Input &in) {
+#else
+bool Session::finish(Stamp now, uint64_t pointer, firmware::Bytes scratch,
+                     firmware::Bytes context, Input &in) {
+#endif
     auto address = reinterpret_cast<uintptr_t>(&in);
     if (!tick(now) || state_!=State::saved || pointer || in.generation!=generation_ ||
         !compatible(in,storage_,bank_,sizes_.context) ||
         !apart(address,sizeof(in),reinterpret_cast<uintptr_t>(scratch.p),scratch.size) ||
         !apart(address,sizeof(in),reinterpret_cast<uintptr_t>(context.p),context.size) ||
+#ifdef ORCHARD_INSTANCE_WINDOW
+        !matches(scratch,prefix,context,sizes_.context)) return fail();
+#else
         !matches(scratch,context,sizes_.context)) return fail();
+#endif
     in.golden = {context.p, context.size, sizes_.context};
     next(State::complete);
     return true;
