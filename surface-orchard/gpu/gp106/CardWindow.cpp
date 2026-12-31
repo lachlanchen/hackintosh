@@ -70,6 +70,9 @@ bool CardOwner::valid(unsigned i) const {
 
 bool CardOwner::identified() const {
     if (!valid(0) || !current()) return false;
+#ifdef ORCHARD_RECORD_WINDOW
+    if (!decodeCurrent()) return false;
+#endif
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     const uint32_t id=maps_[0].view.words[0];
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -112,6 +115,7 @@ bool CardOwner::bind(unsigned i,uint32_t offset,uint32_t bytes,bool readOnly) {
 bool CardOwner::drop() {
 #ifdef ORCHARD_RECORD_WINDOW
     __builtin_memset(&programs_,0,sizeof(programs_));
+    powerCapability_=0;
 #endif
 #ifdef ORCHARD_INSTANCE_WINDOW
     store_.clear();
@@ -159,7 +163,7 @@ bool CardOwner::open() {
             l.banks.shadowStart+l.banks.allocationBytes>l.instance.offset ||
             !l.images.loadVA || !l.images.unloadVA || !provider()) return false;
 #ifdef ORCHARD_RECORD_WINDOW
-        if (!capturePrograms() || !provider()) return false;
+        if (!capturePrograms() || !provider() || !retainDecode()) return false;
 #endif
         for (unsigned i=0;i<context;++i)
             if (!bind(i,ContextViews::offsets[i],page,!i)) return false;

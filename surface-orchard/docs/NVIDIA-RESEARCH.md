@@ -1917,6 +1917,16 @@ including 24 simulated training responses. The relocatable object has
 27 imports, checked against the installed boot collection. No new kext,
 board firmware, physical GPU execution, CUDA or `nvidia-smi` was tested.
 
+A CPU mapping can remain after PCI memory decoding changes. The updated
+record build pins the power-management capability offset and checks the
+provider open, D0, exact PCI Command and BAR0 against the retained lease
+before reading the GPU identity again. It does not turn the device back
+on, rewrite PCI Command or claim an unmap is safe. Eight host fixtures
+revoked the PCI state after opening and made BAR0 inaccessible; all
+refused without reading BAR0 and retained their mappings until the
+fixture supplied independent quiescence evidence. This checks refusal
+behavior, not the physical panel during a power event.
+
 #### Instance aperture
 
 The separate `instance-window` object replaces the first-context
@@ -4888,6 +4898,13 @@ their two LZMA sections per image contained a 10de:1c20 entry in
 NVIDIA NPDS chain or BIT signature. These are updates for the platform,
 not a reference for the board catalog. This does not rule out a RAM
 cache or a copy on the board.
+
+[Microsoft's update history](https://support.microsoft.com/en-us/surface/updates/surface-book-2-update-history)
+identifies 394.779.768 as its last Surface Book 2 UEFI release. Both
+installed UEFI versions were already in the comparison; finding their
+version in the release history does not authenticate the captured GTX
+ROM. The separate detachable-base and NVIDIA display packages also
+did not supply a matching independent option ROM in the inspected files.
 
 For the separate [EFI reader](../tools/gp106_efi_cache.cpp), use the
 same LLVM, EDK II and optional virtual firmware paths as above:

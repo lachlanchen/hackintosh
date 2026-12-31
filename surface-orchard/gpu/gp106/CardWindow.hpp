@@ -100,6 +100,9 @@ private:
         gr::program::Tables tables;
         gr::program::Plan plan;
     } programs_{};
+    uint8_t powerCapability_=0;
+    bool retainDecode();
+    bool decodeCurrent() const;
     bool capturePrograms();
     bool checkPrograms() const;
     bool records(const Hold &,const initial::Input &,ContextRecords &);

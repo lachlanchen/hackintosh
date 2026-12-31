@@ -60,6 +60,28 @@ bool CardOwner::checkPrograms() const {
         pinned(t.methods,s.methods,graphicsFiles::methods);
 }
 
+bool CardOwner::retainDecode() {
+    UInt8 pos=0;
+    if (powerCapability_ || !current() ||
+        !pins_.device.pci.findPCICapability(kIOPCIPowerManagementCapability,&pos) ||
+        pos<0x40 || pos>0xf8 || (pos&3) || !current()) return false;
+    powerCapability_=pos;
+    return decodeCurrent();
+}
+
+// A pinned CPU map can survive a device power transition or a changed
+// PCI Command word. Check configuration space before using the BAR.
+bool CardOwner::decodeCurrent() const {
+    auto &d=pins_.device;
+    const auto pos=powerCapability_;
+    if (!pos || !current() || d.owner.getProvider()!=&d.pci || !d.pci.isOpen(&d.owner) ||
+        d.pci.configRead8(pos)!=kIOPCIPowerManagementCapability || !current()) return false;
+    const auto control=d.pci.configRead16(pos+4);
+    if ((control&3) || !current() || d.pci.configRead16(kIOPCIConfigCommand)!=pins_.command ||
+        !current() || d.pci.configRead32(kIOPCIConfigBaseAddress0)!=pins_.base) return false;
+    return current() && d.owner.getProvider()==&d.pci && d.pci.isOpen(&d.owner);
+}
+
 bool CardOwner::capturePrograms() {
     const auto &p=pins_;
     const auto &t=p.tables;

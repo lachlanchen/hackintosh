@@ -3,8 +3,12 @@
 // Keep hardware responses in the existing independent RAM model.
 #include "../gpu/gp106/CardWindow.hpp"
 #ifdef ORCHARD_RECORD_WINDOW
+#include <sys/mman.h>
 namespace orchard::pascal::frame::acr {
 struct RecordFixture {
+    static bool aperture(const CardOwner &owner) {
+        return owner.range(0,CardOwner::count);
+    }
     template<class Verify> static void observe(const CardOwner &owner,Verify verify) {
         const auto &s=owner.store_;
         if (s.pass!=CardOwner::Pass::binding) return;
@@ -175,6 +179,30 @@ static void refusals(FirmwarePin &pin,Host &host,const Layout &layout,const Boot
         if (bad) *bad^=1;
     }
     puts("Pinned graphics records: 12 rejected inputs before any register mapping.");
+    for (unsigned f=0;f<8;++f) {
+        auto hw=std::make_unique<Platform>(pin);
+        Card owner(hw->prepare(pin,host,layout,image),host);
+        assert(owner.open() && RecordFixture::aperture(owner));
+        switch (f) {
+        case 0: hw->pci.power=3; break;
+        case 1: hw->pci.power=0xffff; break;
+        case 2: hw->pci.command&=~2; break;
+        case 3: hw->pci.command&=~4; break;
+        case 4: hw->pci.client=nullptr; break;
+        case 5: hw->pci.decodedBase+=0x1000000; break;
+        case 6: hw->pci.capabilityID=0xff; break;
+        case 7: hw->client.provider=nullptr; break;
+        }
+        assert(!mprotect(bar[0],4096,PROT_NONE));
+        // A stale mapping is still valid to IOKit. Touching the BAR
+        // before checking the PCI transition would fault in this fixture.
+        assert(!RecordFixture::aperture(owner));
+        assert(!mprotect(bar[0],4096,PROT_READ|PROT_WRITE));
+        assert(!owner.close() && !hw->pci.bar.pages[0].unmapped);
+        owner.stopped=true;
+        assert(owner.close());
+    }
+    puts("Pinned graphics records: eight stale PCI leases rejected without touching BAR0.");
 #endif
     for (unsigned n=0;n<count;++n) for (unsigned f=0;f<12;++f) {
         auto hw=std::make_unique<Platform>(pin);

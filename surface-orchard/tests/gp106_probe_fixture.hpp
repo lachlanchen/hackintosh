@@ -440,6 +440,9 @@ public:
     IOMapper *parent=nullptr;
     IODeviceMemory bar;
     unsigned checks=0,loseAt=0,revision=0x030200a1,power=0,command=2;
+#ifdef ORCHARD_RECORD_WINDOW
+    unsigned capabilityID=1,decodedBase=0xe0000000;
+#endif
 #ifdef ORCHARD_POWER_VISIT
     unsigned opens=0,closes=0,enables=0,disables=0,acks=0;
     bool busy=false,foreignDecode=false,stuck=false;
@@ -615,7 +618,12 @@ public:
         if (reg==14) return header;
         if (reg==0x34) return head;
 #endif
-        assert(reg==0x60); return 1;
+        assert(reg==0x60);
+#ifdef ORCHARD_RECORD_WINDOW
+        return capabilityID;
+#else
+        return 1;
+#endif
     }
     unsigned configRead16(unsigned reg) {
 #ifdef ORCHARD_NESTED_POLL
@@ -660,6 +668,8 @@ public:
         case 8: return revision;
 #ifdef ORCHARD_NESTED_LOAD
         case 16: return observedBar;
+#elif defined(ORCHARD_RECORD_WINDOW)
+        case 16: return decodedBase;
 #else
         case 16: return 0xe0000000;
 #endif
