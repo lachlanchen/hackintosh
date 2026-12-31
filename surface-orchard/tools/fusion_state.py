@@ -7,7 +7,7 @@ CAMERA = "art.lazying.driver.OrchardFrontVideo"
 GPU = "art.lazying.driver.OrchardGP106Qualification"
 WIFI = "brainworks.driver.MarvellW8897"
 # ABI families, not permission to initiate a hardware request.
-LINES_PROFILES = ("flow.cfg", "reply.cfg", "burst.cfg", "send.cfg", "near.cfg", "wave.cfg", "carry.cfg", "signal.cfg", "retry.cfg", "pulse.cfg")
+LINES_PROFILES = ("flow.cfg", "reply.cfg", "burst.cfg", "send.cfg", "near.cfg", "wave.cfg", "carry.cfg", "signal.cfg", "retry.cfg", "pulse.cfg", "receipt.cfg")
 HANDOFF_PROFILES = ("wake.cfg", "join.cfg", *LINES_PROFILES)
 PAIRED_PROFILES = ("mesh.cfg", "start.cfg", *HANDOFF_PROFILES)
 BIND_PROFILES = ("relay.cfg", *PAIRED_PROFILES)

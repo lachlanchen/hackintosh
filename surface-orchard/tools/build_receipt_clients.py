@@ -29,15 +29,13 @@ def build(candidate):
     scripts = ("boot_power", "boot_bluetooth", "hotspot", "menu")
     for pattern in ("menu/*.swift", "menu/Info.plist", "radio/*.swift", "hotspot/*.*",
                     "radio/personal/StationHotspot.inc", "tests/*.swift",
-                    "trials/daily-bluetooth.patch", "trials/receipt-catalog.patch",
+                    "trials/daily-bluetooth.patch",
                     *(f"scripts/build_{kind}.sh" for kind in scripts)):
         for source in root.glob(pattern):
             require(source.resolve(strict=True) == source and source.is_file(), "Unexpected source link")
             target = stage / source.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
-    subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", "trials/receipt-catalog.patch"],
-                   cwd=stage, check=True)
     for name, pin in CLIENTS.items():
         review.compile_request(stage, IDENTITY, dialog=name == "peer-consent",
                                wake=True, durable=True, expected=pin)
@@ -50,7 +48,7 @@ def build(candidate):
     keys = subprocess.check_output([menu, "--test-refresh", "--test-station-keys"],
                                    timeout=30).decode().splitlines()
     require(keys and keys[-1].startswith("PASS: ") and
-            sorted(keys[:-1]) == sorted(UUID(k).hex for k in [*STATIONS, IDENTITY]),
+            sorted(keys[:-1]) == sorted(UUID(k).hex for k in STATIONS),
             "Unexpected station set")
     for mode in ("native-power", "airpods", "autojoin"):
         subprocess.run([menu, "--test-" + mode], check=True, timeout=30)

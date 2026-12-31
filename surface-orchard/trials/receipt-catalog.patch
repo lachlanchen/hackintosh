@@ -1,8 +1,0 @@
---- a/menu/StationCatalog.swift
-+++ b/menu/StationCatalog.swift
-@@ -31,3 +31,4 @@
-         "19E16EF0-6FDA-36F6-9945-897F61DE573D",
--        "321C953B-719A-34B7-A306-CB932673B4A1"
-+        "321C953B-719A-34B7-A306-CB932673B4A1",
-+        "892C8E59-6D50-3EF8-9BF4-06202D64B815"
-     ]

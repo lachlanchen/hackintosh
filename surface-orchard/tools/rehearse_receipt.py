@@ -5,20 +5,23 @@ from pathlib import Path
 import subprocess
 
 import build_receipt_clients as clients
+import boot_power
+import boot_bluetooth
+import update_hotspot as hotspot
 from fusion_state import require
 from stage_daily import check_daily_devices, fingerprint
 from stage_reply import PULSE_RADIO, flow, lease, mesh, review, wake
 from verify_recovery import digest
 
-TREE = "bd14dd12a50663386423ccca4d97633c49993b197845c4d23d91d3fb2f5fbdca"
+TREE = mesh.RECEIPT_TREE
 HELPERS = {
     "one/request-peer": clients.CLIENTS["request-peer"],
     "one-dialog/peer-consent": clients.CLIENTS["peer-consent"],
-    "build/OrchardWiFi": "b1c4268118ee33d238c8dbb33af5e7545cbcee53fdd2d4eb605c6ee8641e4f66",
-    "build/boot-power.*/second/boot-power": "39809672a0baa660b2e4d168b4aa4e1f3da51952b1c1bf721664cc754e29abdb",
-    "build/host-bluetooth.*/second/boot-bluetooth": "7d65d1ba274e4eed926d89a7bd095842337dcb21f460ae38d691ffb9c3981f9e",
+    "build/OrchardWiFi": mesh.defaults.RECEIPT_MENU,
+    "build/boot-power.*/second/boot-power": boot_power.RECEIPT_PIN,
+    "build/host-bluetooth.*/second/boot-bluetooth": boot_bluetooth.RECEIPT_PIN,
     "build/hotspot.*/Orchard Hotspot.app/Contents/MacOS/OrchardHotspot":
-        "3a64a255ad05a54280be2a8efdde24432f89293d8c27382ef91a19d5367faf72",
+        hotspot.TWENTY_THREE[hotspot.BINARY],
 }
 
 
@@ -31,6 +34,8 @@ def check_clients(folder):
         matches = list(folder.glob(pattern))
         require(len(matches) == 1, "Missing or ambiguous client: " + pattern)
         path = matches[0]
+        if path.name == "OrchardHotspot":
+            hotspot.check(path.parents[2], hotspot.TWENTY_THREE)
         require(mesh.update_menu.owned(path).st_mode & 0o100 and digest(path) == pin,
                 "Unexpected receipt client: " + pattern)
         if path.name.startswith("boot-"):
@@ -72,7 +77,7 @@ def prepare(radios, desktop):
     mesh.check_pulse(source, original)
     radio, pin = review.paired(radios, review.RADIO, original)
     files = project(original, pin)
-    target = source.parent / "camera-receipt-1"
+    target = mesh.RECEIPT.profile
     wake.stage(source, target, files, radio, source / review.GPU_BIN, verify)
     mesh.check_pulse(source, original)
     check_clients(desktop)

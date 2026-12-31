@@ -2982,8 +2982,9 @@ For the isolated 24G720 build with repeated timing controls and delayed
 receipts, run `python3 -B tools/build_receipt_clients.py "$RADIO_BUILD"`
 with the radio build directory (not the kext). This checks the linked
 image digest and UUID and builds both peer request clients twice.
-Only the private source copy gets the extra station identity for the
-pre-login Wi-Fi and Bluetooth helpers, menu and hotspot app. The menu
+The shared source catalog includes the new identity for the pre-login
+Wi-Fi and Bluetooth helpers, menu and Hotspot 23 app. This private
+build does not change the installed copies. The menu
 test requires every prior identity plus exactly the new one.
 
 This is not an installer or a boot profile. Do not replace the Pulse

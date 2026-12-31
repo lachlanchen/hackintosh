@@ -1,4 +1,4 @@
-"""Build Reply through Pulse without replacing the preceding entry or changing daily devices."""
+"""Build Reply through Receipt without replacing the preceding entry or changing daily devices."""
 import argparse
 import os
 from pathlib import Path
@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import subprocess
 
 from fusion_state import require
+import build_receipt_clients as receipt_build
 from stage_daily import check_daily_devices, direct_profiles, fingerprint
 import stage_flow as flow
 
@@ -58,6 +59,9 @@ RETRY_CLIENTS = {"request-peer": "0cadaa7e56687da713706dd0e3495f72b142359c239710
                  "OrchardWiFi": mesh.defaults.RETRY_MENU}
 RETRY_DESKTOP = mesh.RETRY.profile.parent / "retry-clients-1"
 
+RECEIPT_CLIENTS = receipt_build.CLIENTS | {"OrchardWiFi": mesh.defaults.RECEIPT_MENU}
+RECEIPT_DESKTOP = mesh.RECEIPT.profile.parent / "receipt-clients-1"
+RECEIPT_RADIO = receipt_build.RADIO
 PULSE_RADIO = "b65dea4f7bc5482edd73d919995ae24d2f5ebeb48b64b6f58968a2cc1c0fbbac"
 PULSE_CLIENTS = {"request-peer": "109793ca32539b8f41d09dd0e6ac81bde8c828a25a31ba1487172d0d1d59c828",
                  "peer-consent": "8d264c4da7816ee598cdd066d577b75fba9c9e219c93746e2b723b502dc44ee0",
@@ -79,8 +83,10 @@ class Update:
         return mesh.devices.DESKTOP[self.name + ".cfg"]
 
 
-def selection(burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False):
-    require(sum((burst, send, near, wave, carry, signal, retry, pulse)) <= 1, "Select one station pair")
+def selection(burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False):
+    require(sum((burst, send, near, wave, carry, signal, retry, pulse, receipt)) <= 1, "Select one station pair")
+    if receipt:
+        return Update("pulse", "receipt", PULSE_RADIO, RECEIPT_RADIO, RECEIPT_CLIENTS, RECEIPT_DESKTOP)
     if pulse:
         return Update("retry", "pulse", RETRY_RADIO, PULSE_RADIO, PULSE_CLIENTS, PULSE_DESKTOP)
     if retry:
@@ -100,8 +106,8 @@ def selection(burst=False, send=False, near=False, wave=False, carry=False, sign
     return Update("flow", "reply", flow.RADIO, RADIO, CLIENTS, DESKTOP)
 
 
-def project(original, station, *, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False):
-    spec = selection(burst, send, near, wave, carry, signal, retry, pulse)
+def project(original, station, *, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False):
+    spec = selection(burst, send, near, wave, carry, signal, retry, pulse, receipt)
     profiles = direct_profiles()
     require(len(original) == 392 and fingerprint(original) == profiles[spec.prior][1] and
             original.get(review.WIFI_BIN) == spec.previous and station == spec.radio and
@@ -112,27 +118,27 @@ def project(original, station, *, burst=False, send=False, near=False, wave=Fals
     return files
 
 
-def helper(name, *, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False):
-    spec = selection(burst, send, near, wave, carry, signal, retry, pulse)
+def helper(name, *, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False):
+    spec = selection(burst, send, near, wave, carry, signal, retry, pulse, receipt)
     return wake.helper(name, root=spec.desktop, pins=spec.clients)
 
 
-def verify(folder, files, *, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False):
-    spec = selection(burst, send, near, wave, carry, signal, retry, pulse)
+def verify(folder, files, *, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False):
+    spec = selection(burst, send, near, wave, carry, signal, retry, pulse, receipt)
     # A later radio must still prove every earlier handoff, not just its new one.
-    overlap = carry or signal or retry or pulse
+    overlap = carry or signal or retry or pulse or receipt
     drain = wave or overlap
     try_entry = near or drain
-    receipt = send or try_entry
+    has_receipt = send or try_entry
     wake.verify(folder, files, check=direct_profiles()[spec.name][2], radio=spec.radio,
                 station_uuid=spec.identity, gpu_uuid=mesh.devices.LINES_UUID,
-                lines=True, reply=True, burst=burst or receipt, tx_receipt=receipt,
-                try_entry=try_entry, wave=drain, overlap=overlap, follow=signal or retry or pulse,
-                repeat=retry or pulse, embedded=pulse)
+                lines=True, reply=True, burst=burst or has_receipt, tx_receipt=has_receipt,
+                try_entry=try_entry, wave=drain, overlap=overlap, follow=signal or retry or pulse or receipt,
+                repeat=retry or pulse or receipt, embedded=pulse or receipt, receipt_turns=receipt)
 
 
-def main(action, radios=None, *, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False):
-    spec = selection(burst, send, near, wave, carry, signal, retry, pulse)
+def main(action, radios=None, *, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False):
+    spec = selection(burst, send, near, wave, carry, signal, retry, pulse, receipt)
     profiles = direct_profiles()
     fallback, _, check = profiles[spec.prior]
     trial, _, _ = profiles[spec.name]
@@ -146,20 +152,20 @@ def main(action, radios=None, *, burst=False, send=False, near=False, wave=False
     check(source, original)
     if action == "prepare":
         station, pin = review.paired(radios, review.RADIO, original)
-        files = project(original, pin, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse)
+        files = project(original, pin, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt)
         wake.stage(source, target, files, station, source / review.GPU_BIN,
-                   lambda path, data: verify(path, data, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse))
+                   lambda path, data: verify(path, data, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt))
         check(source, original)
         wake.clients(folder=spec.desktop, pins=spec.clients, identity=spec.identity, durable=True)
     else:
-        files = project(original, spec.radio, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse)
-        verify(target, files, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse)
+        files = project(original, spec.radio, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt)
+        verify(target, files, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt)
     wake.desktop_files(profile=spec.name + ".cfg", lines=True)
     if action in ("check", "publish"):
         import flow_startup
         flow.join.publish_pair(original, files, write=action == "publish", startup=flow_startup,
                                fallback=fallback, target=trial,
-                               ready=lambda: flow_startup.ready(reply=not (burst or send or near or wave or carry or signal or retry or pulse), burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse))
+                               ready=lambda: flow_startup.ready(reply=not (burst or send or near or wave or carry or signal or retry or pulse or receipt), burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt))
     else:
         print(f"{spec.name.title()}: 391 files unchanged from {spec.prior.title()}. "
               "Radio and desktop clients verified. No USB change.")
@@ -172,6 +178,7 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--wave", action="store_true", help="select the Near to Wave pair")
     group.add_argument("--carry", action="store_true", help="select the Wave to Carry pair")
+    group.add_argument("--receipt", action="store_true", help="select the Pulse to Receipt pair")
     group.add_argument("--pulse", action="store_true", help="select the Retry to Pulse pair")
     group.add_argument("--retry", action="store_true", help="select the Signal to Retry pair")
     group.add_argument("--signal", action="store_true", help="select the Carry to Signal pair")
@@ -179,4 +186,4 @@ if __name__ == "__main__":
     group.add_argument("--send", action="store_true", help="select the Burst to Send pair")
     group.add_argument("--burst", action="store_true", help="select the Reply to Burst pair")
     options = parser.parse_args()
-    main(options.action, options.radios, burst=options.burst, send=options.send, near=options.near, wave=options.wave, carry=options.carry, signal=options.signal, retry=options.retry, pulse=options.pulse)
+    main(options.action, options.radios, burst=options.burst, send=options.send, near=options.near, wave=options.wave, carry=options.carry, signal=options.signal, retry=options.retry, pulse=options.pulse, receipt=options.receipt)

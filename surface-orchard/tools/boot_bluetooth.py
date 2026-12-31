@@ -33,6 +33,7 @@ CARRY_PIN = "9adab33639ef09dfe7113a22b7e4001f1e3dbd65aa538d053a0dc30faed1552f"
 SIGNAL_PIN = "9069b3e5145078c6da49bf0937f173f88e77caa5a6fae958ac41da281b7003fd"
 RETRY_PIN = "dd98bf863f891b30f83463c5d90381818e0f94c3e174928062f86891cc0dd1b4"
 PULSE_PIN = "577e645c9487629a025fe72958ed00e746866bec7e428259c75a5cb15ef1856b"
+RECEIPT_PIN = "7d65d1ba274e4eed926d89a7bd095842337dcb21f460ae38d691ffb9c3981f9e"
 
 
 def job():
@@ -48,7 +49,7 @@ def installed(*, join_only=False):
     expected = files()
     if not join_only and HELPER.is_file() and not HELPER.is_symlink():
         pin = sha256(HELPER.read_bytes()).hexdigest()
-        if pin in (FLOW_PIN, REPLY_PIN, BURST_PIN, SEND_PIN, NEAR_PIN, WAVE_PIN, CARRY_PIN, SIGNAL_PIN, RETRY_PIN, PULSE_PIN):
+        if pin in (FLOW_PIN, REPLY_PIN, BURST_PIN, SEND_PIN, NEAR_PIN, WAVE_PIN, CARRY_PIN, SIGNAL_PIN, RETRY_PIN, PULSE_PIN, RECEIPT_PIN):
             expected[0] = (HELPER, pin, 0o755)
     for row in expected:
         verify(*row)

@@ -150,6 +150,9 @@ def check_relay(folder, files):
 
 
 def desktop(profile):
+    if profile == "receipt.cfg":
+        from stage_mesh import RECEIPT, check_receipt
+        return RECEIPT, check_receipt
     if profile == "pulse.cfg":
         from stage_mesh import PULSE, check_pulse
         return PULSE, check_pulse

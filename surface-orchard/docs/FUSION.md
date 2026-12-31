@@ -1,5 +1,32 @@
 # One boot for three attended tests
 
+## Receipt
+
+**Private candidate, not a boot instruction.** This successor to Pulse
+keeps the same GTX status reader and all daily device files. Only the
+Marvell executable changes. It combines [direct timing and delayed
+transmit receipts](NATIVE-WIFI.md#delayed-pcie-transmit-completion).
+The shared catalog still accepts Pulse. Older installed clients cannot
+recognize the new station by name alone.
+
+After the [private rehearsal](NATIVE-WIFI.md#private-receipt-clients),
+review the signed helper pair and the existing rollback chain on the
+original desktop without swapping files:
+
+```sh
+python3 -B tools/stage_reply.py --receipt prepare --radios "$ASAN_BUILD" "$TSAN_BUILD"
+python3 -B tools/flow_startup.py --receipt review "$POWER" "$BLUETOOTH"
+python3 -B tools/update_hotspot.py --from-version 22 "$APP_A" "$APP_B"
+```
+
+Preparation does not publish a shortcut. Only after separate installation
+and publication can `./orchard check-defaults --usb "$KINGSTON" --receipt`
+verify the on-device pairing. Preserve the Pulse fallback and Hotspot 22
+backup. File review on plain boot is not a hardware permit: require a clean
+Bluetooth service check and an attended desktop before live trials.
+No GPU compute workload, native peer transfer or panel stability is
+established by these checks.
+
 ## Pulse
 
 **Original Surface Book 2, 24G720, paired Kingston only.** At the

@@ -47,6 +47,7 @@ CARRY_MENU = "29f00e8b2ba2afdaf451f2dfa8b405f1ab381ad9786f672418112f90e45bfc52"
 SIGNAL_MENU = "69b3486a40e4f5011b6d7ff5f0aa07ae94f4743a45b30a38841e5a94e621e929"
 RETRY_MENU = "0d15b86351543680c229f89ce3b8d9a81c7e542e7aee6dad76a34c6ccbacbdc8"
 PULSE_MENU = "c5d098b8a057a3fcaf9289767a753df74b8e39be8bcce02a33d9b3f3afc6bff2"
+RECEIPT_MENU = "b1c4268118ee33d238c8dbb33af5e7545cbcee53fdd2d4eb605c6ee8641e4f66"
 JOIN_MENU = "fbab53ac6e9a3e18728fbe4abb6e16833c15acf4ff349a9fe752a3fadbeb4036"
 WAKE_MENU = "91c386a89ddbc7191bd375389b4eb63aebc41652c33ffc243483cfc4a7a9fbc7"
 
@@ -118,9 +119,9 @@ def hci_staging_dispatch():
     return repaired_inputs()
 
 
-def menu(*, visit=False, steady=False, relay=False, mesh=False, start=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False):
-    revisions = (MENU, VISIT_MENU, STEADY_MENU, RELAY_MENU, MESH_MENU, START_MENU, WAKE_MENU, JOIN_MENU, FLOW_MENU, REPLY_MENU, BURST_MENU, SEND_MENU, NEAR_MENU, WAVE_MENU, CARRY_MENU, SIGNAL_MENU, RETRY_MENU, PULSE_MENU)
-    enabled = (True, visit, steady, relay, mesh, start, wake, join, flow, reply, burst, send, near, wave, carry, signal, retry, pulse)
+def menu(*, visit=False, steady=False, relay=False, mesh=False, start=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False):
+    revisions = (MENU, VISIT_MENU, STEADY_MENU, RELAY_MENU, MESH_MENU, START_MENU, WAKE_MENU, JOIN_MENU, FLOW_MENU, REPLY_MENU, BURST_MENU, SEND_MENU, NEAR_MENU, WAVE_MENU, CARRY_MENU, SIGNAL_MENU, RETRY_MENU, PULSE_MENU, RECEIPT_MENU)
+    enabled = (True, visit, steady, relay, mesh, start, wake, join, flow, reply, burst, send, near, wave, carry, signal, retry, pulse, receipt)
     pins = revisions[max(i for i, selected in enumerate(enabled) if selected):]
     return agent("wifi-menu", "Menu", "OrchardWiFi") and sha256(existing()[1]).hexdigest() in pins
 
@@ -321,7 +322,7 @@ def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
     if profile in LINES_PROFILES:
         import flow_startup
         flow_startup.ready(reply=profile == "reply.cfg", burst=profile == "burst.cfg", send=profile == "send.cfg",
-                           near=profile == "near.cfg", wave=profile == "wave.cfg", carry=profile == "carry.cfg", signal=profile == "signal.cfg", retry=profile == "retry.cfg", pulse=profile == "pulse.cfg")
+                           near=profile == "near.cfg", wave=profile == "wave.cfg", carry=profile == "carry.cfg", signal=profile == "signal.cfg", retry=profile == "retry.cfg", pulse=profile == "pulse.cfg", receipt=profile == "receipt.cfg")
     elif profile == "join.cfg":
         import join_startup
         join_startup.ready()
@@ -365,13 +366,13 @@ def run_inputs(usb, profile="run.cfg", *, hci_staging=False):
 
 
 def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=False, mesh=False,
-          start=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, hci_staging=False):
+          start=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False, hci_staging=False):
     if hci_staging and (not mesh or usb is None or esp is not None):
         raise ValueError("HCI staging checks only apply to the separate Mesh USB payload")
-    desktop = sum((run, visit, steady, relay, mesh, start, wake, join, flow, reply, burst, send, near, wave, carry, signal, retry, pulse))
+    desktop = sum((run, visit, steady, relay, mesh, start, wake, join, flow, reply, burst, send, near, wave, carry, signal, retry, pulse, receipt))
     if desktop > 1 or (desktop and usb is None):
         raise ValueError("Verify one desktop profile with its Kingston mount")
-    name = next((label for label, active in (("Pulse", pulse), ("Retry", retry), ("Signal", signal), ("Carry", carry), ("Wave", wave), ("Near", near), ("Send", send), ("Burst", burst), ("Reply", reply), ("Flow", flow), ("Join", join), ("Wake", wake), ("Start", start), ("Mesh", mesh),
+    name = next((label for label, active in (("Receipt", receipt), ("Pulse", pulse), ("Retry", retry), ("Signal", signal), ("Carry", carry), ("Wave", wave), ("Near", near), ("Send", send), ("Burst", burst), ("Reply", reply), ("Flow", flow), ("Join", join), ("Wake", wake), ("Start", start), ("Mesh", mesh),
                                              ("Relay", relay),
                                              ("Steady", steady), ("Visit", visit)) if active), "Run")
     if not os.getuid() or not os.geteuid():
@@ -398,7 +399,7 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
         ("Radio files for offline HCI preparation only" if hci_staging else
          "Normal radio dispatch, helper files and job"): hci_staging_dispatch if hci_staging else dispatch,
         "Native Wi-Fi menu for next login": lambda: menu(visit=visit, steady=steady, relay=relay,
-                                                         mesh=mesh, start=start, wake=wake, join=join, flow=flow, reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse),
+                                                         mesh=mesh, start=start, wake=wake, join=join, flow=flow, reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt),
         "Camera startup files and job": camera_job,
         "Matching camera viewer and active extension": lambda: bool(verify_stream_release(PASSIVE_RELEASES)),
         "Surface touch login agent and legacy startup exclusion": touch,
@@ -482,7 +483,9 @@ def check(esp=None, *, usb=None, run=False, visit=False, steady=False, relay=Fal
             print("Plain boot: disconnect Kingston while powered off. No CFG command or separate adapter required.")
     if desktop:
         if passed:
-            if pulse:
+            if receipt:
+                print("Receipt tools and startup files verified. No live radio, video or GTX result.")
+            elif pulse:
                 print("Pulse tools and startup files verified. No live radio, video or GTX result.")
             elif retry:
                 print("Retry tools and startup files verified. No live radio, video or GTX result.")

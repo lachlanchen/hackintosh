@@ -68,6 +68,7 @@ class Join(unittest.TestCase):
         self.assertEqual(chain["carry"], "wave")
         self.assertEqual(chain["signal"], "carry")
         self.assertEqual(chain["retry"], "signal")
+        self.assertEqual(chain["receipt"], "pulse")
         self.assertEqual(chain["pulse"], "retry")
         self.assertEqual(chain["near"], "send")
         self.assertEqual(chain["send"], "burst")
@@ -77,7 +78,7 @@ class Join(unittest.TestCase):
         self.assertEqual(chain["join"], "wake")
         self.assertEqual(chain["wake"], "host")
         self.assertEqual(chain["host"], "port")
-        self.assertEqual(daily.automatic_chain(profiles | {"future": None})["future"], "pulse")
+        self.assertEqual(daily.automatic_chain(profiles | {"future": None})["future"], "receipt")
         files, shortcuts = {}, {}
         for slug, (trial, _, verify) in list(profiles.items()):
             files[slug + "/x"] = "1"*64

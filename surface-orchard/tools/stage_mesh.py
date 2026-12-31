@@ -55,6 +55,8 @@ RETRY = Trial("retry", SIGNAL.driver, "Signal with repeat-safe peer selection", 
 RETRY_TREE = "7784ea64395f5342cfb40cd739bf61da0587cb61b7a6346d9dfc3de9b3e32a12"
 PULSE = Trial("pulse", RETRY.driver, "Retry with direct embedded schedules", "-1")
 PULSE_TREE = "a026f6aee92cc501b561be5c12dbfef6bffd8d80e9fd6015a247b473c77ed6a6"
+RECEIPT = Trial("receipt", PULSE.driver, "Pulse with delayed peer receipts", "-1")
+RECEIPT_TREE = "bd14dd12a50663386423ccca4d97633c49993b197845c4d23d91d3fb2f5fbdca"
 WAKE_TREE = "d27078c5b0cf2670ee05fcbe040449649d99b0b04cdbf275cce6fddc586bca6c"
 COMBO_TREE = "2d9f1142c81b3e22e6d55fc27a8e79b5a3f781c93d8a44ab68d3de9781c7c6ee"
 START_TREE = "3c08add4d6afec208b1c5e9556c9c2148343b94fc7b8883de7b961687250853f"
@@ -192,6 +194,11 @@ def check_host(folder, files):
 def check_near(folder, files):
     require(folder.resolve(strict=True) == folder and len(files) == 392 and
             fingerprint(files) == NEAR_TREE and inventory(folder) == files, "Unexpected Near payload")
+
+
+def check_receipt(folder, files):
+    require(folder.resolve(strict=True) == folder and len(files) == 392 and
+            fingerprint(files) == RECEIPT_TREE and inventory(folder) == files, "Unexpected Receipt payload")
 
 
 def check_pulse(folder, files):

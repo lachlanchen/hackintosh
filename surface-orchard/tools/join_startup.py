@@ -42,7 +42,7 @@ def menu_state():
 
 
 def ready():
-    if menu_state()[0] in (defaults.FLOW_MENU, defaults.REPLY_MENU, defaults.BURST_MENU, defaults.SEND_MENU, defaults.NEAR_MENU, defaults.WAVE_MENU, defaults.CARRY_MENU, defaults.SIGNAL_MENU, defaults.RETRY_MENU, defaults.PULSE_MENU):
+    if menu_state()[0] in (defaults.FLOW_MENU, defaults.REPLY_MENU, defaults.BURST_MENU, defaults.SEND_MENU, defaults.NEAR_MENU, defaults.WAVE_MENU, defaults.CARRY_MENU, defaults.SIGNAL_MENU, defaults.RETRY_MENU, defaults.PULSE_MENU, defaults.RECEIPT_MENU):
         import flow_startup
         return flow_startup.ready()
     wake.ready()

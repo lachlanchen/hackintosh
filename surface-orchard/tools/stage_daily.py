@@ -113,6 +113,7 @@ def direct_profiles():
         (mesh.SIGNAL, mesh.SIGNAL_TREE, mesh.check_signal),
         (mesh.RETRY, mesh.RETRY_TREE, mesh.check_retry),
         (mesh.PULSE, mesh.PULSE_TREE, mesh.check_pulse),
+        (mesh.RECEIPT, mesh.RECEIPT_TREE, mesh.check_receipt),
     )}
 
 

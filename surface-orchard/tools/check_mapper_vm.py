@@ -122,14 +122,14 @@ def observer(work, llvm, *, alternate=False):
 def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False,
           all_devices=False, choice=False, work_profile=False, clock=None, home=None, wireless=False, share=False,
           ready=False, peer=False, desktop=False, visit=False, steady=False, relay=False, mesh=False, hci=False,
-          start=False, combo=False, twin=False, port=False, host=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False,
+          start=False, combo=False, twin=False, port=False, host=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False,
           daily_host=False):
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
 
     if (wireless and home is None) or (share and not wireless) or (ready and not share) or (peer and not ready):
         raise ValueError("Wireless trial requires the independent cache reader")
-    direct = sum((desktop, visit, steady, relay, mesh, hci, start, combo, twin, port, host, wake, join, flow, reply, burst, send, near, wave, carry, signal, retry, pulse))
+    direct = sum((desktop, visit, steady, relay, mesh, hci, start, combo, twin, port, host, wake, join, flow, reply, burst, send, near, wave, carry, signal, retry, pulse, receipt))
     if direct > 1:
         raise ValueError("Select one direct desktop")
     if direct and (grub is None or clock is not None or home is not None or fusion or all_devices or
@@ -167,7 +167,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         install(daily if choice or work_profile else "EFI/OC", False, probe)
         slug = ("peer" if peer else "ready" if ready else "share" if share else "wifi" if wireless else "home" if home is not None else "clock" if clock is not None else "work" if work_profile else
                 choice if choice in (*WORK_MENUS,"next") else "go" if choice else
-                "all" if all_devices else "fusion" if fusion else "pulse" if pulse else "retry" if retry else "signal" if signal else "carry" if carry else "wave" if wave else "near" if near else "send" if send else "burst" if burst else "reply" if reply else "flow" if flow else "join" if join else "wake" if wake else "host" if host else "port" if port else "twin" if twin else "combo" if combo else "start" if start else "hci" if hci else "mesh" if mesh else "relay" if relay else "steady" if steady else "visit" if visit else "run" if desktop else "compute")
+                "all" if all_devices else "fusion" if fusion else "receipt" if receipt else "pulse" if pulse else "retry" if retry else "signal" if signal else "carry" if carry else "wave" if wave else "near" if near else "send" if send else "burst" if burst else "reply" if reply else "flow" if flow else "join" if join else "wake" if wake else "host" if host else "port" if port else "twin" if twin else "combo" if combo else "start" if start else "hci" if hci else "mesh" if mesh else "relay" if relay else "steady" if steady else "visit" if visit else "run" if desktop else "compute")
         install("SB2/"+slug, not work_profile, trial)
         base = "SB2/"+slug if emulate else "SB2/native" if work_profile else "EFI/OC"
         shortcut = slug+".cfg" if emulate or choice else "native.cfg" if work_profile else "control.cfg"
@@ -323,9 +323,9 @@ def archive_data(archive):
 
 def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False, choice=False,
         work_profile=False, desktop=False, visit=False, steady=False, relay=False, mesh=False, hci=False,
-        start=False, combo=False, twin=False, port=False, host=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False,
+        start=False, combo=False, twin=False, port=False, host=False, wake=False, join=False, flow=False, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False,
         daily_host=False):
-    selected=sum((fusion,all_devices,bool(choice),work_profile,desktop,visit,steady,relay,mesh,hci,start,combo,twin,port,host,wake,join,flow,reply,burst,send,near,wave,carry,signal,retry,pulse))
+    selected=sum((fusion,all_devices,bool(choice),work_profile,desktop,visit,steady,relay,mesh,hci,start,combo,twin,port,host,wake,join,flow,reply,burst,send,near,wave,carry,signal,retry,pulse,receipt))
     if choice not in (False,True,"next",*WORK_MENUS):
         raise ValueError("Unexpected timed menu")
     if selected>1 or (selected and grub_dir is None):
@@ -360,7 +360,7 @@ def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=F
                              fusion=fusion, all_devices=all_devices, choice=choice, work_profile=work_profile,
                              desktop=desktop, visit=visit, steady=steady, relay=relay, mesh=mesh, hci=hci,
                              start=start, combo=combo, twin=twin, port=port, host=host, wake=wake, join=join,
-                             flow=flow, reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, daily_host=daily_host)
+                             flow=flow, reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt, daily_host=daily_host)
                 if daily_host:
                     expected = expected.replace(b":new:", b":host:")
                 if work_profile:
@@ -375,7 +375,7 @@ def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=F
                 elif choice=="one" and label=="return":
                     hotkey = "a"
                 result = guest(qemu, bios, work, disk, manual=hotkey,
-                               virtual_usb=desktop or visit or steady or relay or mesh or hci or start or combo or twin or port or host or wake or join or flow or reply or burst or send or near or wave or carry or signal or retry or pulse)
+                               virtual_usb=desktop or visit or steady or relay or mesh or hci or start or combo or twin or port or host or wake or join or flow or reply or burst or send or near or wave or carry or signal or retry or pulse or receipt)
                 if result != expected:
                     raise ValueError(f"{label}: unexpected virtual variable result {result[:32]!r}")
                 if sha256(disk.read_bytes()).digest() != before:
@@ -413,6 +413,7 @@ if __name__ == "__main__":
     choice.add_argument("--flow", action="store_true", help="Check direct flow.cfg on a synthetic Kingston")
     choice.add_argument("--wave", action="store_true", help="Check direct wave.cfg on a synthetic Kingston")
     choice.add_argument("--carry", action="store_true", help="Check direct carry.cfg on a synthetic Kingston")
+    choice.add_argument("--receipt", action="store_true", help="Check direct receipt.cfg on a synthetic Kingston")
     choice.add_argument("--pulse", action="store_true", help="Check direct pulse.cfg on a synthetic Kingston")
     choice.add_argument("--retry", action="store_true", help="Check direct retry.cfg on a synthetic Kingston")
     choice.add_argument("--signal", action="store_true", help="Check direct signal.cfg on a synthetic Kingston")
@@ -452,4 +453,4 @@ if __name__ == "__main__":
     run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm,
         grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices, choice=args.choice, daily_host=args.daily_host,
         work_profile=args.work, desktop=args.desktop, visit=args.visit, steady=args.steady, relay=args.relay,
-        mesh=args.mesh, hci=args.hci, start=args.start, combo=args.combo, twin=args.twin, port=args.port, host=args.host, wake=args.wake, join=args.join, flow=args.flow, reply=args.reply, burst=args.burst, send=args.send, near=args.near, wave=args.wave, carry=args.carry, signal=args.signal, retry=args.retry, pulse=args.pulse)
+        mesh=args.mesh, hci=args.hci, start=args.start, combo=args.combo, twin=args.twin, port=args.port, host=args.host, wake=args.wake, join=args.join, flow=args.flow, reply=args.reply, burst=args.burst, send=args.send, near=args.near, wave=args.wave, carry=args.carry, signal=args.signal, retry=args.retry, pulse=args.pulse, receipt=args.receipt)

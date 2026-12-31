@@ -37,6 +37,8 @@ SIGNAL_JOBS = ((power, power.HELPER.with_name("boot-power-v11")),
               (bt, bt.HELPER.with_name("boot-bluetooth-v10")))
 RETRY_JOBS = ((power, power.HELPER.with_name("boot-power-v12")),
               (bt, bt.HELPER.with_name("boot-bluetooth-v11")))
+RECEIPT_JOBS = ((power, power.HELPER.with_name("boot-power-v14")),
+                (bt, bt.HELPER.with_name("boot-bluetooth-v13")))
 PULSE_JOBS = ((power, power.HELPER.with_name("boot-power-v13")),
               (bt, bt.HELPER.with_name("boot-bluetooth-v12")))
 
@@ -135,25 +137,27 @@ def transitions():
          defaults.SIGNAL_MENU, defaults.RETRY_MENU),
         ([(job, file, job.RETRY_PIN, job.PULSE_PIN) for job, file in PULSE_JOBS],
          defaults.RETRY_MENU, defaults.PULSE_MENU),
+        ([(job, file, job.PULSE_PIN, job.RECEIPT_PIN) for job, file in RECEIPT_JOBS],
+         defaults.PULSE_MENU, defaults.RECEIPT_MENU),
     )
 
 
-def transition(reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False):
-    require(sum((reply, burst, send, near, wave, carry, signal, retry, pulse)) <= 1, "Select one upgrade pair")
-    return transitions()[9 if pulse else 8 if retry else 7 if signal else 6 if carry else 5 if wave else 4 if near else 3 if send else 2 if burst else 1 if reply else 0]
+def transition(reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False):
+    require(sum((reply, burst, send, near, wave, carry, signal, retry, pulse, receipt)) <= 1, "Select one upgrade pair")
+    return transitions()[10 if receipt else 9 if pulse else 8 if retry else 7 if signal else 6 if carry else 5 if wave else 4 if near else 3 if send else 2 if burst else 1 if reply else 0]
 
 
 def backup_menu(path, pin):
     return path.with_name("OrchardWiFi.previous-" + pin[:16])
 
 
-def ready(*, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False):
+def ready(*, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False):
     wake.ready()
     archives()
     active, old = menu_state()
     chain = transitions()
     menus = [target for _, _, target in chain]
-    required = transition(reply, burst, send, near, wave, carry, signal, retry, pulse)[2]
+    required = transition(reply, burst, send, near, wave, carry, signal, retry, pulse, receipt)[2]
     require(active in menus[menus.index(required):], "Unexpected menu revision")
     # Verify each earlier menu and both signed job backups, not only the
     # most recent pair. Never mix a power helper with a different BT pair.
@@ -174,10 +178,10 @@ def reply_ready():
     ready(reply=True)
 
 
-def restore(*, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False):
-    rows, before, after = transition(reply, burst, send, near, wave, carry, signal, retry, pulse)
+def restore(*, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False):
+    rows, before, after = transition(reply, burst, send, near, wave, carry, signal, retry, pulse, receipt)
     active, old = menu_state()
-    if reply or burst or send or near or wave or carry or signal or retry or pulse:
+    if reply or burst or send or near or wave or carry or signal or retry or pulse or receipt:
         old = backup_menu(old, before)
     require(active == before or
             (active == after and sha256(menu.verify(old)).hexdigest() == before),
@@ -199,8 +203,8 @@ def restore(*, reply=False, burst=False, send=False, near=False, wave=False, car
     prior.ready()
 
 
-def replace(sources, candidate, guard, *, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False):
-    rows, before, _ = transition(reply, burst, send, near, wave, carry, signal, retry, pulse)
+def replace(sources, candidate, guard, *, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False):
+    rows, before, _ = transition(reply, burst, send, near, wave, carry, signal, retry, pulse, receipt)
     guard()
     for job, backup, previous, _ in rows:
         wake.installed(job, previous)
@@ -214,15 +218,17 @@ def replace(sources, candidate, guard, *, reply=False, burst=False, send=False, 
             wake.installed(job, current)
         require(menu_state()[0] == before, "Concurrent menu change")
         menu.install(candidate, restart=False)
-        ready(reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse)
+        ready(reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt)
         guard()
     except BaseException:
-        restore(reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse)
+        restore(reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt)
         raise
 
 
-def update(builds, *, write, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False):
-    if pulse:
+def update(builds, *, write, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False):
+    if receipt:
+        stage, base, check = reply_stage, mesh.PULSE, mesh.check_pulse
+    elif pulse:
         stage, base, check = reply_stage, mesh.RETRY, mesh.check_retry
     elif retry:
         stage, base, check = reply_stage, mesh.SIGNAL, mesh.check_signal
@@ -242,8 +248,8 @@ def update(builds, *, write, reply=False, burst=False, send=False, near=False, w
         stage, base, check = reply_stage, mesh.FLOW, mesh.check_flow
     else:
         stage, base, check = flow, mesh.JOIN, mesh.check_join
-    options = {"pulse": True} if pulse else {"retry": True} if retry else {"signal": True} if signal else {"carry": True} if carry else {"wave": True} if wave else {"near": True} if near else {"send": True} if send else {"burst": True} if burst else {}
-    rows, previous_menu, current_menu = transition(reply, burst, send, near, wave, carry, signal, retry, pulse)
+    options = {"receipt": True} if receipt else {"pulse": True} if pulse else {"retry": True} if retry else {"signal": True} if signal else {"carry": True} if carry else {"wave": True} if wave else {"near": True} if near else {"send": True} if send else {"burst": True} if burst else {}
+    rows, previous_menu, current_menu = transition(reply, burst, send, near, wave, carry, signal, retry, pulse, receipt)
     stage.main("private", **options)
     prior.ready()
     require(len(builds) == len(rows) and menu_state()[0] == previous_menu,
@@ -266,7 +272,7 @@ def update(builds, *, write, reply=False, burst=False, send=False, near=False, w
                 mesh.stage_clean.paired() == pair, "Devices, desktop or recovery changed")
 
     if write:
-        replace(sources, candidate, guard, reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse)
+        replace(sources, candidate, guard, reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt)
     else:
         guard()
 
@@ -307,9 +313,9 @@ def undo_direct():
 ACTIONS = ("review", "upgrade", "verify", "restore", "review-direct", "install-direct", "undo-direct")
 
 
-def run(action, builds, *, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False):
-    transition(reply, burst, send, near, wave, carry, signal, retry, pulse)
-    require(not (reply or burst or send or near or wave or carry or signal or retry or pulse) or action in ("review", "upgrade", "verify", "restore"), "Not a profile action")
+def run(action, builds, *, reply=False, burst=False, send=False, near=False, wave=False, carry=False, signal=False, retry=False, pulse=False, receipt=False):
+    transition(reply, burst, send, near, wave, carry, signal, retry, pulse, receipt)
+    require(not (reply or burst or send or near or wave or carry or signal or retry or pulse or receipt) or action in ("review", "upgrade", "verify", "restore"), "Not a profile action")
     require(os.getuid() == os.geteuid() != 0 and os.stat("/dev/console").st_uid == os.getuid() and
             action in ACTIONS and bool(builds) == (action in ("review", "upgrade", "review-direct", "install-direct")),
             "Use the signed-in desktop account")
@@ -321,16 +327,16 @@ def run(action, builds, *, reply=False, burst=False, send=False, near=False, wav
         elif action in ("review-direct", "install-direct"):
             direct(builds, write=action == "install-direct")
         elif action == "restore":
-            require(reply or burst or send or near or wave or carry or signal or retry or pulse or not any(digest(station.RADIO/name) == pin for name, pin in station.DIRECT.new.items()),
+            require(reply or burst or send or near or wave or carry or signal or retry or pulse or receipt or not any(digest(station.RADIO/name) == pin for name, pin in station.DIRECT.new.items()),
                     "Undo direct station helpers before rolling back Flow")
             tools_intact()
             quiet_jobs()
-            restore(reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse)
+            restore(reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt)
         elif action == "verify":
-            ready(reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse)
+            ready(reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt)
         else:
-            update(builds, write=action == "upgrade", reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse)
-    print(f"{'Pulse' if pulse else 'Retry' if retry else 'Signal' if signal else 'Carry' if carry else 'Wave' if wave else 'Near' if near else 'Send' if send else 'Burst' if burst else 'Reply' if reply else 'Flow'} {action} complete. No service restart, firmware action or boot selection.")
+            update(builds, write=action == "upgrade", reply=reply, burst=burst, send=send, near=near, wave=wave, carry=carry, signal=signal, retry=retry, pulse=pulse, receipt=receipt)
+    print(f"{'Receipt' if receipt else 'Pulse' if pulse else 'Retry' if retry else 'Signal' if signal else 'Carry' if carry else 'Wave' if wave else 'Near' if near else 'Send' if send else 'Burst' if burst else 'Reply' if reply else 'Flow'} {action} complete. No service restart, firmware action or boot selection.")
 
 
 if __name__ == "__main__":
@@ -340,6 +346,7 @@ if __name__ == "__main__":
     release = parser.add_mutually_exclusive_group()
     release.add_argument("--wave", action="store_true", help="select Near to Wave as the update pair")
     release.add_argument("--carry", action="store_true", help="select Wave to Carry as the update pair")
+    release.add_argument("--receipt", action="store_true", help="select Pulse to Receipt as the update pair")
     release.add_argument("--pulse", action="store_true", help="select Retry to Pulse as the update pair")
     release.add_argument("--retry", action="store_true", help="select Signal to Retry as the update pair")
     release.add_argument("--signal", action="store_true", help="select Carry to Signal as the update pair")
@@ -348,4 +355,4 @@ if __name__ == "__main__":
     release.add_argument("--burst", action="store_true", help="select Reply to Burst as the update pair")
     release.add_argument("--reply", action="store_true", help="select Flow to Reply as the update pair")
     args = parser.parse_args()
-    run(args.action, args.builds, reply=args.reply, burst=args.burst, send=args.send, near=args.near, wave=args.wave, carry=args.carry, signal=args.signal, retry=args.retry, pulse=args.pulse)
+    run(args.action, args.builds, reply=args.reply, burst=args.burst, send=args.send, near=args.near, wave=args.wave, carry=args.carry, signal=args.signal, retry=args.retry, pulse=args.pulse, receipt=args.receipt)
