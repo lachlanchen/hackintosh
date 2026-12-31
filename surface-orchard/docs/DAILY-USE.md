@@ -212,7 +212,10 @@ Bluetooth helpers and the matching menu for the next startup. It changes
 the exact station identities recognized by these helpers, not when a GTX
 or peer test is required. Neither test is a boot prerequisite. No running
 daemon or network service was restarted. The camera app and extension
-are now [build 14](DISTRIBUTION.md#independent-upgrade).
+were [build 14](DISTRIBUTION.md#independent-upgrade) at that check.
+[Build 15](CAMERA.md#video-call-recovery) subsequently activated without
+a reboot on plain 24G720. The new signed app and both color formats passed
+readback; no physical preview was requested.
 
 * Join, Wake and Host share the USB [Host Bluetooth](#host-bluetooth)
   policy. They do not change the user's pairing list or force a device

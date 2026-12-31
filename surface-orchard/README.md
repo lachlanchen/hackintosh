@@ -132,7 +132,7 @@ without powering the GTX again.
 Wi-Fi and Bluetooth working after startup. Bound HTTPS passed. Apple
 peer setup stopped before AWDL; the [GTX status](docs/NVIDIA-RESEARCH.md#wake-and-join)
 changed after 1,161 microseconds, not a CUDA result.
-[Camera 14](docs/CAMERA.md#independent-passive-infrared) is installed
+[Camera 15](docs/CAMERA.md#video-call-recovery) is installed
 and active on this machine. No new IR image or call was confirmed.
 Plain boot retains the internal EFI and [separate startup safeguards](docs/DAILY-USE.md#join-files).
 The [new baseline check](docs/FUSION.md#join) rejects changes to the
@@ -240,7 +240,7 @@ The [GTX check](docs/NVIDIA-RESEARCH.md#controller-status),
 attended actions, not proof of computation, a real scene or delivery.
 [AirDrop and paste tests](docs/DAILY-USE.md#check-receipt-on-an-ipad-or-iphone)
 require actual receipt on the other device. The last iPhone paste failed.
-For a video freeze, see [Camera 13 and the read-only call check](docs/CAMERA.md#video-call-recovery).
+For a video freeze, see [Camera 15 and the read-only call check](docs/CAMERA.md#video-call-recovery).
 For a frozen desktop, see the [Intel display watchdog](docs/references/STALLS.md#intel-display-watchdog).
 On December 21 a plain boot restarted after a two-minute WindowServer
 stall. The earlier WeChat call did not show the same graphics errors.
@@ -275,7 +275,7 @@ See the [build instructions](#reproduce) and [hardware acceptance record](docs/A
 for driver development.
 
 For a Surface with the qualified Orchard camera driver already active,
-place the verified `OrchardCamera-12.zip` in Downloads, then run:
+place the verified `OrchardCamera-15.zip` in Downloads, then run:
 
 ```sh
 ./orchard install-camera
@@ -638,7 +638,7 @@ passed. The lab captured and validated a 640 x 480 sensor-generated
 IR pattern. Build 11 adds a separate, [locally authorized still](docs/CAMERA.md#one-passive-ir-still)
 for a matching test driver only. No IR scene has been verified yet.
 
-**Processing for video calls:** [Orchard Camera 13](docs/CAMERA.md#video-call-recovery)
+**Processing for video calls:** [Orchard Camera 15](docs/CAMERA.md#video-call-recovery)
 starts both cameras in Enhanced, with adaptive white balance, rear colour
 noise reduction and rear edge-brightness correction. **Mirror** defaults to off on the front
 and on for the rear. Use Original / Enhanced or uncheck Mirror for readable
@@ -647,7 +647,9 @@ In Zoom or Tencent Meeting choose
 **Surface Front Camera** or **Surface Rear Camera**; the viewer can stay
 closed. Build 12 tolerates brief capture lock contention and clients retaining
 several frames. Build 13 keeps that behavior and reduces Enhanced processing
-time on Intel. Neither improvement has been verified in a live WeChat call.
+time on Intel. Build 15 reports timer overruns, speeds up the rear detail
+pass and isolates errors when switching cameras. A live WeChat call
+has not been verified on this release.
 Run `./orchard cameras` to read
 the modes and video formats without starting a capture. This app update
 doesn't add rear-camera hardware support to an older front-only boot.
@@ -750,7 +752,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | [Touchpad while typing](docs/DAILY-USE.md#type-cover-typing-guard) | Combined USB boot reports the 400 ms guard enabled. The automatic `work.cfg` also includes the plugin. | Physical typing, click, drag and wake tests; internal daily driver unchanged |
 | AirDrop and Universal Clipboard | Bidirectional discovery on earlier trials. No AWDL interface on plain boot. [Signal](docs/FUSION.md#signal) adds host-tested election and clock handling to Carry. | Physical Signal boot, native peer transfer and cross-device paste |
 | Internal display | Intel drives the panel. A mode switch recovered a black panel after wake. [Graphics preflight](docs/references/STALLS.md#intel-display-watchdog) caught the recorded restart loop in replay. | Preventing another WindowServer hang, reliable wake |
-| [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Build 14 active with both formats on plain boot. OV7251 test bars passed separately. | Build 14 video calls, front full-window rate and a passive IR scene |
+| [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Build 15 active with both formats on plain boot. OV7251 test bars passed separately. | Build 15 video calls, front full-window rate and a passive IR scene |
 | NVIDIA/CUDA | [GP106 identified](docs/NVIDIA-RESEARCH.md#cached-pci-queries) at PCIe Gen 3 x4. [Join](docs/NVIDIA-RESEARCH.md#wake-and-join) measured controller storage, not VRAM. The [nested PPWR port](docs/NVIDIA-RESEARCH.md#nested-port) is offline only. Normal boot keeps the GTX off. | Trusted board firmware, physical VRAM measurement, GPU command completion, NVML and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA
