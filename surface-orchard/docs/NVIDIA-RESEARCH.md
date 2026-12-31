@@ -5670,10 +5670,15 @@ python3 -B tools/gp106_imports.py power-visit "$BUILD/PowerVisitDriver.o"
 ```
 
 Use the build directory printed by the first command. Two builds matched
-byte for byte, including 307 resolved imports on the installed kernel.
+byte for byte, including 308 resolved imports on the installed kernel.
+The visit now compares BAR0 with its retained physical address immediately
+before and after enabling decode, after restoring the command, and after
+close. Four address-change cases include a transient relocation that
+disappears at close. No stale sample is published. This does not identify
+the cause of prior panel blackouts.
 The [host tests](../tests/gp106_power_visit.cpp) covered 23 service
-scenarios, 906 removals, 906 power interruptions and 1,182 clock faults
-under ASan/UBSan and TSan. The quiet fixture went from 1,226 to 902
+scenarios, 910 removals, 910 power interruptions and 1,188 clock faults
+under ASan/UBSan and TSan. The quiet fixture went from 1,226 to 906
 instrumented PCI accesses, not a measurement of hardware latency.
 The earlier power-fenced build reproduced its pinned executable and
 personality. No register, VRAM or CUDA result from physical hardware

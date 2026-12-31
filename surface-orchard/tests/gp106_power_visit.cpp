@@ -279,6 +279,17 @@ int main() {
     masked.pci.bar.pages[3].words[0x3c0/4]=1;
     assert(masked.take()==Result::observed && orchard_power_reason(masked.sample.word)==OrchardPowerReset);
     assert(masked.pci.command==0x400);
+    for (unsigned stage=0;stage<4;++stage) {
+        Fixture f;
+        f.phase=stage;
+        f.pci.transition=[](unsigned at) {
+            if (at==Fixture::active->phase) Fixture::active->pci.decodedBase+=0x1000000;
+            if (at==3 && Fixture::active->phase==2) Fixture::active->pci.decodedBase-=0x1000000;
+        };
+        assert(f.take()==Result::refused && !f.pci.command);
+        assert(f.pci.enables==unsigned(stage!=0) && f.pci.disables==f.pci.enables);
+        assert(f.pci.bar.calls==(stage<2 ? 0u : 4u));
+    }
     for (unsigned i=0;i<16;++i) {
         Fixture f;
         IODeviceMemory replacement;

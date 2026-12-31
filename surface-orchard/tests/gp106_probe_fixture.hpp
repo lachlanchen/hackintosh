@@ -440,7 +440,7 @@ public:
     IOMapper *parent=nullptr;
     IODeviceMemory bar;
     unsigned checks=0,loseAt=0,revision=0x030200a1,power=0,command=2;
-#ifdef ORCHARD_RECORD_WINDOW
+#if defined(ORCHARD_RECORD_WINDOW) || defined(ORCHARD_POWER_VISIT)
     unsigned capabilityID=1,decodedBase=0xe0000000;
 #endif
 #ifdef ORCHARD_POWER_VISIT
@@ -668,7 +668,7 @@ public:
         case 8: return revision;
 #ifdef ORCHARD_NESTED_LOAD
         case 16: return observedBar;
-#elif defined(ORCHARD_RECORD_WINDOW)
+#elif defined(ORCHARD_RECORD_WINDOW) || defined(ORCHARD_POWER_VISIT)
         case 16: return decodedBase;
 #else
         case 16: return 0xe0000000;

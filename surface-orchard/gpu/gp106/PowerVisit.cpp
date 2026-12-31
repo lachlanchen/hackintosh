@@ -55,6 +55,10 @@ PowerVisit::Result PowerVisit::take(IOPCIDevice &pci,IOService &owner,pmu::Statu
     OSObject *pin=nullptr;
     pmu::Status sample{};
     Config idle{};
+    uint32_t base=0;
+    auto sameBar=[&] {
+        return base && live() && pci.configRead32(kIOPCIConfigBaseAddress0)==base && live();
+    };
     auto inspect=[&] {
         if (!live()) return;
         pin=pci.copyProperty("iommu-parent");
@@ -74,20 +78,20 @@ PowerVisit::Result PowerVisit::take(IOPCIDevice &pci,IOService &owner,pmu::Statu
         if (!dmaIdle(idle) || !bound() || !pci.open(&owner)) return;
         opened=true;
         if (!bound() || !same(quietConfig(pci,live),idle) || !live()) return;
-        const auto base=pci.configRead32(kIOPCIConfigBaseAddress0);
+        base=pci.configRead32(kIOPCIConfigBaseAddress0);
         if (!base || (base&0xffffffu) || !live()) return;
         auto bar=pci.getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0);
         IOByteCount length=0;
         if (!bar || !live() || bar->getLength()!=0x1000000 ||
             bar->getPhysicalSegment(0,&length,kIOMemoryMapperNone)!=base || length!=0x1000000 ||
-            !bound() || !same(quietConfig(pci,live),idle) || !live()) return;
+            !bound() || !same(quietConfig(pci,live),idle) || !sameBar()) return;
 
         // setMemoryEnable returns the previous bit. Never undo a bit
         // acquired elsewhere. No other PCI command bit belongs to us.
         if (pci.setMemoryEnable(true)) return;
         changed=true;
         const Lease lease{1,0,base,uint16_t(idle.command|2)};
-        if (!bound()) return;
+        if (!bound() || !sameBar()) return;
         observed=probe.take({pci,owner,*mapper,binding,epoch,bar,drain,timeLeft},lease,sample) &&
                  orchard_power_reason(sample.word) && bound();
     };
@@ -100,6 +104,9 @@ PowerVisit::Result PowerVisit::take(IOPCIDevice &pci,IOService &owner,pmu::Statu
         if (same(state,{true,uint16_t(idle.command|2),0}) && undo()) {
             const bool previouslyEnabled=pci.setMemoryEnable(false);
             restored=same(quietConfig(pci,undo),idle) && previouslyEnabled;
+            // Closing the provider can restore its original BAR. Reject
+            // a moved aperture even if it looks normal again after close.
+            if (observed && restored && !sameBar()) observed=false;
         }
     }
     if (opened && pci.isOpen(&owner)) {
@@ -108,7 +115,7 @@ PowerVisit::Result PowerVisit::take(IOPCIDevice &pci,IOService &owner,pmu::Statu
         closed=!pci.isOpen();
     }
     OSSafeReleaseNULL(pin);
-    const bool released=observed && restored && closed && same(quietConfig(pci,live),idle) && live();
+    const bool released=observed && restored && closed && same(quietConfig(pci,live),idle) && sameBar();
     const auto exit=drain.leaveChecked(nanoseconds,[&] { return !opened && present() && !pci.isOpen(); },
                                       [&] { return pci.acknowledgePowerChange(&owner)==kIOReturnSuccess; });
     if (opened || (changed && (!closed || !restored || !probe.audit.drops)) ||
