@@ -38,6 +38,9 @@ class HotspotSwap(unittest.TestCase):
     def test_carry_catalog_preserves_wave_rollback(self):
         self.check_pair(17, "SEVENTEEN", "EIGHTEEN")
 
+    def test_transition_only_preserves_retry_rollback(self):
+        self.check_pair(20, "TWENTY", "TWENTY_ONE")
+
     def check_pair(self, version, old, new):
         prior = self.target.parent / f"hotspot-{version-1}-rollback"
         prior.mkdir()

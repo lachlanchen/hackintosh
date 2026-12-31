@@ -542,6 +542,16 @@ driver-compatible advertisement. WPA3-only, malformed, enterprise,
 open and ambiguous matches do not qualify. This does not change
 Instant Hotspot activation over Bluetooth or add WPA3 support.
 
+Build 21 also recognizes a [transition-only CoreWLAN result](https://developer.apple.com/documentation/corewlan/cwsecurity/wpa3transition)
+on the same mixed-mode drivers as build 20. If the separate WPA2 flag
+is absent, require the complete PSK+SAE advertisement, a valid address,
+a supported band and no conflicting Personal, enterprise or open claim.
+Missing or malformed information cannot qualify this way. The driver
+still checks its own fresh advertisement. This does not enable mixed
+mode on the old internal station. The network field now keeps literal
+quotes and hyphens instead of applying smart punctuation. It does not
+guess an alternate spelling or send a password to a near match.
+
 Build 16 repeats the scan **before** releasing a working connection.
 After the confirmation sheet closes, the phone must still advertise
 the same network and address, the original network must still be active

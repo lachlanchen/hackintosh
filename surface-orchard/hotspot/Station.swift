@@ -376,11 +376,13 @@ struct Choice {
         let identified = (try? AccessPoint(name, bssid)) != nil
         mode = !transition ? .wpa2 : (elements == nil ? .mixedPending : .mixed)
         let confirmed = transition && mixedDriver && identified && Self.compatible(elements)
-        // Security queries are per-mode, not a single enumeration. A
-        // second Personal flag needs a complete, driver-compatible RSN.
-        eligible = wpa2 && !other && supportedBand &&
-            (confirmed || (!wpa3Personal &&
-                (!transition || (mixedDriver && identified && elements == nil))))
+        // A transition-only report needs a complete PSK+SAE advertisement.
+        // A separate WPA3 Personal claim still requires explicit WPA2 too.
+        // Absent IEs are never enough to infer WPA2.
+        let advertised = confirmed && (wpa2 || !wpa3Personal)
+        let explicit = wpa2 && !wpa3Personal &&
+            (!transition || (mixedDriver && identified && elements == nil))
+        eligible = !other && supportedBand && (advertised || explicit)
     }
     static func compatible(_ elements: Data?) -> Bool {
         guard let elements else { return false }

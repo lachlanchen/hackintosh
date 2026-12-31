@@ -2,6 +2,22 @@ import AppKit
 import CoreLocation
 import CoreWLAN
 
+private final class NetworkNameCell: NSComboBoxCell {
+    override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
+        let field = super.setUpFieldEditorAttributes(textObj)
+        // SSIDs are bytes. Do not turn an ASCII apostrophe into a different
+        // network name, or replace two consecutive hyphens with one glyph.
+        if let editor = field as? NSTextView {
+            editor.isAutomaticQuoteSubstitutionEnabled = false
+            editor.isAutomaticDashSubstitutionEnabled = false
+            editor.isAutomaticTextReplacementEnabled = false
+            editor.isAutomaticSpellingCorrectionEnabled = false
+            editor.isAutomaticTextCompletionEnabled = false
+        }
+        return field
+    }
+}
+
 private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, CLLocationManagerDelegate {
     private lazy var location = CLLocationManager()
     private let worker = DispatchQueue(label: "art.lazying.hotspot")
@@ -49,6 +65,8 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             label.alignment = .right
             content.addSubview(label)
         }
+        networks.cell = NetworkNameCell(textCell: "")
+        networks.isBezeled = true
         networks.isEditable = true
         networks.placeholderString = "iPhone name"
         networks.usesSingleLineMode = true
@@ -287,6 +305,18 @@ private final class Hotspot: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         prepareWindow()
         precondition(!window.isVisible && networks.isEnabled && networks.isEditable)
         precondition(password.isEnabled && password.isEditable && join.isEnabled)
+        precondition(window.makeFirstResponder(networks))
+        guard let nameEditor = networks.currentEditor() as? NSTextView else { fatalError() }
+        precondition(!nameEditor.isAutomaticQuoteSubstitutionEnabled &&
+                     !nameEditor.isAutomaticDashSubstitutionEnabled &&
+                     !nameEditor.isAutomaticTextReplacementEnabled &&
+                     !nameEditor.isAutomaticSpellingCorrectionEnabled &&
+                     !nameEditor.isAutomaticTextCompletionEnabled)
+        let exact = "Test's--phone"
+        nameEditor.insertText(exact, replacementRange: NSRange(location: 0, length: 0))
+        window.endEditing(for: networks)
+        precondition(networks.stringValue.utf8.elementsEqual(exact.utf8))
+        networks.stringValue = ""
         for (field, sample) in [(networks as NSTextField, "Test phone"), (password as NSTextField, "Example123")] {
             precondition(window.makeFirstResponder(field))
             guard let editor = window.fieldEditor(true, for: field) as? NSTextView else { fatalError() }

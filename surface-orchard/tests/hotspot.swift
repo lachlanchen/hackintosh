@@ -223,6 +223,19 @@ private func testMixed() {
             let body = prefix + pair + [0x80, 0] + end
             let rsn = Data([48, UInt8(body.count)] + body)
             precondition(Choice.compatible(rsn))
+            for flags in 0..<32 {
+                for data in [nil, rsn, Data(), rsn + rsn, rsn.dropLast()] {
+                    let site = Choice(name: ssid, wpa2: false, other: flags & 1 != 0,
+                                      supportedBand: flags & 2 != 0, transition: flags & 4 != 0,
+                                      mixedDriver: flags & 8 != 0, elements: data,
+                                      bssid: flags & 16 != 0 ? id : nil)!
+                    precondition(site.eligible == (flags == 30 && data == rsn))
+                    if site.eligible {
+                        precondition(site.mode == .mixed && Choice.titles([site]).count == 1)
+                        precondition((try? Choice.uniqueMatch(ssid, in: [site, site])) == nil)
+                    }
+                }
+            }
             for flags in 0..<64 {
                 for data in [nil, rsn, Data(), rsn + rsn] {
                     let choice = Choice(name: ssid, wpa2: flags & 1 != 0, other: flags & 2 != 0,
@@ -248,7 +261,7 @@ private func testMixed() {
                                    supportedBand: flags & 4 != 0, transition: true,
                                    mixedDriver: flags & 8 != 0, elements: rsn, bssid: id)!
                 precondition(entry.mode == .mixed)
-                precondition(entry.eligible == (flags == 13))
+                precondition(entry.eligible == (flags == 13 || flags == 12))
                 precondition(((try? Choice.uniqueMatch(ssid, in: [entry])) != nil) == entry.eligible)
             }
         }
