@@ -64,7 +64,10 @@ def clients(*, folder=DESKTOP, pins=CLIENTS, identity=mesh.devices.WAKE_UUID, du
 
 def verify(folder, files, *, check=mesh.check_wake, radio=RADIO, station_uuid=mesh.devices.WAKE_UUID,
            gpu_uuid=mesh.devices.SETTLE_UUID, limits=False, lines=False, reply=False, burst=False, tx_receipt=False,
-           try_entry=False, wave=False, overlap=False, follow=False, repeat=False, embedded=False):
+           try_entry=False, wave=False, overlap=False, follow=False, repeat=False, embedded=False,
+           receipt_turns=False):
+    require(not receipt_turns or (embedded and repeat and follow and overlap and wave and
+            try_entry and tx_receipt and burst and reply and lines), "Incomplete receipt profile")
     check(folder, files)
     lease.base.validation(folder)
     station = folder / review.WIFI_BIN
@@ -82,7 +85,8 @@ def verify(folder, files, *, check=mesh.check_wake, radio=RADIO, station_uuid=me
                                    tx_drain=wave, try_publish=wave, try_session=wave,
                                    rx_quality=wave, rx_info=wave, tx_overlap=overlap,
                                    peer_intent=follow, peer_latch=follow, peer_follow=follow, peer_repeat=repeat,
-                                   peer_embedded=embedded)
+                                   peer_embedded=embedded, peer_control_repeat=receipt_turns,
+                                   tx_receipt_turns=receipt_turns)
     review.verify_gpu(folder/review.GPU, power_settle=not (limits or lines), power_limits=limits, power_lines=lines)
     identifier = subprocess.check_output(["/usr/bin/xcrun", "dwarfdump", "-u", folder/review.GPU_BIN],
                                          text=True, timeout=15).split()

@@ -2990,6 +2990,21 @@ This is not an installer or a boot profile. Do not replace the Pulse
 binary by hand: its installed clients do not recognize the new driver.
 The host tests do not verify actual startup, association or file delivery.
 
+On the original desktop, retain Pulse as the baseline and compare two
+independent builds of the receipt radio with the client directory above:
+
+```sh
+python3 -B tools/rehearse_receipt.py "$ASAN_BUILD" "$TSAN_BUILD" "$CLIENT_BUILD"
+```
+
+The rehearsal checks the six client pins and both copies of each startup
+helper, requires matching radio bundles on distinct files, and validates
+the original Pulse personality. Only the radio executable can differ from
+Pulse. The 390 shared device files and the GTX status reader stay pinned.
+The private output is checked against the installed kernel and OpenCore
+diagnostics. There is no publish operation, GRUB shortcut or client
+installation here. This is not a CUDA driver or a live AirDrop result.
+
 ### Overlapping peer output
 
 Optional private build: add `--tx-overlap` to the Wave build switches.
