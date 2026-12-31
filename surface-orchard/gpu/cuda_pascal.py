@@ -116,22 +116,28 @@ def cuda_target(snapshot, *, exclude_trials=True):
 
 
 def preflight(snapshot, image_kind, path):
-    target = cuda_target(snapshot, exclude_trials=False)
-    print(f"Microsoft GP106 at {target[2].decode()}; verified {image_kind}. No CUDA calls.")
     issues = []
+    try:
+        target = cuda_target(snapshot, exclude_trials=False)
+    except RuntimeError as exc:
+        target = None
+        issues.append(str(exc))
+    else:
+        print(f"Microsoft GP106 at {target[2].decode()}; verified {image_kind}. No CUDA calls.")
     if path is None:
-        issues.append("no macOS CUDA driver library installed")
+        issues.append("no macOS CUDA driver library found at the supported paths")
     else:
         missing = missing_exports(path)
         if missing:
             issues.append("missing x86_64 exports: " + ", ".join(missing))
         else:
             print(f"Found {len(CUDA_API)} required exports. Context creation and execution untested.")
-    try:
-        if target != cuda_target(snapshot):
-            issues.append("Surface base or GPU changed")
-    except RuntimeError:
-        issues.append("Orchard GPU trial present or PCI state changed")
+    if target is not None:
+        try:
+            if target != cuda_target(snapshot):
+                issues.append("Surface base or GPU changed")
+        except RuntimeError:
+            issues.append("Orchard GPU trial present or PCI state changed")
     if issues:
         raise RuntimeError("; ".join(issues))
     return 0

@@ -42,6 +42,19 @@ class PascalKernelTests(unittest.TestCase):
             cuda.train(complete, target, *cuda.training_image(None), snapshot)
         complete.cuInit.assert_not_called()
 
+    def test_preflight_reports_software_even_without_endpoint(self):
+        snapshot = Mock(return_value=None)
+        with patch.object(cuda.C, "CDLL", side_effect=AssertionError), \
+                patch.object(cuda, "missing_exports", return_value=["cuInit"]) as exports:
+            with self.assertRaisesRegex(RuntimeError, "no stable Microsoft GP106.*no macOS CUDA driver"):
+                cuda.preflight(snapshot, "sm_61 cubin", None)
+            exports.assert_not_called()
+            snapshot.assert_called_once_with(exclude_trials=False)
+            path = GPU / "unused.dylib"
+            with self.assertRaisesRegex(RuntimeError, "no stable Microsoft GP106.*missing x86_64 exports: cuInit"):
+                cuda.preflight(snapshot, "sm_61 cubin", path)
+            exports.assert_called_once_with(path)
+
     def test_wrong_device_or_changed_context_stops_before_module_load(self):
         cached = ("lifetime", (3, 4), {"pci.bus_id": "00000000:02:00.0"})
         snapshot = Mock(return_value=cached)

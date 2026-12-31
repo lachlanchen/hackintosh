@@ -274,6 +274,13 @@ x4. These are cached values, not a current bandwidth measurement. No
 NVIDIA management executable was found on the command path and the Mac
 CUDA framework and driver library were absent from the tested locations.
 
+On December 31, `python3 -B gpu/cuda_pascal.py --preflight --cubin`
+reported two independent blockers on plain boot: no stable matching GTX
+below RP05, and no CUDA driver library at either supported macOS path.
+Previously the endpoint check hid the library result. File inspection
+does not load a library or initialize the card; a USB entry that exposes
+the PCI device would not by itself supply that driver library.
+
 ### OrchardML PCI subset
 
 [OrchardML](../gpu/orchard_ml/OrchardML.c) is an **explicitly linked**
