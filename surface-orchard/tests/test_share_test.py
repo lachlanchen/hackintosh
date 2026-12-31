@@ -69,6 +69,9 @@ class ReturnTests(unittest.TestCase):
         self.observe = stack.enter_context(patch("check_airdrop.observe", return_value=0))
         self.panel = stack.enter_context(patch.object(share, "panel", return_value=0))
         stack.enter_context(patch.object(share, "ticket", side_effect=["ABCD-EFGH", "IJKL-MNOP"]))
+        self.sample = unittest.mock.Mock(return_value=None)
+        self.meter = stack.enter_context(patch.object(share.peer_traffic, "meter",
+                                                     return_value=contextlib.nullcontext(self.sample)))
         stack.enter_context(patch("builtins.input", side_effect=AssertionError("unexpected prompt")))
         self.output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
 
@@ -84,15 +87,19 @@ class ReturnTests(unittest.TestCase):
         self.panel.assert_not_called()
 
     def test_chooser_alone_not_delivery(self):
+        self.sample.side_effect = [(1, 0, 0), (1, 900, 256), (1, 1100, 800)]
         with patch.object(share.time, "monotonic", side_effect=[0, 1, 121]), patch.object(share.time, "sleep"):
             self.assertEqual(share.round_trip(), 77)
         self.panel.assert_called_once_with("ABCD-EFGH", returned="IJKL-MNOP")
+        self.assertIn("Outbound chooser: macOS counted 900 bytes out, 256 bytes in", self.output.getvalue())
+        self.assertIn("Return wait: macOS counted 200 bytes out, 544 bytes in", self.output.getvalue())
 
     def test_cancelled_outbound_skips_return_wait(self):
         self.panel.return_value = 81
         with patch.object(share, "_receive", side_effect=AssertionError("no confirmed send")):
             self.assertEqual(share.round_trip(), 77)
         self.assertIn("did not identify which device", self.output.getvalue())
+        self.assertEqual(self.sample.call_count, 2)
 
     def test_exact_return(self):
         def send(*args, **kw):

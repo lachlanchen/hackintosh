@@ -8,6 +8,8 @@ import sys
 import tempfile
 import time
 
+import peer_traffic
+
 
 def ticket():
     def segment():
@@ -105,17 +107,25 @@ def round_trip():
             print("Test name already in use. No file shared.")
             return 77
         print("Choose your iPad in AirDrop. Share that same file back to the Mac, unchanged.", flush=True)
-        if panel_failed(panel(code, returned=suffix)):
-            return 77
-        deadline = time.monotonic() + 120
-        while time.monotonic() < deadline:
-            result = _receive(folder, name, expected)
-            if result is not None:
-                if result:
-                    print("Exact test file returned to Downloads. Sender and transport not independently verified.")
-                    return 0
-                break
-            time.sleep(0.5)
+        with peer_traffic.meter() as sample:
+            before = sample()
+            status = panel(code, returned=suffix)
+            after = sample()
+            peer_traffic.note("Outbound chooser", before, after)
+            if panel_failed(status):
+                return 77
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                result = _receive(folder, name, expected)
+                if result is not None:
+                    break
+                time.sleep(0.5)
+            else:
+                result = None
+            peer_traffic.note("Return wait", after, sample())
+            if result:
+                print("Exact test file returned to Downloads. Sender and transport not independently verified.")
+                return 0
         print("No matching return file confirmed. Panel completion alone does not prove delivery.")
         return 77
     finally:
