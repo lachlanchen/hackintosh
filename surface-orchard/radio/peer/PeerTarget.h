@@ -9,6 +9,9 @@
 #if defined(ORCHARD_TX_RECEIPT) && !defined(ORCHARD_PEER_BURST)
 #error "TX receipts require the bounded second frame"
 #endif
+#if defined(ORCHARD_TX_RECEIPT_TURNS) && !defined(ORCHARD_TX_RECEIPT)
+#error "Extra main turns cannot replace the original PCIe receipt"
+#endif
 #if defined(ORCHARD_PEER_BURST) && !defined(ORCHARD_PEER_PASS)
 #error "A second frame requires a confirmed consecutive completion"
 #endif

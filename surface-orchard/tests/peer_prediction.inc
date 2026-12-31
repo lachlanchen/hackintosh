@@ -1749,7 +1749,13 @@ static void prediction_cases(t_u8 fields[77])
 #else
     enum { FollowTurns=0 };
 #endif
-    assert(peer_tx.posted==DispatchTurns+EchoTurns+BurstTurns+OrderTurns+FollowTurns && peer_tx.maps==peer_tx.unmaps);
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+    enum { ReceiptDelayTurns=4*RingSize };
+#else
+    enum { ReceiptDelayTurns=0 };
+#endif
+    assert(peer_tx.posted==DispatchTurns+EchoTurns+BurstTurns+OrderTurns+FollowTurns+ReceiptDelayTurns &&
+           peer_tx.maps==peer_tx.unmaps);
 #ifdef ORCHARD_TX_DRAIN
     assert(drain_reads==peer_tx.posted);
 #endif

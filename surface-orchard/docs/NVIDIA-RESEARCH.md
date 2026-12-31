@@ -29,11 +29,12 @@ Before considering this route:
 5. Any CUDA experiment needs its actual driver/runtime/library versions pinned
    and tested. Current evidence does not show that combination exists here.
 
-Sources inspected on 2026-11-26:
+Sources:
 
 - [OCLP NVIDIA patch implementation](https://github.com/dortania/OpenCore-Legacy-Patcher/blob/main/opencore_legacy_patcher/sys_patch/patchsets/hardware/graphics/nvidia_webdriver.py)
 - [Maintainer non-Metal issue](https://github.com/dortania/OpenCore-Legacy-Patcher/issues/108)
 - [NVIDIA CUDA 10.2 macOS guide](https://docs.nvidia.com/cuda/archive/10.2/cuda-installation-guide-mac-os-x/index.html)
+- [NVIDIA release notes identifying CUDA 10.2 as the last macOS release](https://docs.nvidia.com/cuda/archive/10.2/cuda-toolkit-release-notes/index.html)
 
 No NVIDIA binaries, root patches, ACPI power changes, or CUDA packages have been
 installed by this project.

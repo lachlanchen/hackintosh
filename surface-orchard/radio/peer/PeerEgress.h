@@ -62,10 +62,14 @@ static __attribute__((noinline)) int orchard_peer_yield_once(mlan_adapter *a,orc
     if (q->pair_id || q->mapped || q->deferred) {
         const int receipt=eligible ? orchard_pair_status(a,q) : OrchardPairInvalid;
         if (receipt==OrchardPairDone && f->followed==1+q->deferred) return 0;
-        // One early main call may precede the independent TX completion.
+        // A main call may precede the independent TX completion.
         // Do not queue another call here; the interrupt provides that wake.
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+        if (orchard_receipt_defer(q,receipt)) {
+#else
         if (receipt==OrchardPairWaiting && f->followed==1 && !q->deferred) {
             q->deferred=1;
+#endif
             if (orchard_out_move(q,OrchardOutReading,OrchardOutReady)) return 1;
         }
         orchard_out_drop(q,OrchardOutReading);

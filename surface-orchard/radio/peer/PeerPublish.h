@@ -27,7 +27,11 @@ static __attribute__((noinline)) void orchard_follow_completion(
 #ifdef ORCHARD_TX_RECEIPT
     if (q->posting || q->mapped || q->pair_id || q->deferred) {
         const int first=q->posting && !q->deferred && !f->followed;
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+        const int late=!q->posting && q->deferred && f->followed==q->deferred;
+#else
         const int late=!q->posting && q->deferred==1 && f->followed==1;
+#endif
         if ((!first && !late) || orchard_pair_status(a,q)==OrchardPairInvalid) {
             orchard_out_drop(q,OrchardOutReading);
             return;
@@ -35,7 +39,11 @@ static __attribute__((noinline)) void orchard_follow_completion(
         q->posting=0;
         q->sequence=0;
     }
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+    const int follow=!f->followed || (q->pair_id && q->deferred==f->followed);
+#else
     const int follow=!f->followed || (q->pair_id && q->deferred && f->followed==1);
+#endif
     if (f->after_tx && follow && f->serial && f->serial+1==pub->serial &&
 #else
 #ifdef ORCHARD_PEER_BURST

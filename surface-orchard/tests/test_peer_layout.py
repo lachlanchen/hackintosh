@@ -160,6 +160,14 @@ class PeerLayoutTests(unittest.TestCase):
                 control = {"__ZNK20OrchardPeerInterface14repeatedTimingEiRK16OrchardPeerSetup"}
                 control_options = dict(both, peer_embedded=True, peer_repeat=True)
                 check_bind_symbols(compact | control, peer_control_repeat=True, **control_options)
+                candidate = compact | control
+                options = dict(control_options, peer_control_repeat=True)
+                turns = {"_orchard_receipt_defer"}
+                check_bind_symbols(candidate | turns, tx_receipt_turns=True, **options)
+                with self.assertRaisesRegex(ValueError, "Mismatched bounded receipt turns"):
+                    check_bind_symbols(candidate, tx_receipt_turns=True, **options)
+                with self.assertRaisesRegex(ValueError, "Mismatched bounded receipt turns"):
+                    check_bind_symbols(candidate | turns, **options)
                 with self.assertRaisesRegex(ValueError, "Mismatched pending AWDL controls"):
                     check_bind_symbols(compact, peer_control_repeat=True, **control_options)
                 with self.assertRaisesRegex(ValueError, "Mismatched pending AWDL controls"):

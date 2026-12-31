@@ -149,6 +149,45 @@ static void check_read_fault(orchard_probe *p,const orchard_aw_grant *g)
 #endif
 
 #ifdef ORCHARD_TX_RECEIPT
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+static void check_delayed_receipt(orchard_probe *p,const orchard_aw_grant *g)
+{
+    const unsigned start=peer_tx.posted,notices=order_notices,failed=peer_tx.failed;
+    t_void *lock=adapter.pmlan_tx_lock;
+    order_saved=adapter.callbacks;
+    adapter.pmlan_tx_lock=&locked;
+    adapter.callbacks.moal_recv_event=order_event;
+    for (unsigned i=0;i<2*RingSize;++i) {
+        order_submit(p,g,i);
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && !locked && !adapter.mlan_processing);
+        orchard_outbox *q=&p->outbox;
+        const t_u64 id=q->pair_id, serial=q->frame.serial, end=q->frame.until_ns;
+        const t_u16 sequence=p->out_sequence;
+        const unsigned pending=2+(i&1),events=order_notices;
+        assert(id && !q->deferred && q->frame.followed==1);
+        for (unsigned n=1;n<=pending;++n) {
+            assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && !locked &&
+                   !adapter.mlan_processing && peer_tx.posted==start+2*i+1 &&
+                   order_notices==events && p->out_sequence==sequence && q->pair_id==id &&
+                   q->state==OrchardOutReady && q->deferred==n && q->frame.followed==n+1 &&
+                   q->frame.serial==serial+n && q->frame.until_ns==end &&
+                   card.txbd_pending==1 && !adapter.orchard_tx_completed);
+        }
+        order_complete();
+        peer_tx.ethernet[17]^=1;
+        ++peer_tx.sequence;
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && !locked && !adapter.mlan_processing &&
+               peer_tx.posted==start+2*i+2 && q->state==OrchardOutEmpty);
+        order_complete();
+    }
+    adapter.pmlan_tx_lock=lock;
+    adapter.callbacks=order_saved;
+    assert(order_notices==notices+4*RingSize && peer_tx.failed==failed &&
+           peer_tx.maps==peer_tx.unmaps && !card.txbd_wrptr && !card.txbd_rdptr && !peer_tx.consumer);
+    printf("Peer order: %u second frames after two or three pre-completion turns. Host only.\n",2*RingSize);
+}
+#endif
+
 static void check_bad_order(orchard_probe *p,const orchard_aw_grant *g)
 {
     const unsigned start=peer_tx.posted,notices=order_notices,failed=peer_tx.failed;
@@ -172,6 +211,13 @@ static void check_bad_order(orchard_probe *p,const orchard_aw_grant *g)
         } else {
             assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && !locked && !adapter.mlan_processing);
             assert(q->state==OrchardOutReady && q->frame.followed==2 && q->deferred);
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+            for (unsigned n=2;n<=OrchardReceiptDeferrals;++n) {
+                assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && !locked &&
+                       !adapter.mlan_processing && peer_tx.posted==start+i+1 &&
+                       q->state==OrchardOutReady && q->deferred==n && q->frame.followed==n+1);
+            }
+#endif
             if (fault!=8) order_complete();
         }
         switch (fault) {
@@ -183,7 +229,7 @@ static void check_bad_order(orchard_probe *p,const orchard_aw_grant *g)
         case 5: ++q->frame.revision; break;
         case 6: --q->frame.serial; break;
         case 7: ++q->frame.registration.association; break;
-        case 8: break; // no second deferral
+        case 8: break; // all allowed deferrals already used
         case 9: ++q->frame.policy; break;
         case 10: --q->frame.until_ns; break;
         case 11: q->frame.registration.bssid[3]^=1; break;
@@ -253,6 +299,9 @@ static void check_burst(orchard_probe *p,const orchard_aw_grant *g)
     check_order(p,g,DuringRelease);
 #ifdef ORCHARD_TX_RECEIPT
     check_order(p,g,DuringDeferral);
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+    check_delayed_receipt(p,g);
+#endif
     check_bad_order(p,g);
 #ifdef ORCHARD_PEER_RX_INFO
     check_overlap(p,g);

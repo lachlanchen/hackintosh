@@ -528,7 +528,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False,
           peer_start=False, late=False, home_receipts=False, single_visit=False, steady=False, relay=False,
           bind_guard=False, hotspot=False, late_notice=False, tx_yield=False, child_id=False, wake=False, join=False,
-          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False, try_publish=False, try_session=False, rx_quality=False, rx_info=False, tx_overlap=False, peer_intent=False, peer_latch=False, peer_follow=False, peer_repeat=False, peer_embedded=False, peer_control_repeat=False):
+          flow=False, reply=False, burst=False, tx_receipt=False, rx_envelope=False, try_entry=False, tx_drain=False, try_publish=False, try_session=False, rx_quality=False, rx_info=False, tx_overlap=False, peer_intent=False, peer_latch=False, peer_follow=False, peer_repeat=False, peer_embedded=False, peer_control_repeat=False, tx_receipt_turns=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -578,6 +578,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not peer_repeat or peer_follow, "Repeat requires the direct follower")
     require(not peer_embedded or peer_repeat, "Embedded schedules require repeat selection")
     require(not peer_control_repeat or peer_embedded, "Control repeats require embedded schedule support")
+    require(not tx_receipt_turns or (tx_receipt and tx_yield), "Extra receipt turns require PCIe TX receipts and yield")
     revision = stage(source, reference, tmp)
     if peer_latch:
         require(revision==18 and device and channel_map, "Only the mapped peer trial supports secondary reads")
@@ -694,6 +695,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         standby_flags.append("-DORCHARD_PEER_BURST")
     if tx_receipt:
         standby_flags.append("-DORCHARD_TX_RECEIPT")
+    if tx_receipt_turns:
+        standby_flags.append("-DORCHARD_TX_RECEIPT_TURNS")
     if tx_overlap:
         standby_flags.append("-DORCHARD_TX_OVERLAP")
     if peer_intent:

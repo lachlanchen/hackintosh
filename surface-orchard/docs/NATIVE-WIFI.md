@@ -2934,6 +2934,32 @@ repeats and produced the same Marvell executable:
 `09057f4ba3d059fb11c0f0e5936e2d1e5490184bd7f32344faeec192ba95a50a`.
 The private candidate is not mounted, loaded or selected at boot.
 
+#### Delayed PCIe transmit completion
+
+The private `--tx-receipt-turns` option requires the existing PCIe
+TX receipt and yield paths. Previously a second main-loop turn before
+a TX interrupt dropped the already copied second frame. The worker
+can now keep that same frame through at most three early turns. The
+publisher still requires consecutive serials, the exact descriptor
+receipt and the same station, policy, revision and deadline. A fourth
+pending turn, expired window or changed receipt drops the copy. No
+extra wake, firmware request, transmit retry or new availability window.
+
+The [host fixture](../tests/peer_burst.inc) uses the real MLAN main loop
+and PCIe interrupt callback. It holds completion across two or three
+turns, checks that no second descriptor is posted early, and checks
+expiry of the turn budget and corrupted receipts. This fixes a local
+queue loss, not the radio's single-window limit, and does not establish
+an AirDrop file receipt. Neither Pulse nor the plain boot driver uses
+this option.
+
+On 24G720, ASan/UBSan and TSan each retained 64 delayed frames and
+rejected 64 interrupted handoffs. The two linked executables matched
+byte-for-byte (SHA-256
+`5d7ef098c49d797af1d99892e9188076069a24e30384faf8dd3496da2dd4df0a`).
+No new kernel imports. The candidate was not installed, loaded or
+published to the recovery drive.
+
 ### Overlapping peer output
 
 Optional private build: add `--tx-overlap` to the Wave build switches.
