@@ -2,12 +2,23 @@
 
 ## Receipt
 
-**Private candidate, not a boot instruction.** This successor to Pulse
+**December 31, 24G720, original Surface and paired Kingston only.**
+Receipt is staged on the USB; no physical Receipt boot has been verified.
+Save work and shut down with the base, AC, independent network adapter
+and Kingston attached. Hold Volume Down while powering on. In GRUB
+press `c`, enter `configfile /receipt.cfg`, press Return and choose
+macOS. No second hotkey. Sign in promptly and leave Camera closed.
+For the previous USB profile use `configfile /pulse.cfg`; for the
+unchanged internal loader disconnect Kingston while powered off.
+
+This successor to Pulse
 keeps the same GTX status reader and all daily device files. Only the
 Marvell executable changes. It combines [direct timing and delayed
 transmit receipts](NATIVE-WIFI.md#delayed-pcie-transmit-completion).
-The shared catalog still accepts Pulse. Older installed clients cannot
-recognize the new station by name alone.
+The updated clients recognize both builds. The USB readback verified
+the direct shortcut, the five-second OpenCore timeout, both profiles,
+the 1,042 recovery files and rollback helpers. Seven virtual firmware
+boots checked selection and fallback, not the physical display or drivers.
 
 After the [private rehearsal](NATIVE-WIFI.md#private-receipt-clients),
 review the signed helper pair and the existing rollback chain on the
@@ -19,9 +30,9 @@ python3 -B tools/flow_startup.py --receipt review "$POWER" "$BLUETOOTH"
 python3 -B tools/update_hotspot.py --from-version 22 "$APP_A" "$APP_B"
 ```
 
-Preparation does not publish a shortcut. Only after separate installation
-and publication can `./orchard check-defaults --usb "$KINGSTON" --receipt`
-verify the on-device pairing. Preserve the Pulse fallback and Hotspot 22
+Preparation does not publish a shortcut. After the separate installation
+and publication, run `./orchard check-defaults --usb "$KINGSTON" --receipt`
+on the new boot to verify pairing. Preserve the Pulse fallback and Hotspot 22
 backup. File review on plain boot is not a hardware permit: require a clean
 Bluetooth service check and an attended desktop before live trials.
 No GPU compute workload, native peer transfer or panel stability is

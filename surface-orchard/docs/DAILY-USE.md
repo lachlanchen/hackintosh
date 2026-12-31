@@ -371,6 +371,13 @@ Bluetooth audio passed. The disposable host rehearsal and both signed
 helper builds passed again, without changing the internal EFI. Do not
 substitute the unbooted host rehearsal for the original loader.
 
+**December 31, Receipt deployment.** The Wi-Fi and Bluetooth startup
+helpers, menu and Hotspot 23 were installed and read back. The Pulse
+helper pair and menu and the Hotspot 22 app were retained for rollback.
+No running service was restarted. [Receipt](FUSION.md#receipt) is an
+optional USB boot, not the daily default. The updated files do not
+repair the current plain-boot Bluetooth signature failure.
+
 ### Host Bluetooth
 
 **December 29, 24G720.** On the [Host boot](FUSION.md#host), both USB
