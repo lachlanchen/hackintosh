@@ -67,6 +67,11 @@ class ReturnTests(unittest.TestCase):
         self.file = downloads / "Orchard-AirDrop-IJKL-MNOP.txt"
         stack.enter_context(patch.object(share.Path, "home", return_value=self.path))
         self.observe = stack.enter_context(patch("check_airdrop.observe", return_value=0))
+        self.live = stack.enter_context(patch("check_airdrop.report",
+                                             return_value={"macos_build": "24G720", "boot_session": "same"}))
+        self.watch = unittest.mock.Mock()
+        self.monitor = stack.enter_context(patch.object(share.graphics_health, "live_watch",
+                                                        return_value=contextlib.nullcontext(self.watch)))
         self.panel = stack.enter_context(patch.object(share, "panel", return_value=0))
         stack.enter_context(patch.object(share, "ticket", side_effect=["ABCD-EFGH", "IJKL-MNOP"]))
         self.sample = unittest.mock.Mock(return_value=None)
@@ -90,7 +95,8 @@ class ReturnTests(unittest.TestCase):
         self.sample.side_effect = [(1, 0, 0), (1, 900, 256), (1, 1100, 800)]
         with patch.object(share.time, "monotonic", side_effect=[0, 1, 121]), patch.object(share.time, "sleep"):
             self.assertEqual(share.round_trip(), 77)
-        self.panel.assert_called_once_with("ABCD-EFGH", returned="IJKL-MNOP")
+        self.panel.assert_called_once_with("ABCD-EFGH", returned="IJKL-MNOP", before_open=self.watch.permit)
+        self.monitor.assert_called_once_with(400, session="same")
         self.assertIn("Outbound chooser: macOS counted 900 bytes out, 256 bytes in", self.output.getvalue())
         self.assertIn("Return wait: macOS counted 200 bytes out, 544 bytes in", self.output.getvalue())
 
@@ -100,6 +106,19 @@ class ReturnTests(unittest.TestCase):
             self.assertEqual(share.round_trip(), 77)
         self.assertIn("did not identify which device", self.output.getvalue())
         self.assertEqual(self.sample.call_count, 2)
+
+    def test_failed_display_observation_never_counts_panel_as_delivery(self):
+        self.watch.permit.side_effect = share.graphics_health.RecoveryFault("restart")
+        with patch.object(share, "_receive") as receive:
+            self.assertRaisesRegex(share.graphics_health.RecoveryFault, "restart", share.round_trip)
+            receive.assert_not_called()
+        self.assertNotIn("Exact test file", self.output.getvalue())
+
+    def test_unknown_board_skips_panel(self):
+        self.live.return_value = {"macos_build": "new", "boot_session": "same"}
+        self.assertEqual(share.round_trip(), 77)
+        self.monitor.assert_not_called()
+        self.panel.assert_not_called()
 
     def test_exact_return(self):
         def send(*args, **kw):

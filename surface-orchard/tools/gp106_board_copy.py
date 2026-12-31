@@ -138,10 +138,14 @@ def power_status(usb=None, *, local=False):
         require(check_live(power=True) == initial and lease.base.mounted_identity(mounts) == pair and
                 reader(root, **options) == helper and time.monotonic()-start < 75,
                 "Confirmation, helper or live state changed. No request.")
-        with gpu_pending(login, label="GTX power status"):
-            require(subprocess.run([*ADMIN, helper, "--observe-power"], timeout=30).returncode == 0 and
-                    subprocess.run([helper, "--result"], timeout=10).returncode == 0,
-                    "No confirmed GP106 status and release. Do not retry on this boot.")
+        with graphics_health.live_watch(50, session=login["boot_session"]) as watch:
+            require(time.monotonic()-start < 75, "Confirmation expired while arming the display observer.")
+            with gpu_pending(login, label="GTX power status"):
+                watch.permit()
+                require(subprocess.run([*ADMIN, helper, "--observe-power"], timeout=30).returncode == 0 and
+                        subprocess.run([helper, "--result"], timeout=10).returncode == 0,
+                        "No confirmed GP106 status and release. Do not retry on this boot.")
+                watch.permit(fresh=True)
     return 0
 
 
@@ -173,7 +177,7 @@ def output_ready(out, pending):
     return info
 
 
-def collect(parent, helper, login):
+def collect(parent, helper, login, watch):
     from check_gp106_vbios import _unchanged, read_saved
 
     directory = private_folder(parent, "board")
@@ -181,6 +185,7 @@ def collect(parent, helper, login):
     with os.fdopen(os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "wb") as out:
         original = output_ready(out, pending)
         with gpu_pending(login, label="Surface ROM"):
+            watch.permit()
             require(subprocess.run([*ADMIN, helper, "--capture"], stdout=out, timeout=30).returncode == 0,
                     "No verified board result. Do not retry on this boot.")
             out.flush()
@@ -192,6 +197,7 @@ def collect(parent, helper, login):
             body = read_saved(pending)
             node, = ir.camera.registry("-c", "OrchardGP106Qualification", 1)
             validate_copy(body, node)
+            watch.permit(fresh=True)
             require(_unchanged(info, pending.lstat()), "Private result changed")
             os.link(pending, path, follow_symlinks=False)
             pending.unlink()
@@ -228,7 +234,9 @@ def attended(root, mounts, pair, initial):
         require(check_live() == (login, profile) and
                 lease.base.mounted_identity(mounts) == pair and reader(root) == helper and
                 time.monotonic()-start < 75, "Confirmation or live state changed. No request.")
-        path = collect(root / "private", helper, login)
+        with graphics_health.live_watch(60, session=login["boot_session"]) as watch:
+            require(time.monotonic()-start < 75, "Confirmation expired while arming the display observer.")
+            path = collect(root / "private", helper, login, watch)
         print("Verified two passes, release and private readback:", path.relative_to(root))
         print("Untrusted diagnostic data. No flashing, NVRAM writes or GPU execution.")
         print("Review offline without another hardware request: ./orchard gpu-review", path.relative_to(root))

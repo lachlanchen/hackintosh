@@ -151,7 +151,7 @@ def finder_preflight():
     return bt
 
 
-def postflight(original, *, finder_bt=None):
+def postflight(original, *, finder_bt=None, display=None):
     """A local port may predate Apple's request or disappear before setup."""
     station, link, _, profile = original
     live = air.report()
@@ -172,6 +172,8 @@ def postflight(original, *, finder_bt=None):
 
     while remaining:
         remaining -= 1
+        if display is not None:
+            display()
         nodes = ir.camera.registry("-c", "MarvellW8897Controller", 6)
         if air.linked_port(nodes) != link or air.peer_boot(live, nodes) != station:
             print("Original joined station changed. No peer result. Do not retry.")
@@ -208,6 +210,9 @@ def postflight(original, *, finder_bt=None):
                         "Station, peer or filter changed. Do not retry.")
                 before_open = time.monotonic()
                 require(last <= before_open < deadline, "Offer timing changed. Do not retry.")
+                if display is not None:
+                    display()
+                    require(time.monotonic() < deadline, "Offer expired during the display check.")
                 subprocess.run(["/usr/bin/open", str(FINDER)], check=True, timeout=5)
                 # Finder can consume the last part of the offer window.
                 # Give the Apple claim one independent observation window;
@@ -399,21 +404,25 @@ def run(usb=None, *, start=False, finder=False, local=False):
             ir.attend()
             if finder:
                 require(finder_preflight() == bt, "Bluetooth changed during preflight. No peer request sent.")
-            require(current() == original and lease.base.mounted_identity(mounts) == pair and
-                    reader(lease.base.ROOT, original[3]) == helper, "Station, helper or recovery drive changed")
-            mark("rechecked")
-            request = prompt_helper(helper, local=local, profile=original[3])
-            folder = mark("client")
-            result = recorded_start(directory, request, folder=folder)
-        if result and original[3] in state.HANDOFF_PROFILES:
-            handoff_result(original)
-        if result or not finder:
-            return result or postflight(original)
-        start = time.time()
-        result = postflight(original, finder_bt=bt)
-        if not result:
-            return air.observe()
-        end = time.time()
+            with graphics_health.live_watch(120, session=station[0]) as watch:
+                require(current() == original and lease.base.mounted_identity(mounts) == pair and
+                        reader(lease.base.ROOT, original[3]) == helper, "Station, helper or recovery drive changed")
+                mark("rechecked")
+                request = prompt_helper(helper, local=local, profile=original[3])
+                folder = mark("client")
+                watch.permit()
+                result = recorded_start(directory, request, folder=folder)
+                watch.permit(fresh=True)
+                if result and original[3] in state.HANDOFF_PROFILES:
+                    handoff_result(original)
+                if result or not finder:
+                    return result or postflight(original, display=watch.permit)
+                start = time.time()
+                result = postflight(original, finder_bt=bt, display=watch.permit)
+                watch.permit()
+                if not result:
+                    return air.observe()
+                end = time.time()
     # Nothing above this point should wait for log storage. Do not hold
     # the shared hardware lock while formatting historical observations.
     station, link = original[:2]

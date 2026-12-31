@@ -143,13 +143,14 @@ def preflight(snapshot, image_kind, path):
     return 0
 
 
-def train(lib, target, image, image_kind, snapshot):
+def train(lib, target, image, image_kind, snapshot, *, permit=lambda: None):
     block = extract(image).threads if image_kind == "sm_61 cubin" else (32, 1, 1)
     for name, args in CUDA_API.items():
         fn = getattr(lib, name)
         fn.argtypes, fn.restype, fn.errcheck = args, I, check_result
 
     def recheck():
+        permit()
         if target != cuda_target(snapshot):
             raise RuntimeError("Surface base or GPU changed during the test")
 
@@ -198,8 +199,10 @@ def train(lib, target, image, image_kind, snapshot):
         params = (V * 2)(*(C.addressof(x) for x in buffers))
         verify_context()
         for step, expected in enumerate(step_results(), 1):
+            permit()
             lib.cuLaunchKernel(kernel, 1, 1, 1, *block, 0, None, params, None)
             lib.cuCtxSynchronize()
+            permit()
             lib.cuMemcpyDtoH_v2(weights, buffers[0], size)
             if bytes(weights) != expected:
                 raise RuntimeError(f"numerical mismatch at step {step}")
@@ -208,7 +211,6 @@ def train(lib, target, image, image_kind, snapshot):
             raise RuntimeError("device targets were modified")
         verify_context()
     recheck()
-    print(f"PASS: GTX 1060 CUDA {image_kind}, 32 coefficients verified at each of 24 updates")
 
 
 def main(argv=None):
@@ -239,10 +241,22 @@ def main(argv=None):
         print(f"UNAVAILABLE: {exc}; no GPU commands issued")
         return 77
     try:
-        train(C.CDLL(str(path)), target, image, image_kind, pci_snapshot)
-    except (OSError, RuntimeError, AttributeError, subprocess.SubprocessError) as exc:
+        import graphics_health
+        build = subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"], timeout=4).strip()
+        if build != b"24G720":
+            raise ValueError("Unsupported Surface graphics baseline. No CUDA calls.")
+        session = subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"],
+                                          timeout=4, text=True).strip()
+        graphics_health.trial_check(session)
+        with graphics_health.live_watch(100, session=session) as watch:
+            if target != cuda_target(pci_snapshot):
+                raise RuntimeError("Surface base or GPU changed before loading CUDA")
+            watch.permit()
+            train(C.CDLL(str(path)), target, image, image_kind, pci_snapshot, permit=watch.permit)
+    except (OSError, RuntimeError, ValueError, AttributeError, subprocess.SubprocessError) as exc:
         print(f"FAILED: {exc}", file=sys.stderr)
         return 1
+    print(f"PASS: GTX 1060 CUDA {image_kind}, 32 coefficients verified at each of 24 updates")
     return 0
 
 

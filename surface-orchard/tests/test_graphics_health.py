@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import patch
 from uuid import UUID
@@ -55,10 +56,68 @@ class Graphics(unittest.TestCase):
             self.assertRaises(ValueError, health.validate, sample([rows[0] | update]+rows[1:]), 0, self.end)
         self.assertRaises(ValueError, health.validate, data, 0, health.NS)
 
+    def test_exact_fault_survives_a_lost_or_short_stream(self):
+        fault = json.dumps(row(1, "GPU Hang", health.ACCEL)).encode()
+        for evidence in (fault, b"broken\n" + fault,
+                         fault + b"\n{\"count\":1", fault + b"\n{}\n"):
+            self.assertRaises(health.RecoveryFault, health.validate, evidence, 0, 2*health.NS)
+        self.assertRaisesRegex(ValueError, "Incomplete", health.validate, fault, 2*health.NS, 3*health.NS)
+        for error in (subprocess.TimeoutExpired([], 15, output=fault),
+                      subprocess.CalledProcessError(1, [], output=fault)):
+            with (patch.object(health.time, "monotonic_ns", side_effect=[0, 2*health.NS]),
+                  patch.object(health.subprocess, "run", side_effect=error),
+                  redirect_stdout(StringIO())):
+                self.assertRaises(health.RecoveryFault, health.check)
+
+    def test_live_trace_requires_a_current_framebuffer_and_cannot_clear_fault(self):
+        marker = unittest.mock.Mock()
+        with patch.object(health.time, "monotonic_ns", return_value=0):
+            watch = health.LiveWatch(20, marker)
+        watch.ingest(json.dumps(row(1)).encode(), health.NS)
+        with patch.object(health.time, "monotonic_ns", return_value=health.NS):
+            watch.permit()
+            watch.permit(fresh=True)
+        watch.ingest(json.dumps(row(4)).encode(), 4*health.NS)
+        self.assertRaisesRegex(ValueError, "Incomplete", watch.permit)
+        marker.assert_not_called()
+        fault = json.dumps(row(4, "GPU Reset", health.ACCEL)).encode()
+        watch.ingest(fault, 4*health.NS)
+        watch.ingest(fault, 4*health.NS)
+        watch.ingest(json.dumps(row(5)).encode(), 5*health.NS)
+        self.assertRaises(health.RecoveryFault, watch.permit)
+        marker.assert_called_once_with()
+
+    def test_interrupted_live_stream_latches_only_its_trial_boot(self):
+        session = str(UUID(int=1))
+        stop_reading = Event()
+        recorded = Event()
+
+        def worker(watch):
+            def send(message):
+                tick = health.time.monotonic_ns()
+                data = row(0, message) | {"machTimestamp": tick}
+                watch.ingest(json.dumps(data).encode(), tick)
+
+            send("IG:: get_gstate")
+            if stop_reading.wait(2):
+                watch.ingest(b"truncated prior event", health.time.monotonic_ns())
+                send("GPURestartSignaled stampIdx=22")
+                recorded.set()
+
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(trial_fusion, "ROOT", Path(tmp).resolve()),
+              patch.object(health.LiveWatch, "run", worker)):
+            (trial_fusion.ROOT/"private").mkdir()
+            with self.assertRaises(health.RecoveryFault):
+                with health.live_watch(4, session=session):
+                    stop_reading.set()
+                    self.assertTrue(recorded.wait(2))
+            self.assertTrue(trial_fusion.stopped({"boot_session": session}))
+            self.assertFalse(trial_fusion.stopped({"boot_session": str(UUID(int=2))}))
+
     def test_cli_cannot_turn_missing_logs_into_success(self):
         with (redirect_stdout(StringIO()) as out, patch.object(health.time, "monotonic_ns") as clock,
               patch.object(health.subprocess, "run") as runner):
-            clock.side_effect = [0, self.end, 0, 0, self.end]
+            clock.side_effect = [0, self.end, 0, self.end, 0, self.end]
             runner.return_value.stdout = sample(self.rows)
             self.assertEqual(orchard_setup.main(["graphics"]), 0)
             command = runner.call_args.args[0]
@@ -109,3 +168,6 @@ class Graphics(unittest.TestCase):
             thermal.assert_not_called()
             self.assertTrue(trial_fusion.stopped({"boot_session": session}))
             self.assertFalse(trial_fusion.stopped({"boot_session": str(UUID(int=2))}))
+            observe.reset_mock()
+            self.assertRaisesRegex(ValueError, "already stopped", health.trial_check, session)
+            observe.assert_not_called()

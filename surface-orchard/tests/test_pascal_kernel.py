@@ -9,6 +9,7 @@ GPU = Path(__file__).resolve().parents[1] / "gpu"
 sys.path.insert(0, str(GPU.parent / "tools"))
 sys.path.insert(0, str(GPU))
 import cuda_pascal as cuda
+from graphics_health import RecoveryFault
 from build_pascal_kernel import compiler_observation, controls
 from pascal_step_image import attributes, block_dimensions, compare_archive, driver_notes, extract, section_table
 
@@ -72,6 +73,31 @@ class PascalKernelTests(unittest.TestCase):
             cuda.train(lib, target, *cuda.training_image(None), snapshot)
         lib.cuCtxDestroy_v2.assert_called_once()
         lib.cuModuleLoadData.assert_not_called()
+
+    def test_display_fault_after_launch_does_not_skip_sync_or_cleanup(self):
+        snapshot = Mock(return_value=("lifetime", (3, 4), {"pci.bus_id": "00000000:02:00.0"}))
+        target = cuda.cuda_target(snapshot)
+        lib = Mock(spec=list(cuda.CUDA_API))
+        lib.cuDeviceGetByPCIBusId.side_effect = lambda p, _: setattr(p._obj, "value", 3)
+        lib.cuDeviceGetPCIBusId.side_effect = lambda p, *_: setattr(p, "value", target[2])
+        lib.cuCtxGetDevice.side_effect = lambda p: setattr(p._obj, "value", 3)
+
+        def capability(a, b, device):
+            a._obj.value, b._obj.value = 6, 1
+
+        def permit():
+            if lib.cuLaunchKernel.called:
+                raise RecoveryFault("display restart")
+
+        lib.cuDeviceComputeCapability.side_effect = capability
+        with self.assertRaisesRegex(RecoveryFault, "display restart"):
+            cuda.train(lib, target, *cuda.training_image(None), snapshot, permit=permit)
+        lib.cuLaunchKernel.assert_called_once()
+        lib.cuCtxSynchronize.assert_called_once()
+        lib.cuMemcpyDtoH_v2.assert_not_called()
+        self.assertEqual(lib.cuMemFree_v2.call_count, 2)
+        lib.cuModuleUnload.assert_called_once()
+        lib.cuCtxDestroy_v2.assert_called_once()
 
     def test_compile_controls_do_not_change_loader_inputs(self):
         original = cuda.PTX

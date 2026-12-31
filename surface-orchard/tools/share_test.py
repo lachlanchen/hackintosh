@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 
+import graphics_health
 import peer_traffic
 
 
@@ -17,22 +18,24 @@ def ticket():
     return segment() + "-" + segment()
 
 
-def _native(source, mode, code):
+def _native(source, mode, code, *, before_open=None):
     with tempfile.TemporaryDirectory(prefix="orchard-share-") as folder:
         exe = Path(folder) / "OrchardShare"
         subprocess.run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
                         Path(__file__).with_name(source), "-framework", "AppKit", "-framework", "CoreGraphics",
                         "-o", exe],
                        check=True, timeout=60)
+        if before_open is not None:
+            before_open()
         return subprocess.run([exe, mode], input=code.encode("ascii"), timeout=200).returncode
 
 
-def panel(code, *, available_only=False, returned=None):
+def panel(code, *, available_only=False, returned=None, before_open=None):
     mode = "--available" if available_only else "--panel"
     if returned is not None and not available_only:
         mode = "--return-panel"
         code += returned
-    return _native("share_test.m", mode, code)
+    return _native("share_test.m", mode, code, before_open=before_open)
 
 
 def clipboard_return():
@@ -90,9 +93,13 @@ def _receive(folder, name, expected):
 
 
 def round_trip():
-    from check_airdrop import observe
-    if observe() != 0:
+    import check_airdrop as air
+    if air.observe() != 0:
         print("Local AirDrop prerequisites missing. No file created or chooser opened.")
+        return 77
+    live = air.report()
+    if not live or live.get("macos_build") != "24G720" or not live.get("boot_session"):
+        print("No matching Surface boot for a monitored AirDrop test. No file shared.")
         return 77
     code, suffix = ticket(), ticket()
     name = f"Orchard-AirDrop-{suffix}.txt"
@@ -107,15 +114,18 @@ def round_trip():
             print("Test name already in use. No file shared.")
             return 77
         print("Choose your iPad in AirDrop. Share that same file back to the Mac, unchanged.", flush=True)
-        with peer_traffic.meter() as sample:
+        with (peer_traffic.meter() as sample,
+              graphics_health.live_watch(400, session=live["boot_session"]) as watch):
             before = sample()
-            status = panel(code, returned=suffix)
+            status = panel(code, returned=suffix, before_open=watch.permit)
+            watch.permit(fresh=True)
             after = sample()
             peer_traffic.note("Outbound chooser", before, after)
             if panel_failed(status):
                 return 77
             deadline = time.monotonic() + 120
             while time.monotonic() < deadline:
+                watch.permit()
                 result = _receive(folder, name, expected)
                 if result is not None:
                     break
@@ -123,9 +133,9 @@ def round_trip():
             else:
                 result = None
             peer_traffic.note("Return wait", after, sample())
-            if result:
-                print("Exact test file returned to Downloads. Sender and transport not independently verified.")
-                return 0
+        if result:
+            print("Exact test file returned to Downloads. Sender and transport not independently verified.")
+            return 0
         print("No matching return file confirmed. Panel completion alone does not prove delivery.")
         return 77
     finally:

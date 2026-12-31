@@ -1,11 +1,12 @@
 """Attended desktop gates. No radio, camera, GTX or privileged calls."""
+from contextlib import nullcontext
 from hashlib import sha256
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 import gp106_board_copy as board
 import peer_start as request
@@ -486,6 +487,7 @@ class Desktop(unittest.TestCase):
 
     def test_recheck_before_dispatch(self):
         snapshot = (("boot",), "link", "camera", "relay.cfg")
+        watch = Mock()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             (root/"private").mkdir(mode=0o700)
@@ -494,6 +496,7 @@ class Desktop(unittest.TestCase):
             with (patch.object(request.lease.base, "ROOT", root),
                   patch.object(request, "HELPERS", root), patch.object(ir, "attend"),
                   patch.object(request.graphics_health, "trial_check") as graphics,
+                  patch.object(request.graphics_health, "live_watch", return_value=nullcontext(watch)),
                   patch.object(request, "reader", return_value="helper"),
                   patch.object(request, "current", return_value=snapshot) as current,
                   patch.object(request, "recorded_start", return_value=0) as dispatch,
@@ -549,7 +552,7 @@ class Desktop(unittest.TestCase):
                 result.assert_not_called()
                 dispatch.assert_not_called()
                 self.assertEqual(request.run(root, start=True), 77)
-                result.assert_called_once_with(snapshot)
+                result.assert_called_once_with(snapshot, display=watch.permit)
                 self.assertEqual(run.call_args_list, [call(["helper"], timeout=12),
                     call([request.ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5)])
                 dispatch.assert_called_once()
@@ -560,13 +563,13 @@ class Desktop(unittest.TestCase):
                                   "rechecked", "client"])
                 dispatch.return_value = 77
                 self.assertEqual(request.run(root, start=True), 77)
-                result.assert_called_once_with(snapshot)
+                result.assert_called_once_with(snapshot, display=watch.permit)
                 dispatch.return_value = 0
                 result.return_value = 0
                 with patch.object(request, "finder_preflight", return_value=30):
                     home.side_effect = [0, 77]
                     self.assertEqual(request.run(root, start=True, finder=True), 77)
-                    result.assert_called_with(snapshot, finder_bt=30)
+                    result.assert_called_with(snapshot, finder_bt=30, display=watch.permit)
                     home.assert_called_with()
                     result.return_value = 77
                     home.side_effect = None
@@ -582,6 +585,11 @@ class Desktop(unittest.TestCase):
                         nodes.return_value = []
                         self.assertEqual(request.run(root, start=True, finder=True), 77)
                         events.assert_called_once()
+                watch.permit.side_effect = [None, request.graphics_health.RecoveryFault("restart")]
+                result.reset_mock()
+                self.assertRaisesRegex(request.graphics_health.RecoveryFault, "restart",
+                                       request.run, root, start=True)
+                result.assert_not_called()
 
     def test_helper_file_must_be_unique_and_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:

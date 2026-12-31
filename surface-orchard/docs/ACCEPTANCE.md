@@ -10,6 +10,11 @@ found no Intel graphics recovery signal. Apple's Bluetooth daemon
 failed its signature check, so no live peer, infrared or GTX request was
 made on that boot.
 
+A later plain-boot run observed a successful Marvell-bound HTTPS request
+and twelve follow-up checks with the live graphics observer. The
+independent route was unchanged. This exercised the observer and station,
+not the physical panel, the GTX, or peer transfers.
+
 Use one attended Pulse boot with the independent network attached and
 the charger and base connected. Before work, verify the Apple daemon,
 on-screen desktop, working Marvell link and published RGB formats.
@@ -27,6 +32,10 @@ Test in separate steps:
 3. **Stability:** Confirm the physical panel and the independent
    connection through each stage, then recheck graphics recovery
    events, native Wi-Fi, Bluetooth audio and the camera clients.
+   Use the [live graphics observation](references/STALLS.md#before-another-hardware-request)
+   for the attended requests and file/compute tests. A current recovery
+   signal stops follow-up work on that boot, even if the trace is cut short.
+   No signal is not proof that the physical display remained visible.
    Any blackout, freeze, ambiguous release or new graphics recovery is
    a failure, not a reason to repeat that hardware operation on the
    same boot. Repeat successful checks on a later cold boot before

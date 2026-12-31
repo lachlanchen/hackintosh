@@ -6,7 +6,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from contextlib import nullcontext
 
 import gp106_board_copy as board
@@ -20,6 +20,9 @@ NODE = dict(OrchardLayoutPolicy="capture-v10", OrchardBoardBudget="two-passes-v1
 
 
 class Copy(unittest.TestCase):
+    def setUp(self):
+        self.watch = Mock()
+
     def test_power_report_alone_does_not_request_authorization_or_hardware(self):
         with (patch.object(board, "reader", return_value="helper") as find,
               patch.object(board, "check_live") as live,
@@ -39,6 +42,7 @@ class Copy(unittest.TestCase):
               patch.object(board.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
               patch("builtins.input", return_value="STATUS") as answer,
               patch.object(board.graphics_health, "trial_check", side_effect=ValueError("graphics")) as graphics,
+              patch.object(board.graphics_health, "live_watch", return_value=nullcontext(self.watch)),
               patch.object(board, "gpu_pending", return_value=nullcontext()) as pending):
             (Path(tmp)/"request-trial").touch()
             self.assertRaisesRegex(ValueError, "graphics", board.power_status, "usb")
@@ -55,6 +59,11 @@ class Copy(unittest.TestCase):
             pending.assert_called_once_with(initial[0], label="GTX power status")
             self.assertEqual(run.call_args_list[-2].args[0], [*board.ADMIN, "helper", "--observe-power"])
             self.assertEqual(run.call_args.args[0], ["helper", "--result"])
+            self.watch.permit.assert_called_with(fresh=True)
+            run.reset_mock()
+            self.watch.permit.side_effect = ValueError("lost display observer")
+            self.assertRaisesRegex(ValueError, "lost display observer", board.power_status, "usb")
+            self.assertFalse(any("--observe-power" in c.args[0] for c in run.call_args_list))
 
     def test_graphics_warning_blocks_board_before_private_capture(self):
         login = ({"boot_session": "matching"}, "peer.cfg")
@@ -99,11 +108,11 @@ class Copy(unittest.TestCase):
                       patch.object(board.subprocess, "run", side_effect=helper),
                       patch.object(board.ir.camera, "registry", return_value=[NODE])):
                     if rc or data != BODY:
-                        self.assertRaises(ValueError, board.collect, private, "helper", login)
+                        self.assertRaises(ValueError, board.collect, private, "helper", login, self.watch)
                         self.assertTrue(trial.stopped(login))
                         self.assertFalse(list(private.glob("*/board.rom")))
                     else:
-                        result = board.collect(private, "helper", login)
+                        result = board.collect(private, "helper", login, self.watch)
                         self.assertFalse(trial.stopped(login))
                         self.assertEqual(result.read_bytes(), BODY)
                         self.assertEqual(stat.S_IMODE(result.stat().st_mode), 0o600)
@@ -117,9 +126,9 @@ class Copy(unittest.TestCase):
             with patch.object(board.os, "fstatvfs") as full:
                 full.return_value.f_frsize = volume.f_frsize
                 full.return_value.f_bavail = (board.LENGTH - 1) // volume.f_frsize
-                self.assertRaisesRegex(ValueError, "No request sent", board.collect, root, "helper", {})
+                self.assertRaisesRegex(ValueError, "No request sent", board.collect, root, "helper", {}, self.watch)
             root.chmod(0o755)
-            self.assertRaises(ValueError, board.collect, root, "helper", {})
+            self.assertRaises(ValueError, board.collect, root, "helper", {}, self.watch)
             request.assert_not_called()
             run.assert_not_called()
 
@@ -142,7 +151,8 @@ class Copy(unittest.TestCase):
                 with (patch.object(trial, "ROOT", root), patch.object(trial, "login_snapshot", return_value=login),
                       patch.object(board.subprocess, "run", side_effect=helper),
                       patch.object(board.ir.camera, "registry", side_effect=registry)):
-                    self.assertRaisesRegex(ValueError, "Private result changed", board.collect, private, "helper", login)
+                    self.assertRaisesRegex(ValueError, "Private result changed",
+                                           board.collect, private, "helper", login, self.watch)
                     self.assertTrue(trial.stopped(login))
                     self.assertFalse(list(private.glob("*/board.rom")))
                     for item in private.glob("gp106-board.*/incomplete"):

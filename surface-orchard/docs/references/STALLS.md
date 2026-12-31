@@ -484,6 +484,8 @@ events. It does not open IOAccelerator, make a display request, read chat
 messages, save a log or run a background job. It checks the KBL framebuffer
 activity on this particular target, including gaps and the stream trailer.
 An ordinary display change at log level Fault is not itself a restart.
+A current recovery event from the kernel is not discarded when the
+stream ends early or loses its trailer.
 Replaying the first 12 seconds of the incident caught both restart signals;
 the preceding sample and a live post-restart window passed.
 
@@ -504,6 +506,16 @@ the preceding sample and a live post-restart window passed.
   recorded CPU/build. Raw binaries do not provide the wrapper's guard.
   Daily station startup, camera availability, Bluetooth and touch never
   wait for these tests.
+
+The attended peer request, AirDrop round trip, GTX status/ROM requests
+and CUDA acceptance test keep a bounded observation open during the
+operation as well. A live kernel recovery event records a private
+per-boot stop. Missing or stale framebuffer events prevent a clean
+result. Before opening Finder or submitting the next CUDA kernel, the
+wrapper requires a current observation. The observer never interrupts a
+driver call already in flight or skips its normal cleanup. It does not
+save messages or use a camera. A software observation cannot see a black
+physical display or continue once macOS itself stops running.
 
 No change to EFI, graphics firmware, power limits, sleep, remote access or
 the system watchdog. The earlier [Visit stalls](#visit-desktop) have no
