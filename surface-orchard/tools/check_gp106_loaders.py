@@ -80,7 +80,8 @@ def records(files):
 
 def check(source, firmware, *, mapped=False, dma=False, controller=False, windows=False,
           graphics=None, bound=False, queue=False, training=False, upload=False, sync=False, ports=False, resident=False,
-          device=False, card=False, instance=False):
+          device=False, card=False, instance=False, record=False):
+    instance = instance or record
     card = card or instance
     device = device or card
     resident = resident or device
@@ -174,6 +175,8 @@ def check(source, firmware, *, mapped=False, dma=False, controller=False, window
             extra += ["-DORCHARD_RESIDENT_WINDOW"]
         if device:
             extra += ["-DORCHARD_DEVICE_WINDOW"]
+        if record:
+            extra += ["-DORCHARD_RECORD_WINDOW"]
         if instance:
             extra += ["-DORCHARD_INSTANCE_WINDOW"]
         if card:
@@ -212,6 +215,8 @@ if __name__ == "__main__":
                       help="drive the fixed training scheduler and shutdown on the same simulated mappings")
     mode.add_argument("--device", type=Path, metavar="GP106_HEADERS",
                       help="drive the device queue through the uploaded context's own mappings")
+    mode.add_argument("--record", type=Path, metavar="GP106_HEADERS",
+                      help="capture and pin routing and graphics inputs before opening the window")
     mode.add_argument("--instance", type=Path, metavar="GP106_HEADERS",
                       help="use the card aperture for the FECS instance, temporary tree and save")
     mode.add_argument("--card", type=Path, metavar="GP106_HEADERS",
@@ -227,8 +232,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma,
           controller=args.controller, windows=args.windows,
-          graphics=args.graphics or args.bound or args.queue or args.training or args.upload or args.sync or args.ports or args.resident or args.device or args.card or args.instance,
+          graphics=args.graphics or args.bound or args.queue or args.training or args.upload or args.sync or args.ports or args.resident or args.device or args.card or args.instance or args.record,
           bound=args.bound is not None, queue=args.queue is not None, training=args.training is not None,
           upload=args.upload is not None, sync=args.sync is not None, ports=args.ports is not None,
           resident=args.resident is not None, device=args.device is not None, card=args.card is not None,
-          instance=args.instance is not None)
+          instance=args.instance is not None, record=args.record is not None)

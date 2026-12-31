@@ -25,6 +25,11 @@ struct CardPins {
     Controllers controllers;
     Layout layout;
     const firmware::Bootstrap &image;
+#ifdef ORCHARD_RECORD_WINDOW
+    // Kernel-owned, read-only inputs. Their storage is needed only through open().
+    const route::Snapshot *first,*second;
+    gr::program::Tables tables;
+#endif
 };
 
 // The board supplies the lease, authenticated image and actual independent
@@ -53,7 +58,9 @@ protected:
     virtual bool quiesced(const CardPins &) const=0;
     virtual bool authorize(Unit,const Attempt &,const Layout &,const firmware::Bootstrap &)=0;
     virtual bool observe(const Hold &,const firmware::sec2boot::Lease *,firmware::sec2boot::Stamp &)=0;
+#ifndef ORCHARD_RECORD_WINDOW
     virtual bool records(const Hold &,const initial::Input &,ContextRecords &)=0;
+#endif
     ~CardOwner()=default;
 private:
     using Page=channel::FifoPage;
@@ -82,6 +89,24 @@ private:
     bool same(const Grant &) const;
     bool same(const Backing &) const;
     bool range(unsigned,unsigned) const;
+#ifdef ORCHARD_RECORD_WINDOW
+#ifndef ORCHARD_INSTANCE_WINDOW
+#error "Pinned records require the independent instance aperture"
+#endif
+    // Like BoundWindow, allocate this nonmovable owner off the kernel stack.
+    struct ProgramStore {
+        route::Snapshot first,second;
+        uint8_t noncontext[312*8],context[518*12],bundle[960*8],methods[1536*8];
+        gr::program::Tables tables;
+        gr::program::Plan plan;
+    } programs_{};
+    bool capturePrograms();
+    bool checkPrograms() const;
+    bool records(const Hold &,const initial::Input &,ContextRecords &);
+#if defined(ORCHARD_HS_REFERENCE) && !defined(KERNEL)
+    friend struct RecordFixture;
+#endif
+#endif
 #ifdef ORCHARD_INSTANCE_WINDOW
     enum class Pass { empty, writing, installed, binding, bound, checking, generated, saving, saved };
     struct InstanceStore {

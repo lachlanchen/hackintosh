@@ -1890,6 +1890,35 @@ in any boot profile.
 
 ### First context through the card aperture
 
+#### Pinned graphics records
+
+The separate `record-window` build removes the synthetic context-record
+callback. Before mapping BAR pages, the [card owner](../gpu/gp106/RecordWindow.inc)
+copies two retained TOP/PFIFO snapshots and the four complete graphics
+tables into its own storage. It validates their route generation, ordinal,
+controller, capacity and graphics queue assignment, and checks each table's
+SHA-256 against the existing reference pins. The operation plan is derived
+from those same bytes. Before FECS graphics setup it checks the installed
+instance and verifies the routing, file digests and plan again. The input
+storage belongs to the board owner through `open()`; this does not add a
+user-client API or acquire engine ownership.
+
+```sh
+bash scripts/build_gp106.sh record-window
+python3 -B tools/gp106_imports.py record-window "$RECORD_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$NOUVEAU" "$GP106_FIRMWARE" --record "$GP106_HEADERS"
+```
+
+The address/undefined-behavior tests refused 12 invalid sources before any
+register mapping, including a changed word in each table. Mutating the
+original snapshots and table bytes after `open()` did not change the job.
+The existing context and queue checks then ran on the retained bytes,
+including 24 simulated training responses. The relocatable object has
+27 imports, checked against the installed boot collection. No new kext,
+board firmware, physical GPU execution, CUDA or `nvidia-smi` was tested.
+
+#### Instance aperture
+
 The separate `instance-window` object replaces the first-context
 memory callbacks in `CardOwner` with operations on its retained
 PCI mappings. A previously verified firmware boot, live board owner and

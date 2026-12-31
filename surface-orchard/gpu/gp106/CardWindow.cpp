@@ -2,6 +2,13 @@
 #include "CardWindow.hpp"
 #include "PCIState.hpp"
 #include <mach/task.h>
+#ifdef ORCHARD_RECORD_WINDOW
+#ifdef KERNEL
+#include <libkern/crypto/sha2.h>
+#else
+#include <CommonCrypto/CommonDigest.h>
+#endif
+#endif
 
 namespace orchard::pascal::frame::acr {
 namespace {
@@ -103,6 +110,9 @@ bool CardOwner::bind(unsigned i,uint32_t offset,uint32_t bytes,bool readOnly) {
 }
 
 bool CardOwner::drop() {
+#ifdef ORCHARD_RECORD_WINDOW
+    __builtin_memset(&programs_,0,sizeof(programs_));
+#endif
 #ifdef ORCHARD_INSTANCE_WINDOW
     store_.clear();
 #endif
@@ -148,6 +158,9 @@ bool CardOwner::open() {
             l.tables.bytes!=sizeof(Mirror)-page ||
             l.banks.shadowStart+l.banks.allocationBytes>l.instance.offset ||
             !l.images.loadVA || !l.images.unloadVA || !provider()) return false;
+#ifdef ORCHARD_RECORD_WINDOW
+        if (!capturePrograms() || !provider()) return false;
+#endif
         for (unsigned i=0;i<context;++i)
             if (!bind(i,ContextViews::offsets[i],page,!i)) return false;
         namespace pr=channel::pramin;
@@ -300,5 +313,8 @@ bool CardOwner::owns(const Hold &h,Grant g,const UploadViews &v) {
 }
 #ifdef ORCHARD_INSTANCE_WINDOW
 #include "InstanceWindow.inc"
+#ifdef ORCHARD_RECORD_WINDOW
+#include "RecordWindow.inc"
+#endif
 #endif
 }

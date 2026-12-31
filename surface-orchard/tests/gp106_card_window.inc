@@ -2,6 +2,19 @@
 // The production mapping code sees the IOKit fixture, not prebuilt Views.
 // Keep hardware responses in the existing independent RAM model.
 #include "../gpu/gp106/CardWindow.hpp"
+#ifdef ORCHARD_RECORD_WINDOW
+namespace orchard::pascal::frame::acr {
+struct RecordFixture {
+    template<class Verify> static void observe(const CardOwner &owner,Verify verify) {
+        const auto &s=owner.store_;
+        if (s.pass!=CardOwner::Pass::binding) return;
+        auto grant=owner.pins_.grant;
+        grant.extent.bytes-=sizeof(Mirror);
+        verify(initial::Input{*s.arena,grant,*s.channel,s.binding});
+    }
+};
+}
+#endif
 namespace windowtest {
 namespace mapped {
 #ifdef ORCHARD_INSTANCE_WINDOW
@@ -14,6 +27,9 @@ struct Card final : CardOwner {
     bool active=true,stopped=false;
     mutable unsigned allow=0;
     unsigned deny=0;
+#ifdef ORCHARD_RECORD_WINDOW
+    bool checkedRoot=false;
+#endif
     Card(const CardPins &p,Host &h) : CardOwner(p),host(h) {}
     bool leased(const CardPins &) const override { return active; }
     bool admits(const volatile void *,size_t) const override {
@@ -31,6 +47,14 @@ struct Card final : CardOwner {
 #ifdef ORCHARD_INSTANCE_WINDOW
         if (ram.active) ram.tick(host,out);
 #endif
+#ifdef ORCHARD_RECORD_WINDOW
+        if (ram.active && !checkedRoot) RecordFixture::observe(*this,[&](const init::Input &in) {
+            ContextViews v{};
+            assert(host.bound(h,in,v));
+            ram.checkRoot(in);
+            checkedRoot=true;
+        });
+#endif
         return true;
     }
     bool events(const Hold &h) override { return host.events(h); }
@@ -45,6 +69,7 @@ struct Card final : CardOwner {
         return host.saved(h,in,v);
     }
 #endif
+#ifndef ORCHARD_RECORD_WINDOW
     bool records(const Hold &h,const init::Input &in,ContextRecords &o) override {
         ContextViews v{};
         if (!host.bound(h,in,v)) return false;
@@ -56,6 +81,7 @@ struct Card final : CardOwner {
 #endif
         return true;
     }
+#endif
     bool synchronize(const Hold &h,frame::Grant g,const UploadViews &v,UploadSync a) override {
         return host.synchronize(h,g,v,a);
     }
@@ -68,6 +94,9 @@ struct Platform {
     IOPCIDevice pci;
     orchard::DomainLease<IOMapper> domain;
     uint64_t epoch=1;
+#ifdef ORCHARD_RECORD_WINDOW
+    Snapshot first=table(36),second=table(37);
+#endif
     explicit Platform(FirmwarePin &pin) {
         client.provider=&pci;
         pci.client=&client;
@@ -109,12 +138,44 @@ struct Platform {
         add(0x700000,ap.window,false,1u<<20);
         assert(index==count);
         return {{pci,client,pin.mapper,{uintptr_t(&pin.system)},epoch},mem,domain,mem.base,0x406,
-                {1,5,{high,64*1024*1024},64,1,1,0},backing,pin.view,r,layout,b};
+                {1,5,{high,64*1024*1024},64,1,1,0},backing,pin.view,r,layout,b
+#ifdef ORCHARD_RECORD_WINDOW
+                ,&first,&second,tables
+#endif
+        };
     }
 };
 
 static void refusals(FirmwarePin &pin,Host &host,const Layout &layout,const Bootstrap &image) {
     unsigned refused=0;
+#ifdef ORCHARD_RECORD_WINDOW
+    for (unsigned f=0;f<12;++f) {
+        auto hw=std::make_unique<Platform>(pin);
+        auto p=hw->prepare(pin,host,layout,image);
+        prog::Tables &t=p.tables;
+        uint8_t *bad=nullptr;
+        switch (f) {
+        case 0: p.first=nullptr; break;
+        case 1: p.second=p.first; break;
+        case 2: ++hw->first.ordinal; break;
+        case 3: ++hw->second.runMask[0]; break;
+        case 4: --t.noncontext.size; break;
+        case 5: t.context.p=t.noncontext.p; break;
+        case 6: bad=tableData; break;
+        case 7: bad=tableData+312*8; break;
+        case 8: bad=tableData+312*8+518*12; break;
+        case 9: bad=tableData+sizeof(tableData)-1; break;
+        case 10: t.methods.p=reinterpret_cast<const uint8_t *>(UINTPTR_MAX-64); break;
+        case 11: ++p.controllers.ordinal; break;
+        }
+        if (bad) *bad^=1;
+        Card owner(p,host);
+        assert(!owner.open() && owner.state()==Card::State::closed &&
+               !hw->pci.bar.calls && !owner.open() && !owner.close());
+        if (bad) *bad^=1;
+    }
+    puts("Pinned graphics records: 12 rejected inputs before any register mapping.");
+#endif
     for (unsigned n=0;n<count;++n) for (unsigned f=0;f<12;++f) {
         auto hw=std::make_unique<Platform>(pin);
         Card owner(hw->prepare(pin,host,layout,image),host);
@@ -236,6 +297,11 @@ static void runCardWindow(const Components &c,unsigned fault) {
     assert(!std::memcmp(&image,&t.image,sizeof(image)));
     if (!fault) refusals(pin,t.host,layout,t.image);
     assert(owner->open() && !owner->close());
+#ifdef ORCHARD_RECORD_WINDOW
+    ++hw->first.ordinal;
+    ++hw->second.generation;
+    tableData[0]^=1;
+#endif
     auto q=std::make_unique<Queued>(t.driver,*owner);
     assert(q->reserve(backing,stepTag));
     auto *data=fixture::bus.bytes,*fifo=fixture::bus.fifo.bytes;
@@ -245,6 +311,9 @@ static void runCardWindow(const Components &c,unsigned fault) {
 #ifdef ORCHARD_INSTANCE_WINDOW
     ram.begin(layout,t.host,fault);
     const bool good=runGraphics(*q,GrFault::none,true,true);
+#ifdef ORCHARD_RECORD_WINDOW
+    tableData[0]^=1;
+#endif
     if (good==bool(fault))
         std::fprintf(stderr,"First context: fault=%u clocks=%u evictions=%u phase=%u\n",
                      fault,ram.clocks,ram.evictions,txn.phase);
