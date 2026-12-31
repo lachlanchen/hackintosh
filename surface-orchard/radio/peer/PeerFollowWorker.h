@@ -62,7 +62,13 @@ static __attribute__((noinline)) int orchard_follow_apply(mlan_adapter *a,orchar
         !orchard_follow_advance(f,OrchardFollowReady,OrchardFollowTaken) ||
         !orchard_follow_owned(a,p) || !orchard_follow_valid(f,&p->result,&f->plan,now) ||
         b->generation!=s->clock_generation || b->policy!=s->policy || !b->upper_ns ||
-        b->ordinal!=f->ordinal || b->ordinal>65536 ||
+        b->ordinal!=f->ordinal ||
+#ifdef ORCHARD_PEER_EMBEDDED
+        b->ordinal<=s->samples[0].timing.counter || b->ordinal-s->samples[0].timing.counter>4 ||
+        (t_u16)b->ordinal!=s->samples[1].timing.counter ||
+#else
+        b->ordinal>65536 ||
+#endif
         b->lower_ns>=f->start_ns+16384000 || b->upper_ns<f->start_ns+16384000 ||
         f->source.confirmed_ns!=s->confirmed_ns || !orchard_aw_same_peer(&s->peer,&g->peer) ||
         __builtin_memcmp(f->source.master,g->master,6) || __builtin_memcmp(g->master,s->peer.remote,6) ||

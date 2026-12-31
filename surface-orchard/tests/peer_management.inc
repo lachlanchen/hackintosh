@@ -203,13 +203,18 @@ void orchardManagementInput(OrchardPeerInterface *peer,ManagementPool *p,
                             unsigned kind,void *info,unsigned long bytes) {
     assert(peer==path->port().peer && path->card.work.gate && p==&actionPool && p->held);
     assert(kind==12 && info && bytes==72 && p->length==p->expected &&
-           (p->length==117 || p->length==160) && !p->returned);
+           (p->length==117 || p->length==160 || p->length==157 ||
+            p->length==159 || p->length==141) && !p->returned);
     assert(p->test==ActionGood || p->test==RetireAfter);
     assert(!Host::armPeerClock(&path->host,path->host.peerProbe.result));
     const uint8_t hdr[]={0xd0,0,0,0,255,255,255,255,255,255,2,8,0,0,0,2,
                          0,0x25,0,255,0x94,0x73,0xc0,0xab,0x7f,0,23,242,8,16,3,0};
     assert(!memcmp(p->data,hdr,sizeof(hdr)));
-    for (unsigned i=32;i<40;++i) assert(p->data[i]==255);
+    if (p->length==141) {
+        const auto counter=path->host.peerRenew.prediction.samples[1].timing.counter;
+        uint32_t ticks=uint32_t(counter)*16384+8192;
+        for (unsigned i=0;i<8;++i) assert(p->data[32+i]==uint8_t(ticks>>(8*(i%4))));
+    } else for (unsigned i=32;i<40;++i) assert(p->data[i]==255);
     uint8_t expected[72]{2,8,0,0,0,2};
     expected[12]=1;
     expected[16]=44;
@@ -244,12 +249,38 @@ extern "C" void peer_handoff_management(t_u64 stamp,int mode,const t_u8 *fields)
     }
     assert(mode<ActionCount && s.target.phase==OrchardPredictMeasured);
     if (mode==ActionGood) checkStationTime();
-    const size_t length=s.samples[1].timing.root_claim ? 160 : 117;
-    assert(s.management.length==length && !memcmp(s.management.bytes+40,fields,77));
-    if (length==160)
+    size_t length=s.samples[1].timing.root_claim ? 160 : 117;
+    uint8_t expectedFields[77];
+    memcpy(expectedFields,fields,77);
+    size_t fieldBytes=77;
+#ifdef ORCHARD_PEER_EMBEDDED
+    const auto &timing=s.samples[1].timing;
+    if (timing.form) {
+        assert(timing.home==0xffff && timing.root_claim && s.samples[0].timing.form==timing.form);
+        const auto compact=timing.form==OrchardAwSimple;
+        const unsigned n=compact ? 55 : timing.counter==3 ? 71 : 73;
+        fieldBytes=3+n;
+        length=40+fieldBytes+43;
+        expectedFields[1]=uint8_t(n);
+        memcpy(expectedFields+36,fields+39,38);
+        if (n==73) expectedFields[74]=expectedFields[75]=0;
+        if (compact) {
+            assert(timing.counter==65535 || timing.counter==0 || timing.counter==7 || timing.counter==3);
+            expectedFields[37]=0;
+            expectedFields[4]=expectedFields[18]=8;
+            expectedFields[12]=0; expectedFields[13]=0x18;
+            expectedFields[32]=uint8_t(timing.counter+1);
+            expectedFields[33]=uint8_t((timing.counter+1u)>>8);
+            memset(expectedFields+42,44,16);
+        }
+    }
+#endif
+    assert(s.management.length==length && !memcmp(s.management.bytes+40,expectedFields,fieldBytes));
+    const size_t election=40+fieldBytes;
+    if (length==election+43)
         assert((mode==ActionGood || mode==ShortLength) && s.samples[0].timing.root_claim &&
-               s.management.bytes[117]==24 && s.management.bytes[118]==40 &&
-               !memcmp(s.management.bytes+120,fields+24,6));
+               s.management.bytes[election]==24 && s.management.bytes[election+1]==40 &&
+               !memcmp(s.management.bytes+election+3,fields+24,6));
     assert(s.management.dbm==-51);
     const auto id=peerID;
     const auto generation=path->host.linkGeneration;
@@ -272,7 +303,7 @@ extern "C" void peer_handoff_management(t_u64 stamp,int mode,const t_u8 *fields)
     if (s.measure && s.samples[1].timing.counter!=1) {
         auto &iface=*path->port().peer;
         selectDirect(iface,false);
-        if (s.samples[1].timing.counter==3) {
+        if (s.samples[1].timing.counter==3 && s.samples[1].timing.home==1) {
 #ifdef ORCHARD_PEER_REPEAT
             apple80211_awdl_sync_state changed{1,1,{},{},2,0};
             memcpy(changed.master,s.peer.remote,6);

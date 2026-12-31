@@ -584,6 +584,9 @@ static void pairs(void)
 #include "peer_secondary.inc"
 #include "peer_identity.inc"
 #include "peer_arrival.inc"
+#ifdef ORCHARD_PEER_EMBEDDED
+#include "peer_embedded.inc"
+#endif
 #include "peer_symbol.inc"
 #include "peer_cross_time.inc"
 #include "peer_control.inc"
@@ -696,6 +699,9 @@ static void schedules(void)
     const t_u64 anchor=now/1000;
     exchange(&pair->io[1],9001,anchor,Valid);
     primary_receipts(link,fields);
+#ifdef ORCHARD_PEER_EMBEDDED
+    embedded_receipts(link,fields);
+#endif
     direct_claim(fields,link);
     orchard_aw_timing t={0};
     for (unsigned i=0;i<sizeof(fields);++i)

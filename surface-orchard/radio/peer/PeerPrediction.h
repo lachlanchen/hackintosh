@@ -142,6 +142,30 @@ static __attribute__((noinline)) t_u32 orchard_aw_time_failure(const t_u8 *extra
 }
 #endif
 
+#ifdef ORCHARD_PEER_EMBEDDED
+/* Only the measured home follower uses these latches. A relayed action,
+ * truncated clock or a second announcement of the same AW cannot be the
+ * selected pair. Leave the filter and the original deadline untouched.
+ * Never replace a retained sample or issue a query from the RX callback. */
+static inline unsigned orchard_follow_arrival(orchard_prediction *s,const mlan_adapter *a,
+        const mlan_buffer *p,unsigned capacity,const orchard_peer_binding *peer)
+{
+    if (s->count>=2) return 0;
+    const unsigned body=orchard_aw_take(&s->pending,a,p,capacity,peer);
+    if (!body || !s->measure || !s->bracketed ||
+        !(__atomic_load_n(&s->home,__ATOMIC_ACQUIRE)&OrchardHomeQueued)) return body;
+    const orchard_aw_pending *q=&s->pending;
+    const orchard_aw_timing *t=&q->timing;
+    const orchard_peer_latch *lead=&s->edges[2*s->count];
+    if (__atomic_load_n(&lead->state,__ATOMIC_ACQUIRE)==OrchardLatchDone &&
+        lead->us && lead->us<~(t_u64)0/1000 && !q->stamp.period_ns &&
+        (lead->us+1)*1000<=q->stamp.early_ns && orchard_aw_direct_source(t,peer) &&
+        (!s->count || t->counter!=s->samples[0].timing.counter)) return body;
+    __builtin_memset(&s->pending,0,sizeof(s->pending));
+    return 0;
+}
+#endif
+
 /* Resolve one sender only for the Apple-created port. Read an address
  * into a temporary candidate after checking the complete ring span.
  * Only the original strict action + timestamp reader can bind it. */
@@ -184,7 +208,11 @@ static inline unsigned orchard_home_arrival(orchard_prediction *s,mlan_adapter *
         return 0;
     }
     __atomic_fetch_or(&s->home,OrchardHomeApple,__ATOMIC_RELEASE);
+#ifdef ORCHARD_PEER_EMBEDDED
+    const unsigned body=orchard_follow_arrival(s,a,p,capacity,&candidate);
+#else
     const unsigned body=orchard_aw_take(&s->pending,a,p,capacity,&candidate);
+#endif
     if (body) {
         s->peer=candidate;
         __atomic_fetch_or(&s->home,OrchardHomeTimed,__ATOMIC_RELEASE);
@@ -223,7 +251,11 @@ static inline void orchard_predict_receive(mlan_adapter *a,const mlan_buffer *pa
         unsigned body=0;
         if (packet->orchard_action_probe==s->filter.probe && packet->orchard_action_window==s->count+1)
             body=orchard_home_unbound(a,p) ? orchard_home_arrival(s,a,packet) :
+#ifdef ORCHARD_PEER_EMBEDDED
+                orchard_follow_arrival(s,a,packet,packet->total_pcie_buf_len,&s->peer);
+#else
                 orchard_aw_take(&s->pending,a,packet,packet->total_pcie_buf_len,&s->peer);
+#endif
         if (body && s->count==1) orchard_predict_copy(&s->management,packet,body);
         if (orchard_predict_route(a,p,!body))
             state=body ? OrchardPredictReceived : OrchardPredictListening;

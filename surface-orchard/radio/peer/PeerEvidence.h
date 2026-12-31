@@ -15,11 +15,18 @@ typedef struct {
     orchard_rx_stamp stamp;
 } orchard_cross_event;
 
+#ifdef ORCHARD_PEER_EMBEDDED
+enum { OrchardAwExternal=0, OrchardAwEmbedded=1, OrchardAwSimple=2 };
+#endif
+
 /* Value types shared by the C receive worker and nonmoving probe.
  * No pointer into a recycled descriptor or firmware packet survives. */
 typedef struct {
     t_u16 counter, remaining;
     t_u8 master[6], guard, sequence[32], primary_rate, root_claim;
+#ifdef ORCHARD_PEER_EMBEDDED
+    t_u8 form;
+#endif
     t_u16 home;
 } orchard_aw_timing;
 

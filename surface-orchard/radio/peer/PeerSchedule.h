@@ -33,13 +33,60 @@ static inline t_u16 orchard_aw_channels(const t_u8 *sequence, t_u8 home, t_u8 pr
     return mask;
 }
 
+#ifdef ORCHARD_PEER_EMBEDDED
+#if !defined(ORCHARD_PEER_REPEAT) || !defined(ORCHARD_RX_EVIDENCE)
+#error "Embedded peer schedules require the direct receiver and pending selection guard"
+#endif
+
+/* A simple sequence has no operating classes. Retain an explicit zero in
+ * each class slot, and never extrapolate an unqualified channel change. */
+static inline int orchard_aw_simple_home(const orchard_aw_timing *t,t_u8 home)
+{
+    if (!orchard_home_primary(home) || t->primary_rate<5 || t->primary_rate>12 ||
+        t->guard || t->home!=0xffff) return 0;
+    for (unsigned i=0;i<16;++i)
+        if (t->sequence[i*2]!=home || t->sequence[i*2+1]) return 0;
+    return 1;
+}
+
+/* This compact variant counts to the next AW, not the end of the EAW.
+ * Both sender ticks must agree with BOTH countdowns and the next AW.
+ * Only translate the wire ordinal and integer TU count. Never use the
+ * sender's clock as a local arrival, latch, phase or time authority. */
+static __attribute__((noinline)) int orchard_aw_compact(const t_u8 *ticks,
+        const t_u8 *sync,const t_u8 *seq,orchard_aw_timing *t)
+{
+    if (!ticks || __builtin_memcmp(ticks,ticks+4,4) || sync[4] ||
+        orchard_aw16(sync+9)!=0x1800 || orchard_aw16(sync+31)) return 0;
+    const t_u32 stamp=orchard_aw16(ticks)|((t_u32)orchard_aw16(ticks+2)<<16);
+    const unsigned remaining=(16384u-(stamp&0x3fff))>>10;
+    const t_u16 current=(t_u16)(stamp>>14);
+    if (!remaining || t->remaining!=remaining || orchard_aw16(sync+15)!=remaining ||
+        t->counter!=(t_u16)(current+1u)) return 0;
+    t->counter=current;
+    t->remaining=(t_u16)(remaining+16u*(3u-(current&3)));
+    t->form=OrchardAwSimple;
+    for (unsigned i=0;i<16;++i) t->sequence[2*i]=seq[6+i];
+    t->home=0xffff;
+    return 1;
+}
+#endif
+
 static inline int orchard_aw_consistent(const orchard_aw_timing *t, t_u8 home)
 {
     static const t_u8 zero[6] = {0};
+#ifdef ORCHARD_PEER_EMBEDDED
+    if (t->form>OrchardAwSimple || (t->form && t->root_claim!=1)) return 0;
+#endif
     return !(t->master[0]&1) && __builtin_memcmp(t->master,zero,6) &&
         t->guard<=4 && t->remaining && t->remaining<=64 &&
         ((64u-t->remaining)/16)==(t->counter&3) &&
+#ifdef ORCHARD_PEER_EMBEDDED
+        (t->form==OrchardAwSimple ? orchard_aw_simple_home(t,home) :
+            (t->home && t->home==orchard_aw_channels(t->sequence,home,t->primary_rate)));
+#else
         t->home && t->home==orchard_aw_channels(t->sequence,home,t->primary_rate);
+#endif
 }
 
 /* Only a direct election-v2 root is eligible for our narrow event
@@ -66,7 +113,11 @@ static inline int orchard_aw_direct_source(const orchard_aw_timing *t,const orch
 }
 
 static inline int orchard_aw_decode_rate(const t_u8 *data, unsigned bytes, t_u8 home,
-                                        t_u8 primary_rate, orchard_aw_timing *out)
+                                        t_u8 primary_rate,
+#ifdef ORCHARD_PEER_EMBEDDED
+                                        const t_u8 *ticks,
+#endif
+                                        orchard_aw_timing *out)
 {
     if (!data || !out || bytes > 2048 || !orchard_home_primary(home))
         return 0;
@@ -80,7 +131,12 @@ static inline int orchard_aw_decode_rate(const t_u8 *data, unsigned bytes, t_u8 
         if (count > bytes-3) return 0;
         data += 3;
         if (tag == 4) {
+#ifdef ORCHARD_PEER_EMBEDDED
+            if (sync || (count!=33 && count!=73 && (!ticks || (count!=71 &&
+                    (count!=55 || data!=ticks+11))))) return 0;
+#else
             if (sync || (count != 33 && count != 73)) return 0;
+#endif
             sync = data;
             sync_n = count;
         } else if (tag == 18) {
@@ -96,19 +152,45 @@ static inline int orchard_aw_decode_rate(const t_u8 *data, unsigned bytes, t_u8 
         data += count;
         bytes -= count+3;
     }
+#ifdef ORCHARD_PEER_EMBEDDED
+    if (!sync) return 0;
+    const int embedded=!seq;
+    if (sync_n==73 && (sync[71] || sync[72])) return 0;
+    if (!seq) {
+        if (!ticks || sync_n==33) return 0;
+        seq=sync+33;
+    } else if (sync_n!=33 && (sync_n==55 || __builtin_memcmp(sync+33,seq,38))) {
+        return 0;
+    }
+    if (seq[0]!=15 || seq[1]!=(sync_n==55 ? 0 : 3) || seq[2] || seq[3]!=3 ||
+        orchard_aw16(seq+4)!=0xffff) return 0;
+#else
     if (!sync || !seq || seq[0]!=15 || seq[1]!=3 || seq[2] || seq[3]!=3 ||
         orchard_aw16(seq+4)!=0xffff || (sync_n==73 &&
             (__builtin_memcmp(sync+33,seq,38) || sync[71] || sync[72])))
         return 0;
+#endif
     orchard_aw_timing value = {0};
     value.counter = orchard_aw16(sync+29);
     value.remaining = orchard_aw16(sync+1);
     value.guard = sync[4];
     __builtin_memcpy(value.master,sync+21,6);
     value.root_claim=(t_u8)(!ambiguous && orchard_aw_root_claim(value.master,election,legacy,tree));
+#ifdef ORCHARD_PEER_EMBEDDED
+    if (sync_n==55) {
+        value.primary_rate=primary_rate;
+        if (!orchard_aw_compact(ticks,sync,seq,&value)) return 0;
+    } else {
+        if (embedded) value.form=OrchardAwEmbedded;
+        __builtin_memcpy(value.sequence,seq+6,sizeof(value.sequence));
+        value.primary_rate=primary_rate;
+        value.home=orchard_aw_channels(value.sequence,home,primary_rate);
+    }
+#else
     __builtin_memcpy(value.sequence,seq+6,sizeof(value.sequence));
     value.primary_rate = primary_rate;
     value.home = orchard_aw_channels(value.sequence,home,primary_rate);
+#endif
     // This profile cannot follow a master or a next window off channel.
     if (sync[0]!=home || sync[3]!=home || sync[28] ||
         orchard_aw16(sync+5)!=16 || orchard_aw16(sync+11)!=16 || orchard_aw16(sync+13)!=16 ||
@@ -123,7 +205,11 @@ static inline int orchard_aw_decode_rate(const t_u8 *data, unsigned bytes, t_u8 
 static inline int orchard_aw_decode(const t_u8 *data, unsigned bytes, t_u8 home,
                                     orchard_aw_timing *out)
 {
-    return orchard_aw_decode_rate(data,bytes,home,0,out);
+    return orchard_aw_decode_rate(data,bytes,home,0,
+#ifdef ORCHARD_PEER_EMBEDDED
+                                  MNULL,
+#endif
+                                  out);
 }
 
 static inline int orchard_aw_interior(const orchard_aw_timing *t)
@@ -171,13 +257,31 @@ static inline int orchard_aw_home_next(t_u16 mask, unsigned last)
 #endif
 #endif
 #if defined(ORCHARD_INTRA_EAW) || defined(ORCHARD_SINGLE_VISIT)
-/* Only 0 -> 1 -> 2 or 1 -> 2 -> 3. Two direct observations and the
- * entire target AW must fit in this very same extended window. Do not
- * extrapolate an isolated home entry across a channel boundary. */
+#ifdef ORCHARD_PEER_EMBEDDED
+/* No choice of EAW sequence offset can leave home. Do not infer this
+ * from two matching arrivals: require the same entire channel plan. */
+static inline int orchard_aw_continuous(const orchard_aw_timing *a,const orchard_aw_timing *b,
+                                         const orchard_peer_binding *link)
+{
+    return a->home==0xffff && b->home==0xffff && a->form==b->form && a->guard==b->guard &&
+        orchard_aw_direct_source(a,link) && orchard_aw_direct_source(b,link) &&
+        !__builtin_memcmp(a->sequence,b->sequence,sizeof(a->sequence));
+}
+#endif
+/* Two observations in one EAW. For a partial plan the samples must
+ * be adjacent and the target must also be in that EAW. */
 static inline int orchard_aw_same_visit(const orchard_aw_timing *a,const orchard_aw_timing *b,
                                         const orchard_peer_binding *link)
 {
+#ifdef ORCHARD_PEER_EMBEDDED
+    if ((a->counter&3)>=2 || b->counter!=a->counter+1)
+        return a->counter/4==b->counter/4 && a->counter<b->counter && a->remaining>b->remaining &&
+            orchard_aw_continuous(a,b,link);
+#endif
     return (a->counter&3)<2 && b->counter==a->counter+1 && a->remaining>b->remaining &&
+#ifdef ORCHARD_PEER_EMBEDDED
+        a->form==b->form &&
+#endif
         a->home==b->home &&
         orchard_aw_direct_source(a,link) && orchard_aw_direct_source(b,link);
 }
@@ -209,6 +313,9 @@ static inline int orchard_aw_project_on(orchard_clock_pair *pair, const mlan_pri
         !orchard_aw_consistent(&b->timing,link->channel) ||
         !orchard_aw_interior(&a->timing) || !orchard_aw_interior(&b->timing) ||
         a->timing.guard!=b->timing.guard ||
+#ifdef ORCHARD_PEER_EMBEDDED
+        a->timing.form!=b->timing.form ||
+#endif
         b->late>~(t_u64)0-131072 || b->late-a->early>131072 ||
         pair->issued!=2 || !pair->io[1].sample.tsf_us ||
         a->confirmed<a->late || a->confirmed>=b->early || b->confirmed<b->late ||

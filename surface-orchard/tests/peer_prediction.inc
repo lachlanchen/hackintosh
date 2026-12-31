@@ -192,12 +192,16 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
     __builtin_memset(hdr,0,RxBytes);
     t_u8 *raw=hdr+PCIE_INTF_HEADER_LEN;
     unsigned bytes=action_frame(raw,RxBytes-PCIE_INTF_HEADER_LEN,link,fields,device,nanos);
+#ifdef ORCHARD_PEER_EMBEDDED
+    if (embedded_length) bytes=embedded_action(raw,bytes,embedded_length);
+#endif
     if (binding_clock && !fault) {
         RxPD *r=(RxPD *)raw;
         wlan_mgmt_pkt *f=(wlan_mgmt_pkt *)(raw+r->rx_pkt_offset);
         assert(!__builtin_memcmp(fields+24,link->remote,6) &&
                bytes+43<=RxBytes-PCIE_INTF_HEADER_LEN);
         t_u8 *v=raw+bytes;
+        __builtin_memset(v,0,43);
         v[0]=24; v[1]=40;
         __builtin_memcpy(v+3,link->remote,6);
         __builtin_memcpy(v+9,link->remote,6);
@@ -214,9 +218,11 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
         t_u8 *stamp=extra+__builtin_offsetof(rxpd_extra_info,timestamp);
         store16(extra+__builtin_offsetof(rxpd_extra_info,channel_flags),0x140);
         // SYNTHETIC: first frame at PLCP start, second at PPDU end.
-        // At 54 Mbps the DATA part takes five symbols for 121 bytes,
-        // seven for the 164-byte frame with the election record.
-        const t_u64 at=last ? device+(binding_clock && !fault ? 28000 : 20000) : device-20000;
+        // At 54 Mbps count the DATA symbols including service, tail and FCS.
+        const RxPD *r=(RxPD *)raw;
+        const wlan_mgmt_pkt *f=(const wlan_mgmt_pkt *)(raw+r->rx_pkt_offset);
+        const unsigned symbols=(16+8*(24+f->frm_len+4)+6+215)/216;
+        const t_u64 at=last ? device+symbols*4000 : device-20000;
         const t_u64 tick=nanos ? at : at/1000;
         __builtin_memcpy(stamp,&tick,8);
         stamp[10]|=last ? 0x20 : 0x10;
@@ -931,6 +937,20 @@ static void home_receipt_ring(orchard_probe *p,int after)
 }
 #endif
 
+static void home_first_packet(const orchard_peer_binding *link,const t_u8 fields[77],t_u64 device)
+{
+#ifdef ORCHARD_PEER_EMBEDDED
+    t_u8 direct[77];
+    __builtin_memcpy(direct,fields,sizeof(direct));
+    __builtin_memcpy(direct+24,link->remote,6);
+    binding_clock=1;
+    predict_packet(link,direct,device,1,0,0);
+    binding_clock=0;
+#else
+    predict_packet(link,fields,device,1,0,0);
+#endif
+}
+
 /* No sender supplied by the controller. A claimed interface can wait
  * for one valid sync, not use a reply as a clock or an egress grant. */
 static void home_listen(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
@@ -979,7 +999,7 @@ static void home_listen(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
 #ifdef ORCHARD_HOME_RECEIPTS
             home_receipt_ring(p,0);
 #endif
-            predict_packet(&candidate,fields,tsf*1000,1,0,0);
+            home_first_packet(&candidate,fields,tsf*1000);
             assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns &&
                    orchard_aw_same_peer(&s->peer,&candidate) && (s->home&255)==HomeReceipt);
 #ifdef ORCHARD_HOME_RECEIPTS
@@ -1022,7 +1042,7 @@ static void home_latch_faults(orchard_probe *first,orchard_probe *p,t_u8 fields[
         const t_u8 remote[6]={2,8,0,0,0,2};
         __builtin_memcpy(candidate.remote,remote,6);
         now=tsf*1000+50000;
-        predict_packet(&candidate,fields,tsf*1000,1,0,0);
+        home_first_packet(&candidate,fields,tsf*1000);
         assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns);
         const t_u64 when=fault==LatchReversed ? tsf-10 : fault==LatchFar ? tsf+1001 :
             fault==LatchOffset ? tsf+650 : tsf+100;
@@ -1121,7 +1141,12 @@ static void home_follower(orchard_probe *p)
     aligned_at=0;
     assert(s->follow.resumes==3 && !p->publication.state);
     const orchard_local_aw *local=&adapter.orchard_aw.local;
-    assert(local->counter==s->follow.ordinal+1 && local->revision && local->policy==6);
+    assert(local->counter==(t_u16)(s->follow.ordinal+1) && local->revision && local->policy==6);
+#ifdef ORCHARD_PEER_EMBEDDED
+    assert(!!s->local.edge.revision==!(local->counter&3));
+    if (s->local.edge.revision)
+        assert(s->local.edge.ordinal==s->follow.ordinal+1 && s->local.edge.value.sequence==local->counter);
+#endif
     now=peer_follow_due(10,turns+2);
     assert(now==local->open_ns);
     peer_follow_turn();
@@ -1150,7 +1175,12 @@ static void home_visit(orchard_probe *first,orchard_probe *p,const t_u8 normal[7
 {
     unsigned projected=0;
     binding_clock=1;
-    for (unsigned trial=0;trial<4;++trial) {
+#ifdef ORCHARD_PEER_EMBEDDED
+    const unsigned trials=12;
+#else
+    const unsigned trials=4;
+#endif
+    for (unsigned trial=0;trial<trials;++trial) {
         adapter.orchard_aw=(orchard_aw_state){0};
         predict_join(first,p,410+4*trial+(trial&1),1,trial&1,1);
         orchard_prediction *s=&p->prediction;
@@ -1164,12 +1194,14 @@ static void home_visit(orchard_probe *first,orchard_probe *p,const t_u8 normal[7
         __builtin_memcpy(fields,normal,sizeof(fields));
         __builtin_memcpy(fields+24,remote,6);
         for (unsigned n=0;n<16;++n) {
-            fields[45+2*n]=n ? 6 : 44;
-            fields[46+2*n]=n ? 81 : 128;
+            fields[45+2*n]=n && trial<4 ? 6 : 44;
+            fields[46+2*n]=n && trial<4 ? 81 : 128;
         }
         const t_u64 anchor=now/1000+1000;
-        const unsigned start=trial<3 ? trial : 0;
-        const unsigned gap=trial==3 ? 20480 : 16384;
+        const unsigned starts[]={0,1,2,0,2,3,65534,65535,0,1,3,65535};
+        const unsigned start=starts[trial];
+        const unsigned step=trial<8 ? 1 : trial<10 ? trial-6 : 4;
+        const unsigned gap=trial==3 ? 20480 : 16384*step;
         for (unsigned j=0;j<2;++j) {
             const t_u64 tsf=anchor+j*gap;
 #ifdef ORCHARD_PEER_LATCH
@@ -1178,17 +1210,48 @@ static void home_visit(orchard_probe *first,orchard_probe *p,const t_u8 normal[7
 #else
             const t_u64 device=(tsf+8765432)*1000;
 #endif
-            fields[4]=56-16*(start+j);
-            store16(fields+32,start+j);
+            fields[4]=56-16*((start+j*step)&3);
+            store16(fields+32,(t_u16)(start+j*step));
             predict_anchor(p,j,0,tsf-800,Valid,FreeStation);
 #ifdef ORCHARD_PEER_LATCH
             now=tsf*1000+50000;
 #else
             now=tsf*1000+150000;
 #endif
+#ifdef ORCHARD_PEER_EMBEDDED
+            const t_u64 requested=s->registration.requested_ns;
+            const unsigned lead=2*j;
+            assert(s->edges[lead].state==OrchardLatchDone);
+            // Not a direct root, a 32-bit timestamp, and a descriptor from
+            // before the actual first GET. None can advance the listener.
+            binding_clock=0;
             predict_packet(&candidate,fields,device,1,0,0);
+            binding_clock=1;
+            predict_packet(&candidate,fields,device,1,1,0);
+            predict_packet(&candidate,fields,s->edges[lead].us*1000,1,0,0);
+            if (j) {
+                t_u8 repeated[77];
+                __builtin_memcpy(repeated,fields,sizeof(repeated));
+                repeated[4]=56-16*(start&3);
+                store16(repeated+32,(t_u16)start);
+                predict_packet(&candidate,repeated,device,1,0,0);
+            }
+            assert(s->target.phase==OrchardPredictListening && s->count==j &&
+                   !s->pending.stamp.early_ns && !s->management.length &&
+                   s->edges[lead+1].state==OrchardLatchEmpty && s->filter.window==j+1 &&
+                   s->registration.requested_ns==requested &&
+                   orchard_neighbor(&adapter,&s->peer)==(j!=0));
+#endif
+#ifdef ORCHARD_PEER_EMBEDDED
+            const unsigned lengths[]={0,0,0,0,71,73,55,55,0,73,55,55};
+            embedded_length=lengths[trial];
+#endif
+            predict_packet(&candidate,fields,device,1,0,0);
+#ifdef ORCHARD_PEER_EMBEDDED
+            embedded_length=0;
+#endif
             assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns &&
-                   orchard_aw_same_peer(&s->peer,&candidate) && s->pending.timing.home==1 &&
+                   orchard_aw_same_peer(&s->peer,&candidate) && s->pending.timing.home==(trial<4 ? 1 : 0xffff) &&
                    orchard_aw_direct_source(&s->pending.timing,&candidate));
 #ifdef ORCHARD_PEER_LATCH
             firmware_edge(p,2*j+1,tsf+100,LatchOK);
@@ -1202,14 +1265,15 @@ static void home_visit(orchard_probe *first,orchard_probe *p,const t_u8 normal[7
         peer_handoff_home(now,0,1);
         peer_handoff_management(now,0,fields);
 #ifdef ORCHARD_PEER_FOLLOW
-        assert(s->follow.locked==(trial<2));
-        assert(!!s->local.read_local==(trial<2));
+        assert(s->follow.locked==(trial<2 || trial>=4));
+        if (s->follow.locked) assert(s->follow.ordinal==start+step);
+        assert(!!s->local.read_local==(trial<2 || trial>=4));
         assert(s->follow.state==(trial==2 ? OrchardFollowClosed : OrchardFollowReady));
         peer_handoff_oscillator(&now);
 #endif
         prediction_commands();
 #ifdef ORCHARD_SINGLE_VISIT
-        const int valid=trial<2;
+        const int valid=trial<2 || trial>=4;
         assert(orchard_aw_short_witnessed(s,MTRUE) && !orchard_aw_short_witnessed(s,MFALSE));
         for (unsigned fault=0;fault<13;++fault) {
             orchard_prediction test=*s;
@@ -1249,7 +1313,7 @@ static void home_visit(orchard_probe *first,orchard_probe *p,const t_u8 normal[7
         adapter.orchard_secondary_owner=NULL;
     }
     binding_clock=0;
-    printf("Single visit through PCIe and controller: %u/4 bounded projections, no transmission. Synthetic clocks.\n",projected);
+    printf("Single visit through PCIe and controller: %u/%u bounded projections, no transmission. Synthetic clocks.\n",projected,trials);
 }
 #endif
 
@@ -1678,7 +1742,9 @@ static void prediction_cases(t_u8 fields[77])
         assert(station_test_unmap(p->pbuf+p->data_offset,p->buf_pa,RxBytes,PCI_DMA_FROMDEVICE));
         card.rx_buf_list[i]=NULL;
     }
-#ifdef ORCHARD_PEER_FOLLOW
+#ifdef ORCHARD_PEER_EMBEDDED
+    enum { FollowTurns=10*EchoTurns };
+#elif defined(ORCHARD_PEER_FOLLOW)
     enum { FollowTurns=2*EchoTurns };
 #else
     enum { FollowTurns=0 };

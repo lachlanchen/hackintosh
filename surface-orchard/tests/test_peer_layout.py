@@ -154,6 +154,15 @@ class PeerLayoutTests(unittest.TestCase):
                 check_bind_symbols(follower, peer_latch=True, peer_follow=True, **sync)
                 both = dict(sync, peer_latch=True, peer_follow=True)
                 check_bind_symbols(follower | REPEAT_SYMBOLS, peer_repeat=True, **both)
+                repeated = follower | REPEAT_SYMBOLS
+                compact = repeated | {"_orchard_aw_compact"}
+                check_bind_symbols(compact, peer_embedded=True, peer_repeat=True, **both)
+                with self.assertRaisesRegex(ValueError, "Embedded schedules require"):
+                    check_bind_symbols(follower, peer_embedded=True, **both)
+                with self.assertRaisesRegex(ValueError, "Mismatched embedded"):
+                    check_bind_symbols(repeated, peer_embedded=True, peer_repeat=True, **both)
+                with self.assertRaisesRegex(ValueError, "Mismatched embedded"):
+                    check_bind_symbols(compact, peer_repeat=True, **both)
                 for symbol in REPEAT_SYMBOLS:
                     with self.assertRaisesRegex(ValueError, "Mismatched pending peer"):
                         check_bind_symbols(follower | {symbol}, peer_repeat=True, **both)

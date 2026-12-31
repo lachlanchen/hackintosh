@@ -118,7 +118,11 @@ static inline int orchard_visit_capture(orchard_visit_evidence *s,mlan_adapter *
     t_u64 at=0;
     if (bytes<=OrchardMgmtAction || !orchard_aw_stamp(r,extra,w->channel,bytes,&stamp) ||
         !orchard_aw_decode_rate(raw+fields,bytes-OrchardMgmtAction,link->channel,
-                                r->rate_info ? 0 : r->rx_rate,&t) ||
+                                r->rate_info ? 0 : r->rx_rate,
+#ifdef ORCHARD_PEER_EMBEDDED
+                                MNULL, // Off-channel visits cannot use the same-channel exception.
+#endif
+                                &t) ||
         !orchard_aw_direct_source(&t,link) || !orchard_aw_interior(&t) ||
         !orchard_clock_now(a,&at) || at<=prior->after_ns) return 0;
     *s=(orchard_visit_evidence){.owner=a,.token=w->token,.first=*prior,.received=stamp,.copied_ns=at,

@@ -2879,6 +2879,32 @@ connected but Apple's x86_64 `bluetoothd` failed strict signature
 verification; no current-boot bus error appeared in the checked reports.
 No peer or GPU trial was started. This was not a hotspot test.
 
+#### Direct embedded schedules
+
+The private `--peer-embedded` option requires `--peer-repeat`. It adds
+two direct receive formats with the channel list inside the synchronization
+record, plus the compact same-channel form. The compact format follows
+the timing fields in the
+[OnePlus reference](https://github.com/yzddmr6/onepluspad-2pro-macos/blob/8ba1bac/drivers/soc/wifi/Sm8750Wifi/WifiAwdlBridge.h#L1467-L1496):
+both wire timestamps, both countdowns and the next counter must agree.
+The sender's timestamps describe its schedule; only Marvell receive
+timestamps and independent local clock readings can determine arrival.
+A repeated counter, relayed election or timestamp narrower than the
+local receipt proof cannot consume the follower's second sample.
+
+For the same direct master with a byte-matching schedule that stays on
+the station channel, advance the frozen local clock by whole 16-TU
+periods. Confirm up to four elapsed slots, including rollover, with that
+local clock and the second measured edge. A partial schedule keeps the
+original adjacent-slot rule. No change to the 100 ms listening deadline,
+the single bounded transmit window, country policy or channel retuning.
+
+The tests cover all 65,536 compact counter values, all 16,384 sub-slot
+phases, malformed frames and the existing PCIe receive and Apple
+controller handoff. Ten of 12 synthetic controller cases reached the
+bounded window. These fixtures do not establish actual Apple election,
+AirDrop files in either direction or Universal Clipboard.
+
 ### Overlapping peer output
 
 Optional private build: add `--tx-overlap` to the Wave build switches.

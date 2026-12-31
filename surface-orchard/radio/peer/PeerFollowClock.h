@@ -26,6 +26,10 @@ static inline int orchard_follow_edge(const orchard_peer_latch *x,const orchard_
     return 1;
 }
 
+#ifdef ORCHARD_PEER_EMBEDDED
+#include "PeerFollowGap.h"
+#endif
+
 // Discipline once from a directly elected master. The hardware stamps
 // must already have passed the independent station tests. Freeze the
 // first phase before a second frame can arrive. That frame may reject
@@ -47,10 +51,15 @@ static __attribute__((noinline)) void orchard_follow_sample(orchard_prediction *
         f->ordinal=(t_u64)t->counter+1;
         return;
     }
+#ifdef ORCHARD_PEER_EMBEDDED
+    if (s->clock_generation)
+        (void)orchard_follow_confirm(f,&s->samples[0].timing,t,&s->peer,s->last_ns,due);
+#else
     if (!f->start_ns || f->start_ns>s->last_ns || !s->clock_generation ||
         (t_u16)f->ordinal!=t->counter || !orchard_aw_same_visit(&s->samples[0].timing,t,&s->peer))
         return;
     const t_u64 target=f->start_ns+16384000;
     if (s->last_ns>=target || (target>due ? target-due : due-target)>1024000) return;
     f->locked=1;
+#endif
 }

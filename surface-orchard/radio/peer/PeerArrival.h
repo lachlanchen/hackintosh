@@ -215,7 +215,14 @@ static inline unsigned orchard_aw_take(orchard_aw_pending *slot,const mlan_adapt
     /* Only after evidence() confirmed the band, exact channel and sender.
      * A nonzero rate_info cannot supply unambiguous legacy OFDM proof. */
     const t_u8 rate=r->rate_info==0 ? r->rx_rate : 0;
-    if (!orchard_aw_decode_rate(raw+ies,body-OrchardMgmtAction,link->channel,rate,&next.timing) ||
+    if (!orchard_aw_decode_rate(raw+ies,body-OrchardMgmtAction,link->channel,rate,
+#ifdef ORCHARD_PEER_EMBEDDED
+            raw+ies-8,
+#endif
+            &next.timing) ||
+#ifdef ORCHARD_PEER_EMBEDDED
+        (next.timing.form && !orchard_aw_direct_source(&next.timing,link)) ||
+#endif
         !orchard_aw_interior(&next.timing)) return 0;
     next.binding=*link;
     __builtin_memcpy(next.station,a->priv[0]->curr_addr,6);
