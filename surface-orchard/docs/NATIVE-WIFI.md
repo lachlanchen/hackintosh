@@ -2905,6 +2905,35 @@ controller handoff. Ten of 12 synthetic controller cases reached the
 bounded window. These fixtures do not establish actual Apple election,
 AirDrop files in either direction or Universal Clipboard.
 
+#### Repeated timing controls
+
+The separate private option `--peer-control-repeat` requires
+`--peer-embedded`. While a direct master selection is pending, a
+duplicate SET for synchronization parameters (116), channel list (129),
+master channel (132) or presence mode (136) used to retire the follower.
+The [gate](../radio/peer/PeerSetupMethods.inc) now uses the same retained
+plan comparison as the duplicate master selection. This includes the
+existing keep-values representation for timing parameters and the
+existing normalization of the active channel-list prefix.
+
+An unchanged request can return success only while the same observation
+and worker offer are current. Expiry or acquisition returns NotReady
+without clearing the plan. A real period or channel-plan change still
+cancels the old offer; an invalid input cannot alter it. No extra ACK,
+firmware command, controller gate wait, transmit slot or retention time
+is added. The currently published Pulse entry is unchanged.
+
+The controller fixture exercises five repeated inputs at initial
+nomination, expiry, simulated acquisition and subsequent valid calls.
+It checks the original plan and worker state, then
+continues through the receive and transmit queues. This is not a physical
+AirDrop receipt or Universal Clipboard result.
+
+On 24G720, both sanitizer runs exercised 12 controller paths with these
+repeats and produced the same Marvell executable:
+`09057f4ba3d059fb11c0f0e5936e2d1e5490184bd7f32344faeec192ba95a50a`.
+The private candidate is not mounted, loaded or selected at boot.
+
 ### Overlapping peer output
 
 Optional private build: add `--tx-overlap` to the Wave build switches.

@@ -157,6 +157,15 @@ class PeerLayoutTests(unittest.TestCase):
                 repeated = follower | REPEAT_SYMBOLS
                 compact = repeated | {"_orchard_aw_compact"}
                 check_bind_symbols(compact, peer_embedded=True, peer_repeat=True, **both)
+                control = {"__ZNK20OrchardPeerInterface14repeatedTimingEiRK16OrchardPeerSetup"}
+                control_options = dict(both, peer_embedded=True, peer_repeat=True)
+                check_bind_symbols(compact | control, peer_control_repeat=True, **control_options)
+                with self.assertRaisesRegex(ValueError, "Mismatched pending AWDL controls"):
+                    check_bind_symbols(compact, peer_control_repeat=True, **control_options)
+                with self.assertRaisesRegex(ValueError, "Mismatched pending AWDL controls"):
+                    check_bind_symbols(compact | control, **control_options)
+                with self.assertRaisesRegex(ValueError, "Control repeats require embedded schedule support"):
+                    check_bind_symbols(repeated, peer_repeat=True, peer_control_repeat=True, **both)
                 with self.assertRaisesRegex(ValueError, "Embedded schedules require"):
                     check_bind_symbols(follower, peer_embedded=True, **both)
                 with self.assertRaisesRegex(ValueError, "Mismatched embedded"):

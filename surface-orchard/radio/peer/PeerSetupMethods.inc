@@ -11,6 +11,15 @@ private:
         return ops.repeatPeer && ops.host && next.plan(invited,plan) &&
             ops.repeatPeer(ops.host,binding,&plan);
     }
+#ifdef ORCHARD_PEER_CONTROL_REPEAT
+    // These setters clear root when they change the normalized plan.
+    // Repeating a retained preference must not cancel a nominated worker.
+    __attribute__((noinline)) bool repeatedTiming(int command,const OrchardPeerSetup &next) const {
+        return (command==116 || command==129 || command==132 || command==136) &&
+            (next.fields&OrchardPeerSetup::root) && next.selected.probe &&
+            next.mode==setup.mode;
+    }
+#endif
 #endif
     __attribute__((noinline)) bool nominate() {
         orchard_follow_plan plan{};
@@ -115,6 +124,13 @@ private:
             if (command==134 && next.selected.probe && next.mode==setup.mode)
                 return pendingSelection(next) && !__builtin_memcmp(r,&copy,span)
                     ? kIOReturnSuccess : kIOReturnNotReady;
+#ifdef ORCHARD_PEER_CONTROL_REPEAT
+            // NotReady after acquisition or expiry is read-only. Only
+            // the MLAN owner can advance or retire an acquired plan.
+            if (repeatedTiming(command,next))
+                return pendingSelection(next) && !__builtin_memcmp(r,&copy,span)
+                    ? kIOReturnSuccess : kIOReturnNotReady;
+#endif
 #endif
             if (ops.selectPeer && ops.host) (void)ops.selectPeer(ops.host,binding,nullptr);
             nominated=false;

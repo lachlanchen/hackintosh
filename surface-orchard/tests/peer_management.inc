@@ -158,6 +158,37 @@ static void selectDirect(OrchardPeerInterface &iface,bool reentry) {
         return Host::repeatPeer(&h,h.peerProbe.result,&plan);
     };
     assert(check(saved));
+#ifdef ORCHARD_PEER_CONTROL_REPEAT
+    apple80211_awdl_master_channel channel{1,44};
+    apple80211_awdl_presence_mode presence{1,4};
+    apple80211_awdl_sync_params params{0,16,16,16,110,0};
+    auto keep=params;
+    keep.availability_window_length=keep.availability_window_period=
+        keep.extension_length=keep.synchronization_frame_period=UINT32_MAX;
+    apple80211_awdl_sync_channel_sequence slots{};
+    memcpy(&slots,saved.slots,sizeof(saved.slots));
+    slots.version=0;
+    memset(reinterpret_cast<uint8_t *>(&slots)+sizeof(saved.slots),0xa5,sizeof(slots)-sizeof(saved.slots));
+    const auto beforeSlots=slots;
+    const auto beforeParams=params;
+    const auto beforeKeep=keep;
+    const auto again=[&](IOReturn want) {
+        assert(iface.setAWDL_MASTER_CHANNEL(&channel)==want);
+        assert(iface.setAWDL_PRESENCE_MODE(&presence)==want);
+        assert(iface.setAWDL_SYNC_PARAMS(&params)==want);
+        assert(iface.setAWDL_SYNC_PARAMS(&keep)==want);
+        assert(iface.setAWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE(&slots)==want);
+        assert(!memcmp(&beforeSlots,&slots,sizeof(slots)) &&
+               !memcmp(&beforeParams,&params,sizeof(params)) && !memcmp(&beforeKeep,&keep,sizeof(keep)));
+        assert(!memcmp(&saved,&f.plan,sizeof(saved)) && f.history==history &&
+               !f.resumes && !renew.change.phase && !renew.publication.state);
+    };
+    again(kIOReturnSuccess);
+    presence.mode=3;
+    assert(iface.setAWDL_PRESENCE_MODE(&presence)==kIOReturnBadArgument);
+    presence.mode=4;
+    assert(f.state==OrchardFollowReady);
+#endif
     for (unsigned i=0;i<12;++i) {
         auto other=saved;
         if (!i) ++other.source.probe;
@@ -173,12 +204,19 @@ static void selectDirect(OrchardPeerInterface &iface,bool reentry) {
     Host::clockNs=saved.source.confirmed_ns+16384000;
     assert(!check(saved));
     assert(iface.setAWDL_SYNC_STATE(&next)==kIOReturnNotReady && f.state==OrchardFollowReady);
+#ifdef ORCHARD_PEER_CONTROL_REPEAT
+    again(kIOReturnNotReady);
+#endif
     Host::clockNs=saved.source.confirmed_ns-1;
     assert(!check(saved));
     Host::clockNs=stamp;
     assert(orchard_follow_advance(&f,OrchardFollowReady,OrchardFollowTaken));
     assert(iface.setAWDL_SYNC_STATE(&next)==kIOReturnNotReady && f.state==OrchardFollowTaken &&
            !f.resumes && !renew.change.phase && !renew.publication.state);
+#ifdef ORCHARD_PEER_CONTROL_REPEAT
+    again(kIOReturnNotReady);
+    assert(f.state==OrchardFollowTaken);
+#endif
     // Undo only the fixture's injected acquisition. The real worker owns
     // the next transition and must still exercise the entire data path.
     assert(orchard_follow_advance(&f,OrchardFollowTaken,OrchardFollowReady));
@@ -187,6 +225,9 @@ static void selectDirect(OrchardPeerInterface &iface,bool reentry) {
     --h.linkGeneration;
     for (unsigned i=0;i<3;++i) {
         assert(iface.setAWDL_SYNC_STATE(&next)==kIOReturnSuccess);
+#ifdef ORCHARD_PEER_CONTROL_REPEAT
+        again(kIOReturnSuccess);
+#endif
         assert(f.state==OrchardFollowReady && !memcmp(&saved,&f.plan,sizeof(saved)) &&
                f.history==history && !f.resumes && !renew.change.phase && !renew.publication.state);
     }
@@ -197,6 +238,9 @@ static void selectDirect(OrchardPeerInterface &iface,bool reentry) {
     assert(!renew.change.phase && !renew.publication.state);
     printf("Direct master selection %s: 53 refused states, copied request and disabled until timing.\n",
            reentry ? "inside input" : "after input");
+#ifdef ORCHARD_PEER_CONTROL_REPEAT
+    puts("Timing duplicates: five canonical writes in each of six checks. No new grant.");
+#endif
 }
 #endif
 void orchardManagementInput(OrchardPeerInterface *peer,ManagementPool *p,
@@ -305,9 +349,14 @@ extern "C" void peer_handoff_management(t_u64 stamp,int mode,const t_u8 *fields)
         selectDirect(iface,false);
         if (s.samples[1].timing.counter==3 && s.samples[1].timing.home==1) {
 #ifdef ORCHARD_PEER_REPEAT
+#ifdef ORCHARD_PEER_CONTROL_REPEAT
+            apple80211_awdl_sync_params changed{1,16,16,16,111,0};
+            assert(iface.setAWDL_SYNC_PARAMS(&changed)==kIOReturnSuccess);
+#else
             apple80211_awdl_sync_state changed{1,1,{},{},2,0};
             memcpy(changed.master,s.peer.remote,6);
             assert(iface.setAWDL_SYNC_STATE(&changed)==kIOReturnSuccess);
+#endif
             assert(s.follow.state==OrchardFollowClosed && !s.follow.resumes);
 #endif
             apple80211_awdl_sync_enabled disable{};
