@@ -1,5 +1,46 @@
 # One boot for three attended tests
 
+## Retry
+
+**Original Surface Book 2, 24G720, paired Kingston only.** For the next
+AirDrop test, use `configfile /retry.cfg` at Kingston GRUB, press Return
+and choose macOS. There is no second hotkey. `configfile /signal.cfg` is
+the preceding USB entry; ordinary internal boot is unchanged.
+
+Retry replaces **one of Signal's 392 boot files**: the Marvell executable.
+Apple can [repeat its peer selection](NATIVE-WIFI.md#repeated-master-selection)
+without cancelling an identical pending request. The matching desktop
+catalog keeps prior station identities. Automatic station and independent
+Bluetooth startup, RGB cameras available on demand, touch and typing guard
+use the existing policy. This is not evidence that every device worked on a
+physical Retry boot. The GPU reader is still status-only, not CUDA. No
+automatic peer request, infrared light or GPU launch.
+
+On this machine the maintainer prepares `--retry` with the same workflow
+as Signal below, using two `--peer-repeat` radio builds. The next-launch
+desktop update retains Signal's menu and signed helpers. For desktop rollback
+use `python3 -B tools/flow_startup.py --retry restore`; for the separately
+versioned Hotspot app the update/restore pair is `--from-version 19`.
+Do not install a private EFI or vendor firmware from another machine.
+
+After an attended boot, first run the Signal health and link checks below.
+A failed integrity check or a missing peer interface is not a reason to
+restart the working station. Once the actual peer interface is ready,
+`./orchard share-test airdrop --round-trip` uses Apple's chooser and checks
+for the exact file coming back. It reports aggregate bytes on the same
+bound Marvell peer separately during the chooser and return wait, when
+available. No packet capture, address lookup or credit for unrelated traffic.
+
+**December 31 readback:** The original Kingston passed publication and
+an independent readback of Retry, Signal and 1,042 recovery files. Seven
+virtual GRUB paths kept the stored test boot arguments unchanged. The
+installed next-launch helpers and Hotspot 20 passed verification. On the
+current plain boot the station passed bound HTTPS; the full
+`./orchard check-defaults --usb "$KINGSTON" --retry` check returned 77
+because the system Bluetooth integrity check failed. The media passed;
+stay on plain boot for daily use and do not start a live peer or GPU
+trial from that result. No Surface reboot or iPad transfer was tested.
+
 ## Signal
 
 **Original Surface Book 2, macOS 24G720 and paired Kingston only.**

@@ -32,6 +32,11 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
+**December 31: [Retry](docs/FUSION.md#retry).** Optional Kingston entry
+`configfile /retry.cfg`, with Signal as rollback. It includes the tested
+[peer selection fix](docs/NATIVE-WIFI.md#repeated-master-selection) and
+retains the daily device policy. No physical Retry transfer or CUDA result yet.
+
 **December 30: [Signal](docs/FUSION.md#signal).** The optional Kingston
 entry is `configfile /signal.cfg`, no second key. It keeps Carry's daily
 device configuration and tests [direct Apple peer timing](docs/NATIVE-WIFI.md#following-an-elected-peer)

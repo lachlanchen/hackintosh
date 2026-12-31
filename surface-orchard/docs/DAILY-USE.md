@@ -1,5 +1,13 @@
 # Surface Orchard daily-use checkpoint
 
+**December 31, 24G720:** [Retry](FUSION.md#retry) is the next optional
+Kingston entry for native AirDrop. Use plain boot for daily use. After
+the next-launch helper update on plain boot, an HTTPS request bound
+to the Marvell interface returned HTTP 200 without changing the primary
+route. The USB Bluetooth controller was present, but Apple's service
+did not pass integrity checks. Neither AirDrop delivery nor CUDA was
+verified. Camera availability at boot does not switch either sensor on.
+
 **December 29 update:** On [Wake](FUSION.md#wake), both native Wi-Fi and
 Bluetooth worked after boot. [Join](FUSION.md#join) also passed the
 [radio startup checks](#join-files) on hardware. Do not repeat its
@@ -34,13 +42,13 @@ another attempt.
 The [station catalog](../menu/StationCatalog.swift) is shared by the
 Wi-Fi menu, pre-login power helper, USB Bluetooth helper and Hotspot
 app. It identifies the loaded driver, not a filename on the stick.
-Wi-Fi power accepts 24 reviewed independent desktop stations in
-addition to the original bindings. Eleven match the USB Host startup path;
-ten of those support the mixed-mode hotspot check in Hotspot 19. The internal
+Wi-Fi power accepts 25 reviewed independent desktop stations in
+addition to the original bindings. Twelve match the USB Host startup path;
+eleven of those support the mixed-mode hotspot check in Hotspot 20. The internal
 binding keeps its own firmware and Bluetooth paths. Renaming an old
 manual trial does not equip it with automatic startup.
 
-On [Signal](FUSION.md#signal), [Carry](FUSION.md#carry) and
+On [Retry](FUSION.md#retry), [Signal](FUSION.md#signal), [Carry](FUSION.md#carry) and
 [Wave](FUSION.md#wave) the USB Bluetooth helper checks the loaded
 station **identity**, not a successful network join. It checks for a
 specific failed first Apple service launch and the exact HS06 USB pair.

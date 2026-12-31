@@ -2844,7 +2844,8 @@ window. A duplicate does not re-arm the radio, extend the deadline or report
 sync enabled. If the worker acquired it or the window expired, the repeat
 gets "not ready" without cancelling or reviving it. A changed selection
 still retires the old one. This is not a
-change to the installed radio, the Signal USB entry or normal startup.
+change to the Signal USB entry or normal startup. It is included in the
+optional [Retry profile](FUSION.md#retry).
 
 The [driver fixture](../tests/peer_management.inc) repeats the selection
 three times, changes source and timing fields, injects an expired clock
@@ -2862,6 +2863,13 @@ timeout and missing callback. No peer names or error payloads are logged.
 A cancellation does not identify which side cancelled. A completed panel
 alone never passes the receipt test. No physical file receipt or clipboard
 paste has been established by these changes.
+
+The paired test samples the exact bound Marvell peer's BSD byte counters
+before and after the chooser and again after the return wait. A changed
+station join, replaced peer, missing BSD binding or regressed counter gives
+no comparable result. Zero does not rule out radio activity; positive bytes
+can be other traffic. Neither changes the file-receipt decision. No peer
+addresses, payloads or other interfaces are inspected by the counter reader.
 
 On the December 30 plain boot, `./orchard wifi-link --https --sustain`
 returned HTTP 200 through Marvell on all six samples over two minutes

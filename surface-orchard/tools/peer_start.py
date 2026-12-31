@@ -27,7 +27,7 @@ FINDER = Path("/System/Library/CoreServices/Finder.app/Contents/Applications/Air
 BIND_PROFILES = state.BIND_PROFILES
 # A recognized ABI is not permission to run the command. Keep the Join
 # observer, station, cameras and independent GTX status client available.
-START_PROFILES = ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg", "flow.cfg", "reply.cfg", "burst.cfg", "send.cfg", "near.cfg", "wave.cfg", "carry.cfg", "signal.cfg")
+START_PROFILES = ("relay.cfg", "mesh.cfg", "start.cfg", "wake.cfg", "flow.cfg", "reply.cfg", "burst.cfg", "send.cfg", "near.cfg", "wave.cfg", "carry.cfg", "signal.cfg", "retry.cfg")
 
 
 def require_start(profile):
@@ -36,6 +36,9 @@ def require_start(profile):
 
 
 def paired_client(profile, name):
+    if profile == "retry.cfg":
+        from stage_reply import helper
+        return helper(name, retry=True)
     if profile == "signal.cfg":
         from stage_reply import helper
         return helper(name, signal=True)

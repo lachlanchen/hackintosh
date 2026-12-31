@@ -69,6 +69,12 @@ NINETEEN = EIGHTEEN | {
 }
 
 
+TWENTY = NINETEEN | {
+    BINARY: "4f9d36769607656637d26b09201cb1b8a76e94315dc63f28e08eb0a7d0694097",
+    "Contents/Info.plist": "8d4cd02d49aea88ff3356d694e16f80dba2ba2c11d0fd1a3bb25a31ccc0a3099",
+}
+
+
 def check(path, pins):
     require(path.resolve(strict=True) == path and path.stat().st_uid == os.getuid() and
             inventory(path) == pins, "Unexpected Hotspot bundle")
@@ -83,7 +89,7 @@ def idle():
 
 def update(pair, *, restore=False, apply=False, previous=False, burst=False, send=False, from_version=None):
     versions = {9: NINE, 10: TEN, 11: ELEVEN, 12: TWELVE, 13: THIRTEEN,
-                14: FOURTEEN, 15: FIFTEEN, 16: SIXTEEN, 17: SEVENTEEN, 18: EIGHTEEN, 19: NINETEEN}
+                14: FOURTEEN, 15: FIFTEEN, 16: SIXTEEN, 17: SEVENTEEN, 18: EIGHTEEN, 19: NINETEEN, 20: TWENTY}
     require(sum((previous, burst, send, from_version is not None)) <= 1, "Choose one Hotspot release pair")
     version = from_version if from_version is not None else (12 if send else 11 if burst else 9 if previous else 10)
     require(type(version) is int and version in versions and version+1 in versions, "Unknown Hotspot release")

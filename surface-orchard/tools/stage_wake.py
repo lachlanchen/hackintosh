@@ -64,7 +64,7 @@ def clients(*, folder=DESKTOP, pins=CLIENTS, identity=mesh.devices.WAKE_UUID, du
 
 def verify(folder, files, *, check=mesh.check_wake, radio=RADIO, station_uuid=mesh.devices.WAKE_UUID,
            gpu_uuid=mesh.devices.SETTLE_UUID, limits=False, lines=False, reply=False, burst=False, tx_receipt=False,
-           try_entry=False, wave=False, overlap=False, follow=False):
+           try_entry=False, wave=False, overlap=False, follow=False, repeat=False):
     check(folder, files)
     lease.base.validation(folder)
     station = folder / review.WIFI_BIN
@@ -81,7 +81,7 @@ def verify(folder, files, *, check=mesh.check_wake, radio=RADIO, station_uuid=me
                                    tx_receipt=tx_receipt, rx_envelope=try_entry, try_entry=try_entry,
                                    tx_drain=wave, try_publish=wave, try_session=wave,
                                    rx_quality=wave, rx_info=wave, tx_overlap=overlap,
-                                   peer_intent=follow, peer_latch=follow, peer_follow=follow)
+                                   peer_intent=follow, peer_latch=follow, peer_follow=follow, peer_repeat=repeat)
     review.verify_gpu(folder/review.GPU, power_settle=not (limits or lines), power_limits=limits, power_lines=lines)
     identifier = subprocess.check_output(["/usr/bin/xcrun", "dwarfdump", "-u", folder/review.GPU_BIN],
                                          text=True, timeout=15).split()

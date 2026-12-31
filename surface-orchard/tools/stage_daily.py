@@ -111,6 +111,7 @@ def direct_profiles():
         (mesh.WAVE, mesh.WAVE_TREE, mesh.check_wave),
         (mesh.CARRY, mesh.CARRY_TREE, mesh.check_carry),
         (mesh.SIGNAL, mesh.SIGNAL_TREE, mesh.check_signal),
+        (mesh.RETRY, mesh.RETRY_TREE, mesh.check_retry),
     )}
 
 
