@@ -17,7 +17,14 @@ static bool readTables() {
 enum class ContextFault {
     none, delayed, lateValue, noMapping, shortPage, stalePage, repeatedPage, controllerPage,
     missingTable, badProgram, badHeader, earlyRead, aliased, wrongReset, laterPair, badEngine,
-    changedCapacity, powerOff, idleStuck, bundleStuck, otherContext, fifoFault, badTimeout,
+    changedCapacity,
+#ifdef ORCHARD_RECORD_WINDOW
+    occupied, reserved,
+#endif
+    powerOff, idleStuck, bundleStuck, otherContext, fifoFault, badTimeout,
+#ifdef ORCHARD_RECORD_WINDOW
+    occupiedAfterStore, occupiedAtExit,
+#endif
 #ifdef ORCHARD_RESIDENT_WINDOW
     fifoBusy, switchBusy,
 #endif
@@ -108,6 +115,14 @@ bool Host::boundIO(Page p,uint32_t offset,bool write,uint32_t &value) {
         value=slot;
         if (key==0x200 && f==ContextFault::powerOff) value=0;
         if (key==0x2640 && f==ContextFault::fifoFault) value=0x40000000;
+#ifdef ORCHARD_RECORD_WINDOW
+        if (key==0x2640) {
+            if (f==ContextFault::occupied) value=0x2000;
+            if (f==ContextFault::reserved) value=0x4000;
+            if (f==ContextFault::occupiedAfterStore && m.stores) value=0x3004;
+            if (f==ContextFault::occupiedAtExit && m.restores) value=0x2007;
+        }
+#endif
 #ifdef ORCHARD_RESIDENT_WINDOW
         if (key==0x2640 && f==ContextFault::fifoBusy) value=0x80000000;
         if (key==0x2640 && f==ContextFault::switchBusy) value=0x8000;

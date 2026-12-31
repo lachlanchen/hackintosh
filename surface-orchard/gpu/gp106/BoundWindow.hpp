@@ -222,6 +222,13 @@ private:
     bool start(const Hold &);
     bool advance(const Hold &,bool &);
     bool perform(Step,bool &);
+#ifdef ORCHARD_RECORD_WINDOW
+    // FECS setup precedes the first runlist submission. A quiet GR
+    // engine is not ours if PFIFO already has a context or a switch.
+    static bool unassigned(uint32_t engine) {
+        return mmio::readable(engine) && !(engine&0xc000e000u);
+    }
+#endif
     bool idle(bool &);
     bool restore();
     Page select(unsigned key) const {
@@ -284,7 +291,11 @@ bool BoundWindow<Words>::idle(bool &wait) {
     // down engine must not count as idle during a context capture.
     uint32_t posted,mc,engine,grBusy;
     if (!read(status,posted) || !read(enable,mc) || !(mc&0x1000) ||
-        !read(engine_,engine) || (engine&0x40000000) || !read(busy,grBusy)) return false;
+        !read(engine_,engine) || (engine&0x40000000) ||
+#ifdef ORCHARD_RECORD_WINDOW
+        !unassigned(engine) ||
+#endif
+        !read(busy,grBusy)) return false;
 #ifdef ORCHARD_RESIDENT_WINDOW
     wait=channel::resident::executing(engine,grBusy);
 #else
@@ -312,6 +323,9 @@ bool BoundWindow<Words>::perform(Step op,bool &wait) {
         // both ordering points without guessing a write to register 0x260.
         if (op.value!=gates_ || gates_>=2 || (gates_ && !restored_) ||
             !read(enable,value) || !(value&0x1000)) return false;
+#ifdef ORCHARD_RECORD_WINDOW
+        if (!read(engine_,value) || !unassigned(value)) return false;
+#endif
         ++gates_;
         return true;
     case Kind::store:

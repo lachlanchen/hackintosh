@@ -1918,6 +1918,15 @@ including 24 simulated training responses. The relocatable object has
 27 imports, checked against the installed boot collection. No new kext,
 board firmware, physical GPU execution, CUDA or `nvidia-smi` was tested.
 
+In the record build, both MC ordering points and the intermediate GR
+idle checks also require an unassigned PFIFO engine before the first
+runlist submission. The [upstream quiet check](https://github.com/nvdriver/nvdriver/blob/b5f70323c0a9e79f4d9350b2e6538e86e480636c/src/nvidia/src/gpu/gp100_gr_init.rs)
+tests graphics activity; quiet alone cannot establish exclusive use.
+The host fixture rejects a current channel (including channel zero),
+a reserved state, a group appearing after stores and a channel appearing
+after timeout restoration. This is a sampled refusal check, not a lock
+or evidence that a foreign channel caused any physical display fault.
+
 A CPU mapping can remain after PCI memory decoding changes. The updated
 record build pins the power-management capability offset and checks the
 provider open, D0, exact PCI Command and BAR0 against the retained lease
