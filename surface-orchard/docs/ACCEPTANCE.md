@@ -1,5 +1,41 @@
 # Surface Book 2 full-trial record
 
+## Pulse acceptance
+
+**2026-12-31, macOS 24G720.** [Pulse](FUSION.md#pulse) and its Retry
+fallback passed physical Kingston file readback; the new entry has not
+been booted on the Surface. On plain boot the Marvell port passed bound
+HTTPS and Camera 15 published both RGB formats. A 12-second observation
+found no Intel graphics recovery signal. Apple's Bluetooth daemon
+failed its signature check, so no live peer, infrared or GTX request was
+made on that boot.
+
+Use one attended Pulse boot with the independent network attached and
+the charger and base connected. Before work, verify the Apple daemon,
+on-screen desktop, working Marvell link and published RGB formats.
+Test in separate steps:
+
+1. **AirDrop:** Transfer a test file from macOS to the Apple device, then
+   send it back. Verify the file content in both directions. Discovery,
+   a chooser completion or an increase in network counters alone fails
+   this check.
+2. **GTX compute:** Require an actual GP106 queue completion, a
+   numerically checked device result and verified quiescence/release.
+   Confirm the Intel panel remains usable. A PCI identity, D0, VRAM
+   capacity or host copy alone fails this check. Verify CUDA independently
+   if an interoperable driver becomes available.
+3. **Stability:** Confirm the physical panel and the independent
+   connection through each stage, then recheck graphics recovery
+   events, native Wi-Fi, Bluetooth audio and the camera clients.
+   Any blackout, freeze, ambiguous release or new graphics recovery is
+   a failure, not a reason to repeat that hardware operation on the
+   same boot. Repeat successful checks on a later cold boot before
+   promoting a candidate to normal startup.
+
+Universal Clipboard requires separate copy and paste checks for text in
+each direction. Infrared still capture is separate and has its own
+attended privacy indicator and one-shot checks.
+
 **2026-12-17, macOS 15.7.7 (24G720).** The [manual device
 trial](FUSION.md#extended-timed-menu) identified GP106 A1, qualified a
 private mapper, verified a training image in host memory and released all
