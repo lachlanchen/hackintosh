@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <thread>
 
 namespace {
@@ -200,6 +201,39 @@ void closingWhileDeferred(unsigned turn) {
 }
 
 int main() {
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+    {
+        Pair a;
+        // A queued caller sampled time before the worker published.
+        assert(!orchard_out_begin(&a.q,&a.p,&a.r,11,OrchardOutMin));
+        a.clean();
+        assert(a.p.state==OrchardReplyReady && a.p.last_ns==12 && a.p.until_ns==100);
+        assert(a.begin() && a.commit());
+        assert(orchard_out_move(&a.q,OrchardOutReady,OrchardOutReading));
+        assert(orchard_out_current(&a.q,OrchardOutReading,&a.p,&a.r,15));
+        orchard_out_drop(&a.q,OrchardOutReading);
+        a.clean();
+    }
+    for (unsigned t:{0u,9u,101u}) {
+        Pair a;
+        assert(!orchard_out_begin(&a.q,&a.p,&a.r,t,OrchardOutMin));
+        assert(a.p.state==OrchardReplyEmpty);
+        a.clean();
+    }
+    {
+        Pair a;
+        orchard_peer_frame_copy rx{};
+        assert(!orchard_frame_current(&rx,&a.p,&a.r,11,1));
+        assert(!rx.serial && a.p.state==OrchardReplyEmpty);
+    }
+    {
+        Pair a;
+        assert(a.begin());
+        assert(!orchard_out_commit(&a.q,&a.p,&a.r,11,true));
+        assert(a.p.state==OrchardReplyEmpty);
+        a.clean();
+    }
+#endif
 #ifdef ORCHARD_PEER_BURST
     for (unsigned i=0;i<12;++i) failedAppend(i);
     for (unsigned i=0;i<384;++i) closeDuringAppend(i);

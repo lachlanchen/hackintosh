@@ -93,6 +93,10 @@ static inline void orchard_out_close(orchard_outbox *q)
         orchard_out_clear(q);
 }
 
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+enum { OrchardTxAdmission=2 };
+#endif
+
 /* Check the exact published agreement, not just addresses or a nominal
  * channel. No reader can authorize an earlier serial. */
 static inline int orchard_frame_current(orchard_peer_frame_copy *f,orchard_publication *p,
@@ -102,6 +106,14 @@ static inline int orchard_frame_current(orchard_peer_frame_copy *f,orchard_publi
     int ok=__atomic_load_n(&p->state,__ATOMIC_ACQUIRE)==OrchardReplyReady &&
         p->serial && p->policy && p->revision && p->observed_ns>=r->sampled_ns &&
         orchard_registration_same(r,&p->registration) && r->sampled_ns==p->registration.sampled_ns;
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+    // The producer timestamps before taking this gate. A new publication
+    // may have overtaken it. Reject only that unbound packet, never a
+    // commit, delivery or worker check. Do not advance any clock.
+    if (ok && begin==OrchardTxAdmission && !f->serial && now &&
+        now>=r->sampled_ns && now<p->observed_ns &&
+        p->observed_ns<=p->last_ns && p->last_ns<=p->until_ns) ok=0;
+#endif
     if (ok && (!now || now<p->observed_ns || now<p->last_ns || now>p->until_ns)) {
         if (now>p->last_ns) p->last_ns=now;
         orchard_withdraw(p);
@@ -128,7 +140,11 @@ static inline int orchard_out_current(orchard_outbox *q,uint32_t phase,orchard_p
                                       const orchard_peer_registration *r,uint64_t now)
 {
     return q && __atomic_load_n(&q->state,__ATOMIC_ACQUIRE)==phase &&
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+        orchard_frame_current(&q->frame,p,r,now,phase==OrchardOutWriting ? OrchardTxAdmission : 0) &&
+#else
         orchard_frame_current(&q->frame,p,r,now,phase==OrchardOutWriting) &&
+#endif
         __atomic_load_n(&q->state,__ATOMIC_ACQUIRE)==phase;
 }
 

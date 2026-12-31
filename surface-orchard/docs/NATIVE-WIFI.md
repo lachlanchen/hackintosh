@@ -2969,6 +2969,13 @@ hardware descriptor is reclaimed here. The regression fixture submits
 new IPv6 output immediately after republication, without an intervening
 egress pass, for both unchanged and changed deadlines.
 
+The same experimental option handles an output timestamp taken before
+the worker published its current agreement. If the timestamp belongs
+to this registration but predates the publication, an unbound output
+is rejected without withdrawing the newer agreement. No packet is
+retimed or carried forward. Receive, commit and worker checks still
+withdraw on backwards time. See [the outbox fixture](../tests/peer_outbox.cpp).
+
 ### Overlapping peer output
 
 Optional private build: add `--tx-overlap` to the Wave build switches.
