@@ -24,6 +24,14 @@ static __attribute__((noinline)) void orchard_follow_completion(
     if (!orchard_out_move(q,OrchardOutReady,OrchardOutReading)) return;
     orchard_peer_frame_copy *f=&q->frame;
     const orchard_aw_grant *g=&a->orchard_aw.remote;
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+    // The publisher still owns the reply gate. A stale serial that
+    // cannot follow must not block new output after the gate opens.
+    if (!previous || !f->serial || f->serial>=pub->serial) {
+        orchard_out_drop(q,OrchardOutReading);
+        return;
+    }
+#endif
 #ifdef ORCHARD_TX_RECEIPT
     if (q->posting || q->mapped || q->pair_id || q->deferred) {
         const int first=q->posting && !q->deferred && !f->followed;
@@ -80,6 +88,11 @@ static __attribute__((noinline)) void orchard_follow_completion(
 #endif
         f->serial=pub->serial;
         f->last_ns=f->observed_ns=pub->observed_ns;
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+    } else {
+        orchard_out_drop(q,OrchardOutReading);
+        return;
+#endif
     }
     if (!orchard_out_move(q,OrchardOutReading,OrchardOutReady))
         orchard_out_drop(q,OrchardOutReading);
@@ -148,7 +161,11 @@ static inline int orchard_aw_publish(mlan_adapter *a,orchard_publication *p,
         ok=__atomic_compare_exchange_n(&p->state,&expected,OrchardReplyReady,0,
                                        __ATOMIC_RELEASE,__ATOMIC_RELAXED);
 #ifdef ORCHARD_PEER_PASS
+#ifdef ORCHARD_TX_RECEIPT_TURNS
+        if (ok) orchard_follow_completion(a,p,same ? previous : 0);
+#else
         if (ok && same) orchard_follow_completion(a,p,previous);
+#endif
 #endif
     }
 done:

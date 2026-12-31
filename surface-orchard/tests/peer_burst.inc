@@ -180,6 +180,22 @@ static void check_delayed_receipt(orchard_probe *p,const orchard_aw_grant *g)
                peer_tx.posted==start+2*i+2 && q->state==OrchardOutEmpty);
         order_complete();
     }
+    // Republish between two output callbacks without running egress.
+    // Neither an identical reply nor a changed deadline can carry a
+    // fresh (not yet posted) old-serial frame across the boundary.
+    for (unsigned i=0;i<2;++i) {
+        dispatch_submit(p,g,i);
+        const t_u64 serial=p->publication.serial;
+        if (i) --p->publication.until_ns;
+        adapter.mlan_processing=MTRUE;
+        orchard_worker_publish(&adapter);
+        adapter.mlan_processing=MFALSE;
+        assert(p->publication.serial==serial+1 && p->outbox.state==OrchardOutEmpty);
+        dispatch_submit(p,g,i+2);
+        assert(p->outbox.frame.serial==serial+1 && !card.txbd_pending);
+        assert(orchard_out_move(&p->outbox,OrchardOutReady,OrchardOutReading));
+        orchard_out_drop(&p->outbox,OrchardOutReading);
+    }
     adapter.pmlan_tx_lock=lock;
     adapter.callbacks=order_saved;
     assert(order_notices==notices+4*RingSize && peer_tx.failed==failed &&

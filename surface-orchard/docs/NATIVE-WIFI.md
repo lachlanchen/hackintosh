@@ -2953,12 +2953,21 @@ queue loss, not the radio's single-window limit, and does not establish
 an AirDrop file receipt. Neither Pulse nor the plain boot driver uses
 this option.
 
-On 24G720, ASan/UBSan and TSan each retained 64 delayed frames and
+For the initial revision (6345ff3) on 24G720, ASan/UBSan and TSan each retained 64 delayed frames and
 rejected 64 interrupted handoffs. The two linked executables matched
 byte-for-byte (SHA-256
 `5d7ef098c49d797af1d99892e9188076069a24e30384faf8dd3496da2dd4df0a`).
 No new kernel imports. The candidate was not installed, loaded or
 published to the recovery drive.
+
+The follow-up revision releases an obsolete software copy before the
+publisher opens its reply gate. Previously an ineligible copy could
+occupy the only slot until the next egress call, rejecting the next
+network-stack output in the meantime. Only the owner of a ready copy
+can clear it; a writer, appender or concurrent close still wins. No
+hardware descriptor is reclaimed here. The regression fixture submits
+new IPv6 output immediately after republication, without an intervening
+egress pass, for both unchanged and changed deadlines.
 
 ### Overlapping peer output
 
