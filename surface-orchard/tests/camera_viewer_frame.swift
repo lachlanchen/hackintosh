@@ -13,6 +13,40 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
 }
 
 @main struct ViewerFrameTest {
+    static func switching() {
+        let front = SurfaceVideo.front.rawValue.lowercased()
+        let rear = SurfaceVideo.rear.rawValue, ir = SurfaceVideo.infrared.rawValue
+        let sources = ["external", ir, rear, front]
+        precondition(SurfaceVideo.initialIndex(in: sources, keeping: nil) == 3)
+        precondition(SurfaceVideo.initialIndex(in: sources, keeping: "gone") == 3)
+        for i in sources.indices {
+            precondition(SurfaceVideo.initialIndex(in: sources, keeping: sources[i]) == i)
+        }
+        precondition(SurfaceVideo.initialIndex(in: [ir, rear], keeping: nil) == 1)
+        precondition(SurfaceVideo.initialIndex(in: [ir], keeping: nil) == 0)
+        precondition(SurfaceVideo.initialIndex(in: [], keeping: nil) == nil)
+        let center = NotificationCenter(), session = AVCaptureSession()
+        let old = PreviewMailbox(), next = PreviewMailbox()
+        let event = AVCaptureSession.runtimeErrorNotification
+        var errors = [Int]()
+        var observer: PreviewErrors? = PreviewErrors(session: session, mailbox: old, center: center) { errors.append(1) }
+        precondition(observer != nil)
+        center.post(name: event, object: session)
+        old.stop()
+        observer = PreviewErrors(session: session, mailbox: next, center: center) { errors.append(2) }
+        center.post(name: event, object: AVCaptureSession())
+        center.post(name: event, object: session)
+        withExtendedLifetime(observer) {}
+        observer = nil
+        center.post(name: event, object: session)
+        var done = false
+        DispatchQueue.main.async { done = true }
+        let until = Date(timeIntervalSinceNow: 2)
+        while !done && Date() < until { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        precondition(done && errors == [2] && next.accepting && !session.isRunning)
+        print("Viewer: retained selection, preferred RGB and isolated delayed errors passed.")
+    }
+
     static func infraredContrast() {
         var pixel: CVPixelBuffer?
         let options = [kCVPixelBufferBytesPerRowAlignmentKey as String: 4096] as CFDictionary
@@ -194,6 +228,7 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
         print("Sensor delegates: invalid, superseded, single-shot and late samples passed.")
     }
     static func main() {
+        switching()
         quality()
         delivery()
 #if ORCHARD_FORMAT_TEST

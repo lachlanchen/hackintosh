@@ -291,7 +291,7 @@ def main(argv=None):
                          help=f"{release.NAME} (default: build/releases, then Downloads)")
         if action == "install-camera":
             cmd.add_argument("--independent", action="store_true",
-                             help="verify the recorded idle independent camera before a build 13 to 14 upgrade")
+                             help="verify the recorded idle independent camera before a build 14 to 15 upgrade")
             cmd.add_argument("--check", action="store_true",
                              help="check the archive, idle driver and installation prerequisites without installing")
     args = p.parse_args(argv)

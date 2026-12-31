@@ -2279,6 +2279,26 @@ This does not change the regular dual-video driver or authorize a photo.
 
 ### Video call recovery
 
+**2026-12-31, build 15, plain 24G720.** The signed viewer and extension
+passed app distribution and ticket checks before and after restoring
+the ZIP. The updater backed up and restored build 14 for verification,
+exchanged the app and verified the new files. The matching extension
+activated without a restart. `./orchard cameras` then reported front
+640 x 480 and rear 800 x 600 at 24 Hz, Enhanced on both and only the
+rear mirrored. The plain camera driver does not publish an IR stream.
+No camera was opened for this check. A call with the new version remains
+untested.
+
+The extension now marks one discontinuity after a coalesced timer event
+in a running live stream, even if successive kernel reads have consecutive
+numbers. It performs one read, never a backlog of exposures. The viewer
+keeps a selected device when the list changes, prefers the Surface front
+camera for a new selection and drops delayed error notifications belonging
+to earlier previews. Dedicated infrared mode still has no color fallback.
+The host tests cover both color inputs, zero and many timer expirations,
+switching inputs and stale session notifications. No new sensor settings,
+extension permissions or changes to the 300 ms kernel watchdog.
+
 **2026-12-21, 24G720, normal boot.** A WeChat call froze on build 11.
 The CMIO stream logged activity through client disconnect. The driver
 later reported a stopped stream. Neither observation establishes that fresh
@@ -2339,7 +2359,7 @@ outgoing capture. Do not restart the extension during a call.
 
 #### Rear detail processing
 
-**Source test, not an installed app update.** The [rear detail
+**Included in build 15.** The [rear detail
 pass](../camera/core/oc_enhance.c) now evaluates four overlapping
 7 x 7 luminance windows at a time on SSE2. Partial windows and the
 last one to three ungrouped columns use the scalar path. All three
@@ -2372,7 +2392,7 @@ Run `./orchard camera-call` soon after a freeze. This checks the current
 driver state and three minutes of local video and graphics events on this boot.
 `--minutes N` accepts 1 to 60. It neither connects to a camera nor reads
 any chat history. No images, client names or raw messages are printed.
-Records are separated by executable ID for builds 11, 12 and 13, even
+Records are separated by executable ID for builds 11 through 15, even
 if macOS identifies a build by its export location. Replaying the
 earlier call window counted 113 activity records from build 11 alone,
 without matching graphics errors. Replaying the first 12 seconds of the
@@ -2383,7 +2403,7 @@ messages can describe one restart attempt. Neither window proves a cause.
 A timeout can persist in the registry after a stream closes.
 A recorded error does not, by itself,
 identify which app was using the camera. Code 77 means a problem or
-missing evidence. Zero means build 12 or 13 activity with no recognized local
+missing evidence. Zero means build 12 through 15 activity with no recognized local
 fault in the window, not a successful video call.
 
 ### Unused IR approval

@@ -116,7 +116,9 @@ static BOOL result(IOReturn status,NSError **error) {
     __weak dispatch_source_t thisTimer=_timer;
     dispatch_source_set_event_handler(_timer,^{
         OCFrontStream *s=weakSelf;
-        if (s && s->_timer && s->_timer==thisTimer && ([s->_pump tick]!=kIOReturnSuccess || s->_infrared))
+        if (!s || !s->_timer || s->_timer!=thisTimer) return;
+        unsigned long elapsed=dispatch_source_get_data(s->_timer);
+        if (elapsed && ([s->_pump tickForExpirations:elapsed]!=kIOReturnSuccess || s->_infrared))
             [s cancelTimer];
     });
     uint64_t period=CMTimeConvertScale(_duration,NSEC_PER_SEC,kCMTimeRoundingMethod_Default).value;

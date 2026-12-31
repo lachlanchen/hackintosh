@@ -178,7 +178,7 @@ class Passive(unittest.TestCase):
                 launched.assert_not_called()
 
     def test_update_requires_same_idle_boot_camera_viewer_and_active_release(self):
-        self.build.return_value = "13"
+        self.build.return_value = "14"
         with (patch("update_camera_app.idle") as idle, patch.object(ir, "snapshot") as snap,
               patch.object(ir.camera, "verify_stream_release", return_value="team"),
               patch.object(ir.camera, "require_active_release") as active,
@@ -190,7 +190,7 @@ class Passive(unittest.TestCase):
                 snap.return_value = ("boot", 83, status)
                 guard = ir.update_guard()
                 guard()
-                active.assert_called_with("team", "13")
+                active.assert_called_with("team", "14")
                 for changed in (("new", 83, status), ("boot", 84, status), ("boot", 83, ir.LIGHT)):
                     snap.return_value = changed
                     self.assertRaises(ValueError, guard)
@@ -331,7 +331,7 @@ class Passive(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "No light", ir.open_infrared)
 
     def test_changed_standby_viewer_stops_before_indicator(self):
-        self.build.return_value = "14"
+        self.build.return_value = "15"
         with ExitStack() as stack:
             for obj, name in ((ir, "attend"), (ir, "helpers"), (ir, "camera_wiring"),
                               (ir, "local_console"), (ir, "local_tools"), (ir, "viewer_seal"),

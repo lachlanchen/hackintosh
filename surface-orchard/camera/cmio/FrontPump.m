@@ -106,9 +106,14 @@
     CFRelease(frame);
     return kIOReturnSuccess;
 }
-- (IOReturn)tick {
+- (IOReturn)tick { return [self tickForExpirations:1]; }
+- (IOReturn)tickForExpirations:(unsigned long)expirations {
     if (!_opened || !_users) return kIOReturnNotOpen;
+    if (!expirations) return kIOReturnSuccess;
     if (_infrared) return [self preview];
+    // Live sequence counts reads, not timer periods. Dispatch can coalesce
+    // several periods while a client is slow. Read once, never catch up.
+    if (!_flight && _lastSeq && expirations>1) _dropped=YES;
     size_t n=_rear ? sizeof(*_rear) : sizeof(*_packet);
     IOReturn rc=kIOReturnSuccess;
     if (_flight) {

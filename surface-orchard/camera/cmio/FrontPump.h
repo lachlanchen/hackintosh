@@ -13,5 +13,6 @@ typedef void (^OCFrameSink)(CMSampleBufferRef sample,CMIOExtensionStreamDisconti
 - (IOReturn)start;
 - (void)stop;
 - (IOReturn)tick;
+- (IOReturn)tickForExpirations:(unsigned long)expirations;
 - (void)invalidate;
 @end

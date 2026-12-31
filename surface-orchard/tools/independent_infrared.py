@@ -77,7 +77,7 @@ def update_guard():
     require(first is not None and first[2] in (state.IDLE, DONE, CANCELLED),
             "Need an idle independent camera with no IR check in progress")
     build = camera.release_build(camera.EXT)
-    require(build in ("13", "14"), "Independent update requires Camera 13 or 14")
+    require(build in ("14", "15"), "Independent update requires Camera 14 or 15")
     team = camera.verify_stream_release((build,))
     seal = viewer_seal()
 
@@ -228,7 +228,7 @@ def handoff(session, identity, seal, build, team, *, dedicated=None):
     require(camera.run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip() == session and
             not stopped({"boot_session": session}) and viewer_seal() == seal,
             "Boot or signed viewer changed. Do not retry.")
-    if build == "14":
+    if build in ("14", "15"):
         require(type(dedicated) is int and dedicated > 1, "No dedicated IR viewer. Do not retry.")
         return view_once(session, identity, dedicated=dedicated)
     return view_once(session, identity)
@@ -268,7 +268,7 @@ def prepare_still(first, *, viewer=False, local=False):
     if local:
         local_console(actions)
     dedicated = None
-    if viewer and build == "14":
+    if viewer and build in ("14", "15"):
         dedicated = open_infrared()
         if not local:
             print("Infrared standby selected. Leave Still untouched until approval.", flush=True)

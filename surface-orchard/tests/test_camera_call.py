@@ -72,7 +72,7 @@ class CallEvidence(unittest.TestCase):
     def test_only_this_extension_boot_and_window(self):
         boot = UUID(int=1)
         root = "/Library/SystemExtensions/test"
-        old, previous, guarded, current = map(str, call.BUILDS)
+        old, previous, guarded, passive, current = map(str, call.BUILDS)
         item = dict(bootUUID=str(boot), processImageUUID=current, timestamp="2026-12-21 12:00:01.250000+0000",
                     processImagePath=root + call.SUFFIX, subsystem="com.apple.cmio",
                     eventMessage="CMIOExtensionProvider.m:51:-[CMIOExtensionStream _initWithLocalizedName:XYZ]")
@@ -80,6 +80,7 @@ class CallEvidence(unittest.TestCase):
         events = [item, item | dict(subsystem="other"), item | dict(bootUUID=str(UUID(int=2))),
                   item | dict(processImagePath="/build/export"+call.SUFFIX, processImageUUID=old),
                   item | dict(processImageUUID=previous), item | dict(processImageUUID=guarded),
+                  item | dict(processImageUUID=passive),
                   item | dict(processImageUUID=previous, eventMessage=call.POOL),
                   item | dict(processImagePath="/tmp/other"), item | dict(eventMessage=call.POOL),
                   item | dict(processImageUUID=str(UUID(int=5))), item | dict(processImageUUID=old, eventMessage=call.POOL),
@@ -91,7 +92,7 @@ class CallEvidence(unittest.TestCase):
                   item | dict(eventMessage=23), item | dict(bootUUID=None), [], {}]
         raw = b"\n".join(json.dumps(row).encode() for row in events) + b"\ntruncated"
         self.assertEqual(call.recent(raw, boot, first, first+1),
-                         Counter({11:1, 12:1, 13:1, 14:1, (12,"pool"):1, (14,"pool"):1, (14,"read"):1}))
+                         Counter({11:1, 12:1, 13:1, 14:1, 15:1, (12,"pool"):1, (15,"pool"):1, (15,"read"):1}))
 
     def test_no_healthy_call_claim_on_activity_alone(self):
         state = dict(scene_build=call.camera.DUAL_VIDEO, front_scene=call.camera.SCENE_ATTACHED,
@@ -103,7 +104,7 @@ class CallEvidence(unittest.TestCase):
             read.assert_called_once_with(3)
             read.return_value = Counter({11: 20})
             self.assertEqual(call.report(15), 77)
-            for build in (12, 13, 14):
+            for build in (12, 13, 14, 15):
                 for k in ("pool", "read"):
                     read.return_value = Counter({13: 5, (build, k): 1})
                     self.assertEqual(call.report(15), 77)

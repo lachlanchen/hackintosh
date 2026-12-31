@@ -426,6 +426,30 @@ static void lockContention(SourceFixture *f) {
     assert([p tick]==kIOReturnBusy && f.closes==2 && count==4);
     [p stop];
 }
+static void delayedDelivery(SourceFixture *f) {
+    f.present=YES;
+    f.videoRate=[f conformsToProtocol:@protocol(OCRearFrameInput)] ? (unsigned)OCRearRate : (unsigned)OCFrontLiveRate;
+    __block unsigned count=0;
+    __block CMIOExtensionStreamDiscontinuityFlags flags=0;
+    OrchardFrontPump *p=[[OrchardFrontPump alloc] initWithInput:f sink:^(CMSampleBufferRef image,
+        CMIOExtensionStreamDiscontinuityFlags discontinuity,uint64_t timestamp) {
+        assert(timestamp && CMSampleBufferDataIsReady(image));
+        ++count; flags=discontinuity;
+    }];
+    p.enhanced=NO;
+    assert(![p start]);
+    assert(![p tickForExpirations:0] && !count && !f.reads);
+    assert(![p tickForExpirations:2] && count==1 && !flags && f.reads==1);
+    assert(![p tickForExpirations:3] && count==2 && f.reads==2);
+    assert(flags==CMIOExtensionStreamDiscontinuityFlagSampleDropped);
+    assert(![p tick] && count==3 && !flags);
+    assert(![p tickForExpirations:ULONG_MAX] && count==4 && f.reads==4);
+    assert(flags==CMIOExtensionStreamDiscontinuityFlagSampleDropped);
+    [p stop];
+    assert([p tickForExpirations:2]==kIOReturnNotOpen && f.closes==1 && f.reads==4);
+    assert(![p start] && ![p tick] && count==5 && !flags && f.opens==2);
+    [p stop];
+}
 static void continuous(void) {
     Fixture *f=[Fixture new]; f.present=YES; f.videoRate=OCFrontLiveRate;
     __block unsigned count=0;
@@ -458,6 +482,7 @@ int main(void) {
         assert([rear readRearPacket:NULL length:NULL]==kIOReturnNotOpen);
         publication(); delivery([Fixture new]); delivery([RearFixture new]);
         bursts(); continuous(); lockContention([Fixture new]); lockContention([RearFixture new]);
+        delayedDelivery([Fixture new]); delayedDelivery([RearFixture new]);
     }
     puts("Front and rear CMIO publication, switching, packet validation and streaming passed (fixtures only).");
     return 0;

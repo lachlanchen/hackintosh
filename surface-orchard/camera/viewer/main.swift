@@ -88,6 +88,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     var generation = 0, selected: String?, requested = false
     private var waitingForFrame = false
     private var witness: FirstVideoFrame? // Access only on the session queue.
+    private var errors: PreviewErrors?
     let extensionID = "art.lazying.orchard-camera-viewer.front"
     var activation: OSSystemExtensionRequest?
     let activationOnly = CommandLine.arguments.dropFirst().elementsEqual(["--activate-extension"])
@@ -182,12 +183,10 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         for n in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
             NotificationCenter.default.addObserver(self,selector: #selector(deviceChange),name: n,object: nil)
         }
-        NotificationCenter.default.addObserver(self,selector: #selector(runtimeError),name: AVCaptureSession.runtimeErrorNotification,object: session)
         refreshDevices(); root.layoutSubtreeIfNeeded(); windowDidResize(notification)
         window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
     @objc func deviceChange() { DispatchQueue.main.async { self.refreshDevices() } }
-    @objc func runtimeError() { DispatchQueue.main.async { self.stop(); self.message.stringValue = "Camera interrupted" } }
     func windowDidResize(_ notification: Notification) { preview.frame = canvas.bounds }
     func windowDidBecomeKey(_ notification: Notification) { refreshInfraredStatus() }
     func windowDidResignKey(_ notification: Notification) {
@@ -209,8 +208,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
             let item = NSMenuItem(title: d.localizedName,action: nil,keyEquivalent: "")
             item.representedObject = d.uniqueID; picker.menu?.addItem(item)
         }
-        if let i = inputs.firstIndex(where: { $0.uniqueID == old }) { picker.selectItem(at: i) }
-        else if !inputs.isEmpty { picker.selectItem(at: 0) }
+        if let i = SurfaceVideo.initialIndex(in: inputs.map(\.uniqueID), keeping: old) { picker.selectItem(at: i) }
         if inputs.isEmpty {
             picker.addItem(withTitle: infraredOnly ? "Infrared camera unavailable" : "No macOS camera")
         }
@@ -351,6 +349,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     // Session queue only. Do not leave an idle input or delegate attached
     // after the user stops, switches cameras, or receives an infrared still.
     private func endSession() {
+        errors = nil
         if session.isRunning { session.stopRunning() }
         witness = nil
         guard !session.outputs.isEmpty || !session.inputs.isEmpty else { return }
@@ -474,7 +473,14 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                         return
                     }
                     guard box.accepting else { return }
-                    if ok { self.session.startRunning() }
+                    if ok {
+                        self.errors = PreviewErrors(session: self.session, mailbox: box) { [weak self] in
+                            guard let self, self.generation == ticket else { return }
+                            self.stop()
+                            self.message.stringValue = "Camera interrupted"
+                        }
+                        self.session.startRunning()
+                    }
                     let running = ok && self.session.isRunning
                     DispatchQueue.main.async { guard ticket == self.generation else { return }
                         if !running { self.stop(); self.message.stringValue = "Camera unavailable" } }

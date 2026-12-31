@@ -84,6 +84,14 @@ enum SurfaceVideo: String {
 
     init?(deviceID: String) { self.init(rawValue: deviceID.uppercased()) }
 
+    static func initialIndex(in ids: [String], keeping selected: String?) -> Int? {
+        if let selected, let index = ids.firstIndex(of: selected) { return index }
+        for preferred in [SurfaceVideo.front, .rear] {
+            if let index = ids.firstIndex(where: { SurfaceVideo(deviceID: $0) == preferred }) { return index }
+        }
+        return ids.indices.first
+    }
+
     // A color stream consumes a pending one-shot IR ticket. Never fall
     // back to the first enumerated camera if the IR endpoint disappears.
     static func infraredInput<T>(in inputs: [T], id: (T) -> String) -> [T] {
@@ -228,6 +236,27 @@ final class PreviewMailbox {
         stopped = true
         latest = nil
     }
+}
+
+// The same AVCaptureSession is reused. Ignore notifications already queued
+// for an input that was stopped or replaced before the UI could handle them.
+final class PreviewErrors {
+    private var token: NSObjectProtocol?
+    private let center: NotificationCenter
+
+    init(session: AVCaptureSession, mailbox: PreviewMailbox, center: NotificationCenter = .default,
+         onError: @escaping () -> Void) {
+        self.center = center
+        token = center.addObserver(forName: AVCaptureSession.runtimeErrorNotification,
+                                   object: session, queue: nil) { [weak mailbox] _ in
+            DispatchQueue.main.async {
+                guard mailbox?.accepting == true else { return }
+                onError()
+            }
+        }
+    }
+
+    deinit { if let token { center.removeObserver(token) } }
 }
 
 // Other cameras use the preview layer and need only a one-time delivery check.

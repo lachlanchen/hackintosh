@@ -17,8 +17,9 @@ SUFFIX = f"/{camera.IDENTIFIER}.systemextension/Contents/MacOS/OrchardFrontExten
 BUILDS = {UUID("055E301F-75BB-389F-B827-C1ED28FDA3A3"): 11,
           UUID("442A6021-6D24-3913-A2A9-2D06791FEBFE"): 12,
           UUID("438B95FA-4BE6-33F0-B566-987F4CC8A447"): 13,
-          UUID("0819EB2A-4C56-3AFE-9269-8DDB788F3057"): 14}
-INSTRUMENTED = (12, 13, 14)
+          UUID("0819EB2A-4C56-3AFE-9269-8DDB788F3057"): 14,
+          UUID("0D43480E-322A-3DFF-87AB-B924C990DAE6"): 15}
+INSTRUMENTED = (12, 13, 14, 15)
 PREDICATE = (f'process == "OrchardFrontExtension" OR ({graphics.PREDICATE} AND '
              '(messageType == fault OR messageType == error))')
 POOL = "Orchard color stream: sustained sample allocation or conversion failure"

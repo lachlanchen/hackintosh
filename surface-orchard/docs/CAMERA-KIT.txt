@@ -9,7 +9,9 @@ Requirements: Intel macOS 15.7.7 build 24G720, Apple command line tools
 with Python 3.9+ and stapler, a writable Applications folder and an
 already qualified Orchard camera driver. Rear video needs the dual driver.
 The kit cannot make cameras appear on a machine missing the driver.
-Build 14 keeps the Enhanced video optimizations for both color cameras.
+Build 15 prefers the front camera on first launch, keeps the current
+selection across device changes and isolates delayed preview errors.
+It includes the faster Enhanced detail pass for rear video.
 Its dedicated infrared standby window cannot fall back to a color camera.
 Passive stills require a separate attended trial and local authorization.
 This kit cannot update trial boots, enable an infrared camera, illuminate
