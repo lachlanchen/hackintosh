@@ -4,6 +4,20 @@ import os.log
 
 // Match both USB registry views, not a generic CSR dongle or just the name.
 enum HostBluetooth {
+    // launchd can run before the Marvell kext is visible. The first BlueTool
+    // script normally runs from uptime 17 to 48 s. Use this existing quiet
+    // interval before querying loaded kexts; never wait across a sleep.
+    static func startupWindow(_ arguments: String?, now: () -> TimeInterval, awake: () -> Bool,
+                              pause: (TimeInterval) -> Void) -> Bool {
+        guard arguments?.split(separator: " ").filter({ $0.hasPrefix("bt-transport") })
+                == ["bt-transport-override=0"], awake() else { return false }
+        let start = now()
+        guard start.isFinite, start >= 0, start < 175 else { return false }
+        if start < 52 { pause(52 - start) }
+        let end = now()
+        return end >= max(52, start) && end < 175 && awake()
+    }
+
     typealias Row = [String: Any]
     struct Pair: Equatable {
         let host, legacy: UInt64

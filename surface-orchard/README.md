@@ -32,6 +32,12 @@ record](docs/references/STALLS.md#steady-desktop) ended after network
 service publication and before a confirmed peer pair. No panic or
 blocked thread was confirmed for that freeze.
 
+**December 31: [Pulse](docs/FUSION.md#pulse).** The optional Kingston
+profile keeps the automatic Wi-Fi, Bluetooth, camera and input setup
+and adds a new bounded AirDrop receive path. No automatic GPU or peer
+test. The normal internal loader is unchanged. AirDrop transfer,
+Universal Clipboard, CUDA and passive infrared preview remain unverified.
+
 **December 31: [Retry](docs/FUSION.md#retry).** Optional Kingston entry
 `configfile /retry.cfg`, with Signal as rollback. It includes the tested
 [peer selection fix](docs/NATIVE-WIFI.md#repeated-master-selection) and

@@ -4,6 +4,36 @@ import Foundation
 enum HostTest {
     typealias Row = HostBluetooth.Row
     static let pair = HostBluetooth.Pair(host: 41, legacy: 73)
+    static func startupWindow() {
+        let host = "bt-transport-override=0"
+        for args: String? in [nil, "", "dart=0", "bt-transport-override=1", host+" "+host,
+                              "other"+host, host+" bt-transport=0", host+"0"] {
+            precondition(!HostBluetooth.startupWindow(args, now: { fatalError() },
+                awake: { fatalError() }, pause: { _ in fatalError() }))
+        }
+        for start in [0.0, 13.25, 51.999, 52, 67, 174.9] {
+            var ticks = start, waits = 0
+            precondition(HostBluetooth.startupWindow("dart=0 " + host, now: { ticks },
+                awake: { true }, pause: { delay in
+                    precondition(delay == 52 - start && delay > 0)
+                    ticks += delay
+                    waits += 1
+                }))
+            precondition(ticks == max(52, start) && waits == (start < 52 ? 1 : 0))
+        }
+        for (start, end) in [(20.0, 51.9), (55, 54), (50, 175), (175, 175),
+                             (-1, 52), (Double.nan, 52), (50, Double.infinity)] {
+            var observed = false
+            precondition(!HostBluetooth.startupWindow(host, now: {
+                defer { observed = true }
+                return observed ? end : start
+            }, awake: { true }, pause: { _ in }))
+        }
+        var awake = true
+        precondition(!HostBluetooth.startupWindow(host, now: { awake ? 15 : 52 },
+            awake: { awake }, pause: { _ in awake = false }))
+    }
+
     static func registry() {
         let product = "Bluetooth and Wireless LAN Composite Device"
         let common: Row = [
@@ -117,6 +147,7 @@ enum HostTest {
         }
         precondition(!BootBluetooth.hostStations.contains(String(repeating: "0", count: 32)))
         precondition(getuid() != 0)
+        startupWindow()
         registry()
         service()
         recheck()

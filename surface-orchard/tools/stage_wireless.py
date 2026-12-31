@@ -150,6 +150,9 @@ def check_relay(folder, files):
 
 
 def desktop(profile):
+    if profile == "pulse.cfg":
+        from stage_mesh import PULSE, check_pulse
+        return PULSE, check_pulse
     if profile == "retry.cfg":
         from stage_mesh import RETRY, check_retry
         return RETRY, check_retry

@@ -82,7 +82,8 @@ class Automatic(unittest.TestCase):
                                   ("send", auto.SEND_UUID, "burst"),
                                   ("near", auto.NEAR_UUID, "send"),
                                   ("wave", auto.WAVE_UUID, "near"), ("carry", auto.CARRY_UUID, "wave"), ("signal", auto.SIGNAL_UUID, "carry"),
-                                  ("retry", auto.RETRY_UUID, "signal")):
+                                  ("retry", auto.RETRY_UUID, "signal"),
+                                  ("pulse", auto.PULSE_UUID, "retry")):
             self.loaded = original.replace(auto.WIFI_UUID, uuid)
             for gpu in ("", auto.LIMITS_UUID, auto.LINES_UUID):
                 extra = f"{auto.GPU} (0.1.0) {gpu}\n" if gpu else ""

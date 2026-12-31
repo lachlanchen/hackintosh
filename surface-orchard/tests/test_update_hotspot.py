@@ -41,6 +41,9 @@ class HotspotSwap(unittest.TestCase):
     def test_transition_only_preserves_retry_rollback(self):
         self.check_pair(20, "TWENTY", "TWENTY_ONE")
 
+    def test_pulse_catalog_preserves_transition_rollback(self):
+        self.check_pair(21, "TWENTY_ONE", "TWENTY_TWO")
+
     def check_pair(self, version, old, new):
         prior = self.target.parent / f"hotspot-{version-1}-rollback"
         prior.mkdir()

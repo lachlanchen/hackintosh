@@ -361,6 +361,16 @@ controller twice and refused changed or duplicated inputs. No change
 was made to the installed service. These checks do not establish
 pairing, reconnect, an early power-on, or a repair of Apple files.
 
+**December 31 follow-up.** The [Pulse helpers](FUSION.md#pulse) are staged
+for the next launch, preserving the Retry copies. The built-in station
+still returned HTTP 200 on plain boot with its own interface and the
+independent default route unchanged. Camera 15 published both color
+formats. Apple's Bluetooth daemon still failed strict signature verification
+with the legacy plugin loaded; we did not restart it or claim that
+Bluetooth audio passed. The disposable host rehearsal and both signed
+helper builds passed again, without changing the internal EFI. Do not
+substitute the unbooted host rehearsal for the original loader.
+
 ### Host Bluetooth
 
 **December 29, 24G720.** On the [Host boot](FUSION.md#host), both USB

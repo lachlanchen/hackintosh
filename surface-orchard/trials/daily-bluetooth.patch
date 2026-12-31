@@ -61,19 +61,15 @@
              report("released unpowered first service")
              Thread.sleep(forTimeInterval: 15)
          }
-@@ -179,16 +189,25 @@
-                       "USB power off:", try off(), "No service or file change.")
-                 return
-             }
+@@ -179,12 +189,21 @@
+             guard HostBluetooth.startupWindow(text("kern.bootargs"),
+                 now: { ProcessInfo.processInfo.systemUptime }, awake: { duringBoot() },
+                 pause: { Thread.sleep(forTimeInterval: $0) }) else { return }
 -            guard platform() else { return }
 +            let daily = platform(true)
 +            guard daily || platform() else { return }
 +            if daily { alarm(315) }
              report("waiting for first Bluetooth startup")
-             // This Mac normally starts BlueTool around 17 s after power-on.
-             // Do not race its initial 31 s boot script or poll a healthy stack.
-             let delay = 52 - ProcessInfo.processInfo.systemUptime
-             if delay > 0 { Thread.sleep(forTimeInterval: delay) }
 -            for _ in 0..<16 {
 +            var owner: DailyBluetooth.Identity?
 +            if daily {

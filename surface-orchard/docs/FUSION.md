@@ -1,5 +1,38 @@
 # One boot for three attended tests
 
+## Pulse
+
+**Original Surface Book 2, 24G720, paired Kingston only.** At the
+Kingston GRUB prompt, press `c`, enter `configfile /pulse.cfg`, press Return,
+then choose macOS. No second hotkey. Keep the base, charger and separate
+network adapter attached. Ordinary internal boot and `retry.cfg` remain
+available. Do not replace the internal EFI with the Pulse profile.
+
+Pulse keeps 391 of Retry's 392 boot files, including OpenCore, the
+automatic station policy on AC, independent HS06 Bluetooth startup, RGB
+cameras on demand, touchscreen, Type Cover typing guard and the GTX
+status reader. The one replacement is a new Marvell executable for
+[direct embedded schedules](NATIVE-WIFI.md#direct-embedded-schedules).
+The startup helpers recognize both station identities. The Bluetooth
+helper waits through the existing first BlueTool startup before checking
+driver identity, rather than exiting when the new driver is not yet
+visible. The existing platform, integrity, power and first-failure
+checks still apply. No GTX, AirDrop or infrared capture is started at boot.
+
+Seven virtual firmware paths passed, and the address and thread sanitizer
+builds produced byte-identical Marvell executables. This is not a physical
+boot or proof of successful Bluetooth audio, hotspot association, AirDrop
+transfer, Universal Clipboard, infrared preview or CUDA.
+
+To verify the prepared entry use `python3 -B tools/stage_reply.py --pulse check`.
+After boot, use `./orchard check-defaults --usb "$KINGSTON" --pulse`.
+Check normal Wi-Fi, Bluetooth and camera availability before any attended
+hardware work. If the system signature does not verify, keep using the
+working station and do not run a live peer or GTX test. The desktop
+rollback is `python3 -B tools/flow_startup.py --pulse restore`; the USB
+fallback is `retry.cfg`. Hotspot 22 has its own verified app rollback
+through `tools/update_hotspot.py --from-version 21 --restore`.
+
 ## Retry
 
 **Original Surface Book 2, 24G720, paired Kingston only.** For the next

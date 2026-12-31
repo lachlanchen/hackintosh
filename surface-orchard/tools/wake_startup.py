@@ -28,6 +28,7 @@ WAVE_PINS = {power: power.WAVE_PIN, bluetooth: bluetooth.WAVE_PIN}
 CARRY_PINS = {power: power.CARRY_PIN, bluetooth: bluetooth.CARRY_PIN}
 SIGNAL_PINS = {power: power.SIGNAL_PIN, bluetooth: bluetooth.SIGNAL_PIN}
 RETRY_PINS = {power: power.RETRY_PIN, bluetooth: bluetooth.RETRY_PIN}
+PULSE_PINS = {power: power.PULSE_PIN, bluetooth: bluetooth.PULSE_PIN}
 WAIT = re.compile(rb"Orchard normal: waiting before firmware: registryChanged, console=user, uptime=([0-9]{1,9})s")
 STOP = re.compile(rb"Orchard normal: stopped: deadline\. No retry\., console=user, uptime=([0-9]{1,9})s")
 
@@ -100,7 +101,7 @@ def ready():
         station.installed(station.SNAPSHOT)
     # Join keeps Wake as the fallback. Refuse an incomplete pair.
     pins = {job: digest(job.HELPER) for job in WAKE_PINS}
-    require(pins in (WAKE_PINS, {job: job.PIN for job in WAKE_PINS}, FLOW_PINS, REPLY_PINS, BURST_PINS, SEND_PINS, NEAR_PINS, WAVE_PINS, CARRY_PINS, SIGNAL_PINS, RETRY_PINS), "Mixed startup helpers")
+    require(pins in (WAKE_PINS, {job: job.PIN for job in WAKE_PINS}, FLOW_PINS, REPLY_PINS, BURST_PINS, SEND_PINS, NEAR_PINS, WAVE_PINS, CARRY_PINS, SIGNAL_PINS, RETRY_PINS, PULSE_PINS), "Mixed startup helpers")
     for job, old, backup in JOBS:
         installed(job, pins[job])
         power.verify(backup, old, 0o755)
