@@ -138,7 +138,7 @@ def power_status(usb=None, *, local=False):
         require(check_live(power=True) == initial and lease.base.mounted_identity(mounts) == pair and
                 reader(root, **options) == helper and time.monotonic()-start < 75,
                 "Confirmation, helper or live state changed. No request.")
-        with graphics_health.live_watch(50, session=login["boot_session"]) as watch:
+        with graphics_health.live_watch(85, session=login["boot_session"]) as watch:
             require(time.monotonic()-start < 75, "Confirmation expired while arming the display observer.")
             with gpu_pending(login, label="GTX power status"):
                 watch.permit()
@@ -146,6 +146,8 @@ def power_status(usb=None, *, local=False):
                         subprocess.run([helper, "--result"], timeout=10).returncode == 0,
                         "No confirmed GP106 status and release. Do not retry on this boot.")
                 watch.permit(fresh=True)
+                # Keep both the pending marker and the shared lock through delayed resets.
+                watch.settle_gtx()
     return 0
 
 

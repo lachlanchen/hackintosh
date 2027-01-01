@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import orchard_setup
 import share_test as share
+import trial_fusion
 
 
 @unittest.skipUnless(sys.platform == "darwin", "requires AppKit")
@@ -61,6 +62,8 @@ class ReturnTests(unittest.TestCase):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         self.path = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        (self.path / "request-trial").touch()
+        stack.enter_context(patch.object(trial_fusion, "HELPERS", self.path))
         downloads = self.path / "Downloads"
         downloads.mkdir()
         self.expected = b"Orchard AirDrop check: ABCD-EFGH\n"
@@ -69,6 +72,13 @@ class ReturnTests(unittest.TestCase):
         self.observe = stack.enter_context(patch("check_airdrop.observe", return_value=0))
         self.live = stack.enter_context(patch("check_airdrop.report",
                                              return_value={"macos_build": "24G720", "boot_session": "same"}))
+        self.node = {"OrchardPeerCreateHistory": 259}
+        stack.enter_context(patch("check_airdrop.registry", return_value=[self.node]))
+        self.station = stack.enter_context(patch("check_airdrop.linked_port", return_value=("en5", (1, 2, 3), "OrchardPort")))
+        self.peer = stack.enter_context(patch("check_airdrop.peer_identity", return_value=("awdl0", "OrchardPeerPort", 4, 5)))
+        self.bt = stack.enter_context(patch("check_airdrop.bluetooth_identity", return_value=6))
+        self.binding = stack.enter_context(patch("check_airdrop.binding_complete", return_value=True))
+        stack.enter_context(patch("check_airdrop.peer_boot", return_value=("same", 1)))
         self.watch = unittest.mock.Mock()
         self.monitor = stack.enter_context(patch.object(share.graphics_health, "live_watch",
                                                         return_value=contextlib.nullcontext(self.watch)))
@@ -86,6 +96,15 @@ class ReturnTests(unittest.TestCase):
             self.assertEqual(share.round_trip(), 77)
         self.panel.assert_not_called()
 
+    def test_no_chooser_during_another_attended_check(self):
+        with trial_fusion.device_lock():
+            self.assertRaisesRegex(ValueError, "still running", share.round_trip)
+        self.observe.assert_not_called()
+        self.panel.assert_not_called()
+        self.observe.return_value = 77
+        self.assertEqual(share.round_trip(), 77)
+        self.observe.assert_called_once_with()
+
     def test_preexisting_match(self):
         self.file.write_bytes(self.expected)
         self.assertEqual(share.round_trip(), 77)
@@ -95,10 +114,37 @@ class ReturnTests(unittest.TestCase):
         self.sample.side_effect = [(1, 0, 0), (1, 900, 256), (1, 1100, 800)]
         with patch.object(share.time, "monotonic", side_effect=[0, 1, 121]), patch.object(share.time, "sleep"):
             self.assertEqual(share.round_trip(), 77)
-        self.panel.assert_called_once_with("ABCD-EFGH", returned="IJKL-MNOP", before_open=self.watch.permit)
+        self.panel.assert_called_once_with("ABCD-EFGH", returned="IJKL-MNOP", before_open=unittest.mock.ANY)
         self.monitor.assert_called_once_with(400, session="same")
         self.assertIn("Outbound chooser: macOS counted 900 bytes out, 256 bytes in", self.output.getvalue())
         self.assertIn("Return wait: macOS counted 200 bytes out, 544 bytes in", self.output.getvalue())
+
+    def test_revalidate_after_compilation_before_native_panel(self):
+        def prepared(*args, before_open, **kw):
+            before_open()
+            return 81
+        self.panel.side_effect = prepared
+        for source, changed in ((self.station, ("en5", (1, 9, 3), "OrchardPort")),
+                                (self.peer, ("awdl0", "OrchardPeerPort", 4, 9)),
+                                (self.bt, 7), (self.binding, False)):
+            with self.subTest(changed=changed):
+                source.side_effect = [source.return_value, changed]
+                with patch.object(share, "ticket", return_value="ABCD-EFGH"):
+                    self.assertRaisesRegex(ValueError, "No chooser opened", share.round_trip)
+                source.side_effect = None
+        self.assertEqual(share.round_trip(), 77)
+        self.assertIn("Apple reported cancellation", self.output.getvalue())
+
+    def test_missing_claim_before_compilation(self):
+        self.node.clear()
+        self.assertEqual(share.round_trip(), 77)
+        self.panel.assert_not_called()
+
+    def test_rejoin_on_same_ports_does_not_inherit_the_first_check(self):
+        self.node["OrchardJoinTotals"] = b"fixture"
+        self.panel.side_effect = lambda *a, **kw: kw["before_open"]()
+        with patch.object(share.peer_traffic, "join_identity", side_effect=[(1, 1, 1), (1, 2, 2)]):
+            self.assertRaisesRegex(ValueError, "No chooser opened", share.round_trip)
 
     def test_cancelled_outbound_skips_return_wait(self):
         self.panel.return_value = 81

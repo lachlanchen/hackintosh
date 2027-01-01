@@ -114,6 +114,38 @@ class Graphics(unittest.TestCase):
             self.assertTrue(trial_fusion.stopped({"boot_session": session}))
             self.assertFalse(trial_fusion.stopped({"boot_session": str(UUID(int=2))}))
 
+    def test_gtx_settle_requires_continuous_post_release_events(self):
+        for mode in ("steady", "stale", "recovery", "gap"):
+            marker = unittest.mock.Mock()
+            with (self.subTest(mode=mode), redirect_stdout(StringIO()),
+                  patch.object(health.time, "monotonic_ns", return_value=0) as clock):
+                watch = health.LiveWatch(85, marker)
+                watch.ingest(json.dumps(row(0)).encode(), 0)
+
+                def advance(timeout):
+                    self.assertGreater(timeout, 0)
+                    clock.return_value += health.NS
+                    tick = clock.return_value // health.NS
+                    if mode == "stale" and tick >= 28:
+                        return
+                    if mode == "gap" and tick == 28:
+                        clock.return_value += 2*health.NS
+                        tick += 2
+                    item = row(tick, "GPU Reset", health.ACCEL) if mode == "recovery" and tick == 29 else row(tick)
+                    watch.ingest(json.dumps(item).encode(), clock.return_value)
+
+                with patch.object(watch.changed, "wait", side_effect=advance):
+                    if mode == "steady":
+                        watch.settle_gtx()
+                        self.assertEqual(watch.last, 30*health.NS)
+                    elif mode == "recovery":
+                        self.assertRaises(health.RecoveryFault, watch.settle_gtx)
+                        marker.assert_called_once_with()
+                        continue
+                    else:
+                        self.assertRaisesRegex(ValueError, "Incomplete", watch.settle_gtx)
+                    marker.assert_not_called()
+
     def test_cli_cannot_turn_missing_logs_into_success(self):
         with (redirect_stdout(StringIO()) as out, patch.object(health.time, "monotonic_ns") as clock,
               patch.object(health.subprocess, "run") as runner):

@@ -2871,6 +2871,15 @@ no comparable result. Zero does not rule out radio activity; positive bytes
 can be other traffic. Neither changes the file-receipt decision. No peer
 addresses, payloads or other interfaces are inspected by the counter reader.
 
+The round-trip command takes the attended device lock before inspection.
+It checks the active station, Apple claim and binding, paired registry
+objects and Bluetooth controller again after building the temporary
+helpers, before opening the chooser. If the driver publishes join totals,
+the address-write, submission and successful join counts must also match.
+A changed association can reuse the same interface name. A stale check
+stops before sharing; it does not retry the peer request. Matching these
+local identities is not evidence that another device received a file.
+
 On the December 30 plain boot, `./orchard wifi-link --https --sustain`
 returned HTTP 200 through Marvell on all six samples over two minutes
 on channel 36, with the same join and the independent default route

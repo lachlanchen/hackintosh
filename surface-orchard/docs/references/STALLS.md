@@ -517,6 +517,21 @@ driver call already in flight or skips its normal cleanup. It does not
 save messages or use a camera. A software observation cannot see a black
 physical display or continue once macOS itself stops running.
 
+Some panel failures were reported **after** an apparently successful
+GTX response. For the attended GTX power-status check and the separate
+CUDA acceptance command, a single fresh framebuffer event after release
+is no longer sufficient. Both keep the shared test lock and observe
+another 30 seconds of Intel framebuffer events. A missing heartbeat,
+stream error or detected recovery prevents a successful result. The
+GTX status request keeps its pending marker through this interval.
+The operator must still watch the physical panel. This is a diagnostic
+interval, not a reset, a guarantee against later blackouts or an added
+startup wait.
+
+On the original plain boot the passive 12-second sample and a separate
+30-second live observation completed; a second process could not take
+the same lock. No GTX or peer request was made during that test.
+
 No change to EFI, graphics firmware, power limits, sleep, remote access or
 the system watchdog. The earlier [Visit stalls](#visit-desktop) have no
 matching panic and must not be attributed to this failure without evidence.

@@ -296,9 +296,19 @@ def handoff(device):
     return attended(action, proof_only=True)
 
 
-def attended(action, *, proof_only=False):
+@contextmanager
+def device_lock():
+    """Serialize attended device work, including its display observation window."""
     with (HELPERS/"request-trial").open("rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Another device test is still running. No new request.") from None
+        yield
+
+
+def attended(action, *, proof_only=False):
+    with device_lock():
         return check(action, proof_only=proof_only)
 
 

@@ -38,6 +38,24 @@ Bluetooth service check and an attended desktop before live trials.
 No GPU compute workload, native peer transfer or panel stability is
 established by these checks.
 
+**January 1, 2027, before the first physical Receipt boot.** On the
+original desktop, `python3 -B tools/stage_reply.py --receipt check`
+verified both Kingston profiles, the recovery pair and rollback files.
+The separate `check-defaults --usb "$KINGSTON" --receipt` audit passed
+the startup files, jobs, viewer, extension and trial helpers but returned
+77 on the plain boot: the live Apple Bluetooth signature did not verify.
+No recent current-boot SIGBUS or APFS read errors were reported. The
+present plain boot loads BlueToolFixup; Receipt and Pulse disable it.
+Do not assume that the next boot will pass. Repeat the audit there
+before hardware tests. See [plugin isolation](references/STALLS.md#bluetooth-plugin-isolation).
+
+On this desktop the paired AirDrop test and CUDA launcher now use the
+same nonblocking lock as GTX status, peer startup and infrared. Run
+one at a time. Wait for [post-release display observation](references/STALLS.md#intel-display-watchdog)
+to finish before the next operation. No delay or lock was added to
+everyday device startup. These changes are in the desktop tools; the
+staged boot files do not need replacing.
+
 ## Pulse
 
 **Original Surface Book 2, 24G720, paired Kingston only.** At the

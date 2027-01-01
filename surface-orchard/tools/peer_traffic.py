@@ -24,11 +24,17 @@ def identity():
     claim = air.claimed_history(node)
     if claim is None or node.get("OrchardStationMapper") != "device-v1" or node.get("IOPCIUseDeviceMapper") is not True:
         return None
+    joined = join_identity(node)
+    return (station, pair, joined, claim) if joined else None
+
+
+def join_identity(node):
+    import check_airdrop as air
     counts = air.join_totals(node, revision="binding-18")
     if (not counts or counts[4] or counts[2] != counts[3] or not counts[7] or
             max(counts[:8]) >= 0xffffffff or counts[8:] not in (("associated", 0), ("latency", 0))):
         return None
-    return station, pair, (counts[2], counts[6], counts[7]), claim
+    return counts[2], counts[6], counts[7]
 
 
 def sample(exe):

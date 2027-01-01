@@ -1,3 +1,5 @@
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 import struct
 import sys
@@ -15,6 +17,34 @@ from pascal_step_image import attributes, block_dimensions, compare_archive, dri
 
 
 class PascalKernelTests(unittest.TestCase):
+    def test_cuda_launch_serializes_and_waits_for_display_after_cleanup(self):
+        import trial_fusion
+        watch = Mock()
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(trial_fusion, "HELPERS", Path(tmp)),
+              patch.object(sys, "platform", "darwin"), patch.object(cuda, "LIBRARIES", (Path(__file__),)),
+              patch.object(cuda, "cuda_target", return_value="target"),
+              patch.object(cuda.subprocess, "check_output", side_effect=[b"24G720", "boot"] * 2),
+              patch("graphics_health.trial_check") as check,
+              patch("graphics_health.live_watch", return_value=nullcontext(watch)),
+              patch.object(cuda.C, "CDLL") as load, patch.object(cuda, "train") as train,
+              redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors):
+            (Path(tmp) / "request-trial").touch()
+            with trial_fusion.device_lock():
+                self.assertEqual(cuda.main([]), 1)
+            check.assert_not_called()
+            load.assert_not_called()
+
+            def late_fault():
+                train.assert_called_once()
+                with self.assertRaisesRegex(ValueError, "still running"), trial_fusion.device_lock():
+                    self.fail("released the lock before settling")
+                raise RecoveryFault("late reset")
+
+            watch.settle_gtx.side_effect = late_fault
+            self.assertEqual(cuda.main([]), 1)
+            self.assertIn("late reset", errors.getvalue())
+            self.assertNotIn("PASS", output.getvalue())
+
     def test_preflight_checks_x86_exports_without_loading(self):
         path = GPU / "unused.dylib"
         cached = ("lifetime", (3, 4), {"pci.bus_id": "00000000:02:00.0"})

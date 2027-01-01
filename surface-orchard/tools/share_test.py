@@ -93,6 +93,33 @@ def _receive(folder, name, expected):
 
 
 def round_trip():
+    from trial_fusion import device_lock
+    with device_lock():
+        return _round_trip()
+
+
+def _transfer_path(live):
+    """Do not carry a validated Apple claim across a recycled en/awdl name."""
+    import check_airdrop as air
+    nodes = air.registry("-c", "MarvellW8897Controller", 6)
+    station = air.linked_port(nodes)
+    peer = air.peer_identity(nodes)
+    if not station or not peer or peer[1] != "OrchardPeerPort":
+        return None
+    claim = air.claimed_history(nodes[0])
+    if claim is None or not air.binding_complete(live, nodes[0]) or not air.peer_boot(live, nodes):
+        return None
+    # A rejoin can keep both registry IDs. Ignore scan and latency counters.
+    joined = None
+    if "OrchardJoinTotals" in nodes[0]:
+        joined = peer_traffic.join_identity(nodes[0])
+        if not joined:
+            return None
+    controller = air.bluetooth_identity()
+    return (station, peer, claim, joined, controller) if controller else None
+
+
+def _round_trip():
     import check_airdrop as air
     if air.observe() != 0:
         print("Local AirDrop prerequisites missing. No file created or chooser opened.")
@@ -100,6 +127,10 @@ def round_trip():
     live = air.report()
     if not live or live.get("macos_build") != "24G720" or not live.get("boot_session"):
         print("No matching Surface boot for a monitored AirDrop test. No file shared.")
+        return 77
+    path = _transfer_path(live)
+    if not path:
+        print("No stable Marvell peer and Bluetooth controller. No file shared.")
         return 77
     code, suffix = ticket(), ticket()
     name = f"Orchard-AirDrop-{suffix}.txt"
@@ -116,8 +147,15 @@ def round_trip():
         print("Choose your iPad in AirDrop. Share that same file back to the Mac, unchanged.", flush=True)
         with (peer_traffic.meter() as sample,
               graphics_health.live_watch(400, session=live["boot_session"]) as watch):
+            # Compiling the meter and AppKit helper can outlast the original link.
+            def before_open():
+                watch.permit(fresh=True)
+                if _transfer_path(live) != path:
+                    raise ValueError("Station, AirDrop peer or Bluetooth changed. No chooser opened.")
+                watch.permit()
+
             before = sample()
-            status = panel(code, returned=suffix, before_open=watch.permit)
+            status = panel(code, returned=suffix, before_open=before_open)
             watch.permit(fresh=True)
             after = sample()
             peer_traffic.note("Outbound chooser", before, after)

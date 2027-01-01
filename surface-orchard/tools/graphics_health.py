@@ -10,6 +10,7 @@ import time
 SECONDS = 12
 NS = 1_000_000_000
 GAP = 2*NS
+GTX_SETTLE = 30*NS
 MAX_LINE = 65536
 ACCEL = "IOAcceleratorFamily2"
 INTEL = "AppleIntelKBLGraphics"
@@ -198,6 +199,22 @@ class LiveWatch:
                 if now >= deadline:
                     raise ValueError(UNAVAILABLE)
                 self.changed.wait((deadline-now)/NS)
+
+    def settle_gtx(self):
+        """Require continuous framebuffer events through the post-release interval."""
+        print(f"Watching Intel graphics for {GTX_SETTLE//NS}s after release. Keep watching the panel.", flush=True)
+        until = time.monotonic_ns() + GTX_SETTLE
+        with self.changed:
+            while True:
+                if self.error is not None:
+                    raise self.error
+                now = time.monotonic_ns()
+                remaining = self.last + GAP - now
+                if not self.seen or remaining <= 0 or now >= until + GAP:
+                    raise ValueError(UNAVAILABLE)
+                if self.last >= until:
+                    return
+                self.changed.wait(min(remaining, until + GAP - now)/NS)
 
 
 @contextmanager

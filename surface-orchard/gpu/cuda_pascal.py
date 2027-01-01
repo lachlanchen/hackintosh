@@ -242,17 +242,21 @@ def main(argv=None):
         return 77
     try:
         import graphics_health
+        from trial_fusion import device_lock
         build = subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"], timeout=4).strip()
         if build != b"24G720":
             raise ValueError("Unsupported Surface graphics baseline. No CUDA calls.")
         session = subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"],
                                           timeout=4, text=True).strip()
-        graphics_health.trial_check(session)
-        with graphics_health.live_watch(100, session=session) as watch:
-            if target != cuda_target(pci_snapshot):
-                raise RuntimeError("Surface base or GPU changed before loading CUDA")
-            watch.permit()
-            train(C.CDLL(str(path)), target, image, image_kind, pci_snapshot, permit=watch.permit)
+        with device_lock():
+            graphics_health.trial_check(session)
+            with graphics_health.live_watch(135, session=session) as watch:
+                if target != cuda_target(pci_snapshot):
+                    raise RuntimeError("Surface base or GPU changed before loading CUDA")
+                watch.permit()
+                train(C.CDLL(str(path)), target, image, image_kind, pci_snapshot, permit=watch.permit)
+                watch.permit(fresh=True)
+                watch.settle_gtx()
     except (OSError, RuntimeError, ValueError, AttributeError, subprocess.SubprocessError) as exc:
         print(f"FAILED: {exc}", file=sys.stderr)
         return 1
